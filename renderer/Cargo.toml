@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "gpu", "cli", "web", "viewer"]
+members = ["core", "gpu", "cli", "web", "viewer", "design", "designer"]
 default-members = ["core", "gpu", "cli"]
 
 [workspace.package]
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 violet-core = { path = "core" }
 violet-gpu = { path = "gpu" }
+violet-design = { path = "design" }
 wasm-bindgen = "=0.2.131"
 js-sys = "0.3"
 anyhow = "1"

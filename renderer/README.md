@@ -14,8 +14,16 @@ Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直
 | `data`       | 方块、群系、维度、注册模型与网格契约。原生程序构建时内嵌数据，地图从 `@violet-renderer/data` 读取 |
 | `gpu`        | 原生离屏和浏览器画布共用 wgpu 管线与 WGSL                                                         |
 | `cli`        | 进程协议、设备选择、常驻缓存、PNG 和性能驱动                                                      |
+| `design`     | 只读快照、稀疏图层、三方合并、事务历史、选区和原生画笔                                            |
+| `designer`   | Starlark 宿主、可缓存的生成器、JSONL 设计命令和原生增量预览                                       |
 | `web`、`npm` | Worker 和 Node 共用 CPU 绑定，主线程通过 `@violet-renderer/wasm/display` 单独加载 GPU 绑定        |
 | `viewer`     | 独立查看器和命令面板。启用 `map` feature 时生成流式地图入口                                       |
+
+## 建筑设计命令
+
+[勘察地表与切片](cli/survey.md) · [设计器与事务](designer/README.md) · [画笔](design/brushes.md) · [灯港实测](bench/design.md) · [步行检查与回读验证](cli/design/README.md) · [导出到新存档](cli/apply.md)
+
+`violet-survey` 读取原存档，`violet-designer` 在只读快照上生成、编辑、预览和导出方案，`violet-apply` 只向全新目录导出副本。用 `cargo build --release --locked -p violet-designer` 单独构建设计器。默认渲染器和浏览器构建无需 Starlark 依赖。
 
 ## 从存档出图
 
