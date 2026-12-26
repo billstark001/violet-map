@@ -48,8 +48,7 @@ function checkViewerImport(file, name, node, fail) {
     fail('view contract depends on application implementation ' + name);
   if (['runtime', 'resources'].includes(scope) && destination === 'render')
     fail('execution/resource owner depends on GPU implementation ' + name);
-  if (['scheduling', 'view', 'runtime'].includes(scope) && /^three(?:\/|$)/.test(name))
-    fail('graphics engine dependency in ' + scope + ': ' + name);
+  if (/^three(?:\/|$)/.test(name)) fail('graphics engine dependency in ' + scope + ': ' + name);
   if (
     ['scheduling', 'view'].includes(scope) &&
     !local &&
@@ -161,8 +160,12 @@ for (const [owner, dependencies] of Object.entries(allowed)) {
         if (target && target !== owner && name.startsWith('.')) fail(`cross-package relative import ${name}`);
         if (owner === 'web') {
           checkViewerImport(file, name, node, fail);
-          if (target === 'wasm' && (!file.includes('/worker/') || name !== '@violet-renderer/wasm'))
-            fail('renderer WASM belongs in the mesh worker');
+          if (
+            target === 'wasm' &&
+            !(file.includes('/worker/') && name === '@violet-renderer/wasm') &&
+            !(file.endsWith('/render/display.ts') && name === '@violet-renderer/wasm/display')
+          )
+            fail('renderer WASM belongs in the mesh worker or the WebGPU display');
         }
         if (owner === 'core' && /^(?:node:)?(?:fs|path)(?:\/|$)|^@aws-sdk\//.test(name))
           fail(`platform implementation ${name}`);

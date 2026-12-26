@@ -1,5 +1,4 @@
 import type { MeshBuffers } from '@violet-renderer/data/mesh';
-import { packNormalizedUint8, packIndices, packNormalizedUint16, boundsOfPositions } from './meshPacking.js';
 import { TOP_MAP_MISSING_HEIGHT, type PreparedTopMapTile } from '@violet-map/core/formats/top-map';
 import { Float32Writer, Uint32Writer } from './utils.js';
 
@@ -44,13 +43,26 @@ function clamp01(value: number): number {
   return clamp(value, 0, 1);
 }
 
-function packTopMapPositions(values: Float32Array): Uint16Array {
-  const out = new Uint16Array(values.length);
+function packTopMapPositions(values: Float32Array) {
+  const positions = new Uint16Array(values.length);
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < values.length; i += 3) {
-    out[i] = Math.round(clamp01((values[i] - TOP_MAP_POSITION_OFFSET[0]) / TOP_MAP_POSITION_SCALE[0]) * 65535);
-    out[i + 1] = Math.round(clamp01((values[i + 1] - TOP_MAP_POSITION_OFFSET[1]) / TOP_MAP_POSITION_SCALE[1]) * 65535);
-    out[i + 2] = Math.round(clamp01((values[i + 2] - TOP_MAP_POSITION_OFFSET[2]) / TOP_MAP_POSITION_SCALE[2]) * 65535);
+    for (let axis = 0; axis < 3; axis++) {
+      const v = values[i + axis];
+      min[axis] = Math.min(min[axis], v);
+      max[axis] = Math.max(max[axis], v);
+      positions[i + axis] = Math.round(
+        clamp01((v - TOP_MAP_POSITION_OFFSET[axis]) / TOP_MAP_POSITION_SCALE[axis]) * 65535,
+      );
+    }
   }
+  return { positions, bounds: { min, max } };
+}
+
+function normalized<T extends Uint8Array | Uint16Array>(values: Float32Array, out: T): T {
+  const max = out.BYTES_PER_ELEMENT === 1 ? 255 : 65535;
+  for (let i = 0; i < values.length; i++) out[i] = Math.round(clamp01(values[i]) * max);
   return out;
 }
 
@@ -72,12 +84,11 @@ function buildBuffers(builder: TopMapMeshBuilder): MeshBuffers {
   const lights = builder.lights.view();
   const indices = builder.indices.view();
   return {
-    positions: packTopMapPositions(positions),
-    uvs: packNormalizedUint16(uvs),
-    colors: packNormalizedUint8(colors),
-    lights: packNormalizedUint8(lights),
-    indices: packIndices(indices, builder.verts),
-    bounds: boundsOfPositions(positions),
+    ...packTopMapPositions(positions),
+    uvs: normalized(uvs, new Uint16Array(uvs.length)),
+    colors: normalized(colors, new Uint8Array(colors.length)),
+    lights: normalized(lights, new Uint8Array(lights.length)),
+    indices: builder.verts <= 65536 ? new Uint16Array(indices) : indices,
   };
 }
 

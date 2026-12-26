@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { textureAnimationData } from '../src/atlas.js';
 
-test('animation lookup frames stay within 16-bit shader offsets', () => {
+test('animation table limits total ticks and uses absolute frame offsets', () => {
   const frame = { u0: 0, v0: 0, u1: 1, v1: 1 };
   const index: AtlasIndex = {
     a: {
@@ -19,8 +19,8 @@ test('animation lookup frames stay within 16-bit shader offsets', () => {
   const data = textureAnimationData(index);
   assert.equal(data.ids.a, 1);
   assert.equal(data.ids.b, undefined);
-  assert.equal(data.info[6] * 256 + data.info[7], 65535);
-  assert.equal(data.frameSize[1], 512);
+  assert.deepEqual([...data.table.slice(4, 12)], [2, 65535, 0, 0, 0, 0, 1, 1]);
+  assert.equal(data.table.length, (65535 + 2) * 4);
 });
 
 test('texture collection ignores malformed optional multipart structures', () => {

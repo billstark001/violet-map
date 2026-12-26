@@ -1,4 +1,4 @@
-//! The browser owns the WebGL buffers. Copy out each packed attribute once,
+//! The map owns the transferred arrays. Copy out each packed attribute once,
 //! never exposing Wasm memory to a later grow() or a worker transfer.
 use js_sys::{Array, Object, Reflect, Uint8Array, Uint16Array, Uint32Array};
 use serde_json::Value;
@@ -13,9 +13,9 @@ fn set(obj: &Object, name: &str, value: impl Into<JsValue>) {
     Reflect::set(obj, &name.into(), &value.into()).unwrap_throw();
 }
 
-// WebGL2 reserves 0xffff as the fixed primitive-restart index.
+// Triangle lists may use the full uint16 index range, including 0xffff.
 fn short_indices(vertices: usize) -> bool {
-    vertices <= u16::MAX as usize
+    vertices <= u16::MAX as usize + 1
 }
 
 fn index_buffer(dst: &Object, vertices: usize, indices: &[u32]) {
@@ -267,7 +267,8 @@ impl ColumnRenderer {
 }
 
 #[test]
-fn restart_index_is_never_a_vertex() {
+fn short_triangle_indices_cover_exactly_65536_vertices() {
     assert!(short_indices(65_535));
-    assert!(!short_indices(65_536));
+    assert!(short_indices(65_536));
+    assert!(!short_indices(65_537));
 }

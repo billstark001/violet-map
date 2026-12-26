@@ -413,7 +413,7 @@ export function createAssetPack(config: AssetPackOptions) {
           return { tiles, times: frames.map((frame) => frame.time), interpolate: false };
         // Minecraft's interpolated sprites blend within a frame duration. Bake
         // those 20-tick subframes into the atlas so the normal frame selector
-        // remains compact and every WebGL target gets the same result.
+        // remains compact and every display backend gets the same result.
         const interpolated: TextureTile[] = [];
         for (let i = 0; i < tiles.length; i++) {
           const duration = frames[i].time;

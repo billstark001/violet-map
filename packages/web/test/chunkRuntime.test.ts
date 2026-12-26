@@ -10,7 +10,7 @@ import { encode } from '@msgpack/msgpack';
 import { chunkKey } from '../src/worker/protocol.js';
 
 // Drive a mesh request through the real cache/error path, with only the worker
-// boundary replaced. No browser globals or WebGL context are needed.
+// boundary replaced. No browser globals or GPU device are needed.
 test('a failed Worker send revokes the remaining dispatch plan and releases its execution slots', async (t) => {
   const entries = [0, 4].map((cx, index) => ({
     key: chunkKey('world', 'minecraft:overworld', cx, 0),

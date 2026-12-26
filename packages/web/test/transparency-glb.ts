@@ -1,4 +1,4 @@
-/** Minimal static alpha-blended GLB, decoded by the real lazy GLTFLoader. */
+/** Minimal static alpha-blended GLB, decoded by the Rust overlay loader. */
 export function transparencyGlb(): ArrayBuffer {
   const positions = new Float32Array([-2, -2, 0, 2, -2, 0, 2, 2, 0, -2, -2, 0, 2, 2, 0, -2, 2, 0]);
   const raw = new TextEncoder().encode(

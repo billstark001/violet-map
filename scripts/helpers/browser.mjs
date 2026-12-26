@@ -5,3 +5,9 @@ export function chromiumExecutablePath() {
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   return process.platform === 'darwin' && existsSync(chrome) ? chrome : undefined;
 }
+
+// Only isolated, trusted test fixtures may opt in to software WebGPU on
+// headless CI hosts. Keep production and hardware benchmarks on browser defaults.
+export function webGpuTestArgs() {
+  return process.env.CI ? ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader'] : [];
+}

@@ -3,7 +3,7 @@ import { UNCLIPPED_VIEW } from '../src/view/worldGeometry.js';
 import { schedulerTuningForPreset } from '../src/scheduling/profiles.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as THREE from 'three';
+import { PerspectiveCamera } from '../src/render/camera.js';
 import { ChunkScheduler } from '../src/scheduling/chunkScheduler.js';
 import { type ChunkSchedulerEntry } from '../src/scheduling/contracts.js';
 
@@ -16,10 +16,9 @@ test('scheduler presets keep finite radii for invalid distance settings', () => 
 });
 
 test('a capacity-limited stationary view admits a stable set instead of evicting completed terrain forever', () => {
-  const camera = new THREE.PerspectiveCamera(75, 1.44, 0.1, 10000);
+  const camera = new PerspectiveCamera(75, 1.44, 0.1, 10000);
   camera.position.set(-28, 79, -25);
   camera.lookAt(-28, 65, 100);
-  camera.updateMatrixWorld();
   const scheduler = new ChunkScheduler();
   const entries = new Map<string, ChunkSchedulerEntry>();
   const keyFor = (cx: number, cz: number) => `${cx},${cz}`;

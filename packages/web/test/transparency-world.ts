@@ -1,7 +1,5 @@
-import type { RenderLayer } from '@violet-renderer/data/mesh';
-import * as THREE from 'three';
+import type { MeshBuffers, RenderLayer } from '@violet-renderer/data/mesh';
 import init, { ColumnRenderer } from '@violet-renderer/wasm';
-import { createMaterials, createSharedUniforms, createTextureAnimationUniforms } from '../src/render/materials';
 import type { AssetBundle, BlockInfo, Direction } from '@violet-map/core/assets';
 
 await init();
@@ -74,32 +72,27 @@ function columnNbt(cx: number, cz: number, blocks: Uint8Array): Uint8Array {
   return new Uint8Array(bytes);
 }
 
+export interface Batch {
+  layer: RenderLayer;
+  mesh: MeshBuffers;
+  origin: [number, number, number];
+}
+
+// First four sprites belong to the NBT fixture. The white sprites provide
+// half, zero, full and near-zero alpha for the geometric reference cases.
+export const atlas = {
+  width: 8,
+  height: 1,
+  pixels: new Uint8Array([
+    180, 180, 180, 255, 255, 40, 40, 128, 40, 80, 255, 128, 40, 130, 255, 120, 255, 255, 255, 128, 255, 255, 255, 0,
+    255, 255, 255, 255, 255, 255, 255, 1,
+  ]),
+  table: new Float32Array(4),
+};
+
 /** Four actual meshed sections, including a shared boundary through glass and water. */
 export function createTransparencyWorld() {
-  const group = new THREE.Group();
-  const owned: { dispose(): void }[] = [];
-  const shared = createSharedUniforms();
-  shared.ambient.value = 1;
-  shared.skyDarken.value = 1;
-  shared.fogNear.value = 10000;
-  shared.fogFar.value = 20000;
-  const atlas = new THREE.DataTexture(
-    new Uint8Array([180, 180, 180, 255, 255, 40, 40, 128, 40, 80, 255, 128, 40, 130, 255, 120]),
-    4,
-    1,
-  );
-  atlas.needsUpdate = true;
-  atlas.magFilter = THREE.NearestFilter;
-  atlas.minFilter = THREE.NearestFilter;
-  const animation = createTextureAnimationUniforms({
-    ids: {},
-    info: new Uint8Array(4),
-    frames: new Uint8Array(4),
-    infoSize: [1, 1],
-    frameSize: [1, 1],
-  });
-  const materials = createMaterials(atlas, shared, animation);
-  owned.push(atlas, animation.info, animation.frames, ...materials.all);
+  const batches: Batch[] = [];
   const bundle: AssetBundle = {
     blockstates: {},
     models: {},
@@ -129,7 +122,7 @@ export function createTransparencyWorld() {
         },
       ],
     };
-    slots[id] = { u0: index / 4, v0: 0, u1: (index + 1) / 4, v1: 1 };
+    slots[id] = { u0: index / atlas.width, v0: 0, u1: (index + 1) / atlas.width, v1: 1 };
     infos[id] = {
       layer: index === 0 ? 'opaque' : 'translucent',
       occludes: index === 0,
@@ -182,40 +175,12 @@ export function createTransparencyWorld() {
       if (section?.sy !== 0) throw new Error(`Missing terrain section in ${key}`);
       if (cx === 0 && cz === 0 && !section.layers.specialTranslucent) throw new Error('Missing registered glass panel');
       for (const [layer, mesh] of Object.entries(section.layers)) {
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3, true));
-        if (mesh.uvs) geometry.setAttribute('uv', new THREE.BufferAttribute(mesh.uvs, 2, !mesh.atlasRects));
-        if (mesh.atlasRects) geometry.setAttribute('atlasRect', new THREE.BufferAttribute(mesh.atlasRects, 4, true));
-        geometry.setAttribute('tintColor', new THREE.BufferAttribute(mesh.colors, 3, true));
-        geometry.setAttribute('lightData', new THREE.BufferAttribute(mesh.lights, 2, true));
-        geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-        const object = new THREE.Mesh(geometry, materials[layer as RenderLayer]);
-        object.position.set(cx * 16, 0, cz * 16);
-        object.frustumCulled = false;
-        group.add(object);
-        owned.push(geometry);
+        batches.push({ layer: layer as RenderLayer, mesh, origin: [cx * 16, 0, cz * 16] });
         triangles += mesh.indices.length / 3;
       }
     }
   } finally {
     renderer.free();
   }
-  const wall = new THREE.Mesh(
-    new THREE.PlaneGeometry(20, 9),
-    new THREE.MeshBasicMaterial({ color: 0x20ff60, opacity: 0.35, transparent: true, side: THREE.DoubleSide }),
-  );
-  wall.position.set(16, 5, 16);
-  wall.rotation.y = Math.PI / 4;
-  group.add(wall);
-  owned.push(wall.geometry, wall.material);
-  return {
-    group,
-    blocks: blockCount,
-    chunks: columns.length,
-    triangles,
-    dispose() {
-      for (const resource of owned) resource.dispose();
-      group.clear();
-    },
-  };
+  return { batches, blocks: blockCount, chunks: columns.length, triangles };
 }

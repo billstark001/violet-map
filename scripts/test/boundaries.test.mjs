@@ -31,6 +31,7 @@ test('boundary checker rejects type/reexport/dynamic/relative imports and option
     ['resources', 'import "@violet-map/server/app";', /forbidden dependency/],
     ['resources', 'import "@violet-renderer/wasm";', /forbidden dependency/],
     ['resources', 'process.env.DATA_DIR;', /platform global/],
+    ['web', 'import "@violet-renderer/wasm/display";', /WebGPU display/],
     ['web', 'import "@violet-renderer/wasm/node";', /belongs in the mesh worker/],
     ['web', 'import "../../server/src/app.js";', /cross-package relative import/],
     ['web', 'import "../../../renderer/npm/src/index.js";', /cross-package relative import/],

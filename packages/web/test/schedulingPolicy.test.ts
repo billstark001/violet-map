@@ -3,7 +3,7 @@ import { captureView } from '../src/render/viewSnapshot.js';
 import { UNCLIPPED_VIEW } from '../src/view/worldGeometry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as THREE from 'three';
+import { PerspectiveCamera } from '../src/render/camera.js';
 import { ChunkIoBatch } from '../src/runtime/chunkIo.js';
 import { ChunkScheduler } from '../src/scheduling/chunkScheduler.js';
 import { ChunkViewPlanner } from '../src/scheduling/chunkView.js';
@@ -79,7 +79,7 @@ test('height slices demand full geometry and reject a ready surface task', () =>
 
 test('queue and retention tuning preserve the camera attention history', () => {
   const view = new ChunkViewPlanner();
-  const camera = new THREE.PerspectiveCamera(75, 1.44, 0.1, 10000);
+  const camera = new PerspectiveCamera(75, 1.44, 0.1, 10000);
   camera.position.set(0, 79, 0);
   camera.lookAt(0, 65, 100);
   const tuning = schedulerTuningForPreset('medium', 8, 12);

@@ -9,11 +9,10 @@ import { type WorldCapabilities } from '@violet-map/core/contracts';
 import type { BiomeMap, DimensionMap } from '@violet-map/core/domain';
 import { ResourceError } from '@violet-map/core/resources';
 
-import * as THREE from 'three';
+import { PerspectiveCamera, OrthographicCamera, type ActiveCamera } from './camera';
 import { fetchWorldCapabilities } from '../api';
-import type { BuiltAtlas } from '../atlas';
+import { Display, type Rgb, type TransparencyDiagnosticSnapshot } from './display';
 import { loadViewerResources, type ViewerResources } from '../runtime/viewerResources';
-import { SkyScene, type SkyDiagnosticSnapshot } from './skyScene';
 import { browserStorage, readStored } from '../browserStorage';
 import { resourceClient } from '../resources/client';
 import { serviceCapabilities } from '../runtime';
@@ -28,14 +27,7 @@ import {
 import { ChunkRuntime, type ChunkRuntimeDiagnosticSnapshot } from '../runtime/chunkRuntime';
 import { EMPTY_CHUNK_SCHEDULER_STATS, type ChunkSchedulerStats } from '../diagnostics/contracts';
 import { clampFlyPitch, FlyControls, normalizeFlyYaw, TopDownControls, type FlyView } from './controls';
-import {
-  createMaterials,
-  createSharedUniforms,
-  createTextureAnimationUniforms,
-  type SharedUniforms,
-  type TerrainMaterials,
-  type TextureAnimationUniforms,
-} from './materials';
+
 import { OverlayScene } from './overlayScene';
 import { OverlayRuntime, overlayTransport } from '../runtime/overlayRuntime';
 import { createOverlayMediaLoader } from '../runtime/overlayMediaLoader';
@@ -43,7 +35,6 @@ import { decodeOverlayMedia } from './overlayMedia';
 import type { OverlayDiagnosticSnapshot } from '../diagnostics/overlay';
 import { TopMapScene } from './topMapScene';
 import { TopMapRuntime, type TopMapDiagnosticSnapshot } from '../runtime/topMapRuntime';
-import { TransparencyRenderer, type TransparencyDiagnosticSnapshot } from './transparency';
 
 const TOP_CAMERA_HEIGHT = 1024;
 const TOP_ORTHO_HEIGHT = 512;
@@ -55,7 +46,6 @@ const DEFAULT_DIMENSION_DEF = {
   sky: 'normal' as const,
   defaultBiome: 'minecraft:plains',
 };
-const cameraDirection = new THREE.Vector3();
 
 export type ViewMode = 'perspective' | 'topPerspective' | 'topOrthographic';
 
@@ -111,18 +101,17 @@ export interface ViewerDiagnosticSnapshot {
   sky: SkyDiagnosticSnapshot;
 }
 
-type ActiveCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
-
 type ViewerDimensionDef = DimensionMap[string] | typeof DEFAULT_DIMENSION_DEF;
+
+type SkyDiagnosticSnapshot = ReturnType<Display['setSky']>;
 
 interface Engine {
   budget: ViewerResourceBudget;
-  renderer: THREE.WebGLRenderer;
-  transparency: TransparencyRenderer;
-  scene: THREE.Scene;
-  perspectiveCamera: THREE.PerspectiveCamera;
-  topPerspectiveCamera: THREE.PerspectiveCamera;
-  topOrthographicCamera: THREE.OrthographicCamera;
+  display: Display;
+  animation: number;
+  perspectiveCamera: PerspectiveCamera;
+  topPerspectiveCamera: PerspectiveCamera;
+  topOrthographicCamera: OrthographicCamera;
   activeCamera: ActiveCamera;
   flyControls: FlyControls;
   topPerspectiveControls: TopDownControls;
@@ -130,11 +119,7 @@ interface Engine {
   topMap: TopMapRuntime;
   overlays: OverlayRuntime;
   overlayScene: OverlayScene;
-  materials: TerrainMaterials;
-  terrainTexture: THREE.Texture;
-  textureAnimations: TextureAnimationUniforms;
-  shared: SharedUniforms;
-  sky: SkyScene;
+  sky: SkyDiagnosticSnapshot;
   renderKey: string;
   initPayload: Omit<WorkerInit, 'type'>;
   biomes: BiomeMap;
@@ -142,9 +127,9 @@ interface Engine {
 }
 
 interface ViewerCameras {
-  perspectiveCamera: THREE.PerspectiveCamera;
-  topPerspectiveCamera: THREE.PerspectiveCamera;
-  topOrthographicCamera: THREE.OrthographicCamera;
+  perspectiveCamera: PerspectiveCamera;
+  topPerspectiveCamera: PerspectiveCamera;
+  topOrthographicCamera: OrthographicCamera;
 }
 
 interface ViewerControls {
@@ -154,9 +139,7 @@ interface ViewerControls {
 }
 
 interface FrameState {
-  timer: THREE.Timer;
-  skyColor: THREE.Color;
-  horizonColor: THREE.Color;
+  previousTime: number;
   activeViewMode: ViewMode;
   lastStatsReport: number;
   lastPersist: number;
@@ -191,7 +174,7 @@ function persistView(view: FlyView, updateUrl: boolean) {
   }
 }
 
-function cameraView(camera: THREE.Camera, yaw: number, pitch: number): FlyView {
+function cameraView(camera: ActiveCamera, yaw: number, pitch: number): FlyView {
   return {
     x: camera.position.x,
     y: camera.position.y,
@@ -201,13 +184,12 @@ function cameraView(camera: THREE.Camera, yaw: number, pitch: number): FlyView {
   };
 }
 
-function resizeTopCamera(camera: THREE.OrthographicCamera, width: number, height: number) {
-  const aspect = width / Math.max(1, height);
+function resizeTopCamera(camera: OrthographicCamera, width: number, height: number) {
+  const aspect = Math.max(1, width) / Math.max(1, height);
   camera.left = (-TOP_ORTHO_HEIGHT * aspect) / 2;
   camera.right = (TOP_ORTHO_HEIGHT * aspect) / 2;
   camera.top = TOP_ORTHO_HEIGHT / 2;
   camera.bottom = -TOP_ORTHO_HEIGHT / 2;
-  camera.updateProjectionMatrix();
 }
 
 function isTopViewMode(mode: ViewMode): boolean {
@@ -226,20 +208,16 @@ function setControlsEnabled(engine: Engine, mode: ViewMode) {
   engine.topOrthographicControls.setEnabled(mode === 'topOrthographic');
 }
 
-function cameraOrientation(camera: THREE.Camera): { yaw: number; pitch: number } {
-  camera.getWorldDirection(cameraDirection);
-  return {
-    yaw: normalizeFlyYaw(Math.atan2(-cameraDirection.x, -cameraDirection.z)),
-    pitch: clampFlyPitch(Math.asin(THREE.MathUtils.clamp(cameraDirection.y, -1, 1))),
-  };
+function cameraOrientation(camera: ActiveCamera): { yaw: number; pitch: number } {
+  return { yaw: normalizeFlyYaw(camera.rotation.y), pitch: clampFlyPitch(camera.rotation.x) };
 }
 
-function orientationForMode(camera: THREE.Camera, viewMode: ViewMode): { yaw: number; pitch: number } {
+function orientationForMode(camera: ActiveCamera, viewMode: ViewMode): { yaw: number; pitch: number } {
   if (isTopViewMode(viewMode)) return { yaw: 0, pitch: -Math.PI / 2 };
   return cameraOrientation(camera);
 }
 
-function statsForCamera(s: ChunkSchedulerStats, camera: THREE.Camera, viewMode: ViewMode): ViewerStatsPayload {
+function statsForCamera(s: ChunkSchedulerStats, camera: ActiveCamera, viewMode: ViewMode): ViewerStatsPayload {
   const orientation = orientationForMode(camera, viewMode);
   return {
     ...s,
@@ -270,8 +248,8 @@ function diagnosticSnapshotForViewer(
     chunkRuntime: chunks?.diagnosticSnapshot() ?? null,
     topMap: engine.topMap.diagnosticSnapshot(),
     overlays: engine.overlays.diagnosticSnapshot(),
-    transparency: engine.transparency.diagnosticSnapshot(),
-    sky: engine.sky.diagnosticSnapshot(),
+    transparency: engine.display.diagnosticSnapshot(),
+    sky: engine.sky,
   };
 }
 
@@ -283,87 +261,47 @@ function dimensionDefinition(dimensions: DimensionMap, dimension: string): Viewe
   return dimensions[dimension] ?? DEFAULT_DIMENSION_DEF;
 }
 
-function createTerrainTexture(atlas: BuiltAtlas, renderer: THREE.WebGLRenderer): THREE.Texture {
-  const texture = new THREE.CanvasTexture(atlas.canvas);
-  texture.flipY = false;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function createRenderer(container: HTMLElement): THREE.WebGLRenderer {
-  const renderer = new THREE.WebGLRenderer({
-    antialias: false,
-    alpha: false,
-    depth: true,
-    stencil: false,
-    powerPreference: 'high-performance',
-    preserveDrawingBuffer: false,
-  });
+function pixelRatio() {
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-  const pixelRatioCap = memory !== undefined && memory <= 4 ? 1 : 1.5;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, pixelRatioCap));
-  renderer.setSize(container.clientWidth, container.clientHeight);
-  container.appendChild(renderer.domElement);
-  return renderer;
-}
-
-function createScene(): THREE.Scene {
-  const scene = new THREE.Scene();
-  // The scene root is fixed. Dynamic descendants still update normally; static
-  // chunk subtrees no longer inherit a forced world-matrix rewrite each frame.
-  scene.matrixAutoUpdate = false;
-  scene.updateMatrix();
-  scene.background = new THREE.Color(0x78a7ff);
-  return scene;
+  return Math.min(window.devicePixelRatio, memory !== undefined && memory <= 4 ? 1 : 1.5);
 }
 
 function createPerspectiveCamera(
   container: HTMLElement,
   initialView: InitialView,
   params: URLSearchParams,
-): THREE.PerspectiveCamera {
-  const camera = new THREE.PerspectiveCamera(
+): PerspectiveCamera {
+  const camera = new PerspectiveCamera(
     75,
-    container.clientWidth / container.clientHeight,
+    Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
     0.1,
     LONG_RANGE_CAMERA_FAR,
   );
-  camera.rotation.order = 'YXZ';
   camera.position.set(initialView.x, initialView.y, initialView.z);
   const lookAtTarget = initialView.hasAngles ? null : lookAtTargetFromParams(params, camera.position);
   if (lookAtTarget) camera.lookAt(...lookAtTarget);
   return camera;
 }
 
-function createTopPerspectiveCamera(container: HTMLElement, initialView: InitialView): THREE.PerspectiveCamera {
-  const camera = new THREE.PerspectiveCamera(
+function createTopPerspectiveCamera(container: HTMLElement, initialView: InitialView): PerspectiveCamera {
+  const camera = new PerspectiveCamera(
     TOP_PERSPECTIVE_FOV,
-    container.clientWidth / Math.max(1, container.clientHeight),
+    Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
     1,
     LONG_RANGE_CAMERA_FAR,
   );
-  camera.rotation.order = 'YXZ';
   camera.position.set(initialView.x, Math.max(TOP_CAMERA_HEIGHT, initialView.y), initialView.z);
   camera.rotation.set(-Math.PI / 2, 0, 0);
-  camera.updateProjectionMatrix();
   return camera;
 }
 
-function createTopOrthographicCamera(container: HTMLElement, initialView: InitialView): THREE.OrthographicCamera {
-  const camera = new THREE.OrthographicCamera();
+function createTopOrthographicCamera(container: HTMLElement, initialView: InitialView): OrthographicCamera {
+  const camera = new OrthographicCamera();
   resizeTopCamera(camera, container.clientWidth, container.clientHeight);
   camera.near = -2000;
   camera.far = 3000;
   camera.position.set(initialView.x, Math.max(TOP_CAMERA_HEIGHT, initialView.y), initialView.z);
-  camera.rotation.order = 'YXZ';
   camera.rotation.set(-Math.PI / 2, 0, 0);
-  camera.updateProjectionMatrix();
   return camera;
 }
 
@@ -414,7 +352,17 @@ function createInitPayload(resources: ViewerResources): Omit<WorkerInit, 'type'>
   };
 }
 
+async function openCanvas(container: HTMLElement) {
+  const canvas = document.createElement('canvas');
+  const ratio = pixelRatio();
+  canvas.width = Math.max(1, Math.floor(container.clientWidth * ratio));
+  canvas.height = Math.max(1, Math.floor(container.clientHeight * ratio));
+  canvas.style.width = canvas.style.height = '100%';
+  return Display.open(canvas, undefined, { mipmaps: true });
+}
+
 function createEngine(
+  display: Display,
   container: HTMLElement,
   resources: ViewerResources,
   initialView: InitialView,
@@ -422,32 +370,20 @@ function createEngine(
   fastMoveMultiplier: number,
   inertiaEnabled: boolean,
 ): Engine {
-  const renderer = createRenderer(container);
-  let transparency: TransparencyRenderer;
-  try {
-    transparency = new TransparencyRenderer(renderer);
-  } catch (error) {
-    renderer.dispose();
-    renderer.domElement.remove();
-    throw error;
-  }
-  const scene = createScene();
-  const skyObjects = new SkyScene(scene, resources.sky);
+  const { canvas } = display;
+  display.setAtlas(resources.atlas);
+  const sky = display.setSky(resources.sky);
+  display.frame.clear = hexToRgb(0x78a7ff);
   const cameras = createCameras(container, initialView);
-  const terrainTexture = createTerrainTexture(resources.atlas, renderer);
-  const shared = createSharedUniforms();
-  const textureAnimations = createTextureAnimationUniforms(resources.atlas.animations);
-  const materials = createMaterials(terrainTexture, shared, textureAnimations);
-  const controls = createControls(renderer.domElement, cameras, initialView, fastMoveMultiplier, inertiaEnabled);
+  const controls = createControls(canvas, cameras, initialView, fastMoveMultiplier, inertiaEnabled);
   const budget = resolveViewerResourceBudget(readViewerCapabilities());
-  const overlayScene = new OverlayScene(scene, shared, createOverlayMediaLoader(decodeOverlayMedia));
-  const topMap = new TopMapRuntime(new TopMapScene(scene, shared), budget.topMapResidentTiles);
+  const overlayScene = new OverlayScene(display, createOverlayMediaLoader(decodeOverlayMedia));
+  const topMap = new TopMapRuntime(new TopMapScene(display), budget.topMapResidentTiles);
 
   const engine: Engine = {
     budget,
-    renderer,
-    transparency,
-    scene,
+    display,
+    animation: 0,
     perspectiveCamera: cameras.perspectiveCamera,
     topPerspectiveCamera: cameras.topPerspectiveCamera,
     topOrthographicCamera: cameras.topOrthographicCamera,
@@ -458,11 +394,7 @@ function createEngine(
     topMap,
     overlays: new OverlayRuntime(overlayScene, overlayTransport),
     overlayScene,
-    materials,
-    terrainTexture,
-    textureAnimations,
-    shared,
-    sky: skyObjects,
+    sky,
     biomes: resources.biomes,
     dimensions: resources.dimensions,
     renderKey: resources.renderKey,
@@ -475,41 +407,31 @@ function createEngine(
 
 function createResizeHandler(engine: Engine, container: HTMLElement): () => void {
   return () => {
-    const width = container.clientWidth;
-    const height = container.clientHeight;
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
     engine.perspectiveCamera.aspect = width / Math.max(1, height);
-    engine.perspectiveCamera.updateProjectionMatrix();
     engine.topPerspectiveControls.resize(width / Math.max(1, height), TOP_ORTHO_HEIGHT);
     resizeTopCamera(engine.topOrthographicCamera, width, height);
     engine.topOrthographicControls.resize(width / Math.max(1, height), TOP_ORTHO_HEIGHT);
-    engine.renderer.setSize(width, height);
+    const ratio = pixelRatio();
+    engine.display.resize(width * ratio, height * ratio);
   };
 }
 
 function disposeEngine(engine: Engine) {
-  engine.renderer.setAnimationLoop(null);
-  engine.transparency.dispose();
+  cancelAnimationFrame(engine.animation);
   engine.flyControls.dispose();
   engine.topPerspectiveControls.dispose();
   engine.topOrthographicControls.dispose();
   engine.topMap.dispose();
   engine.overlays.dispose();
-  engine.sky.dispose();
-  for (const material of engine.materials.all) material.dispose();
-  engine.textureAnimations.info.dispose();
-  engine.textureAnimations.frames.dispose();
-  engine.terrainTexture.dispose();
-  engine.renderer.renderLists.dispose();
-  engine.renderer.dispose();
-  engine.renderer.forceContextLoss();
-  engine.renderer.domElement.remove();
+  engine.display.dispose();
+  engine.display.canvas.remove();
 }
 
 function createFrameState(initialViewMode: ViewMode): FrameState {
   return {
-    timer: new THREE.Timer(),
-    skyColor: new THREE.Color(),
-    horizonColor: new THREE.Color(),
+    previousTime: performance.now(),
     activeViewMode: initialViewMode,
     lastStatsReport: 0,
     lastPersist: 0,
@@ -563,7 +485,7 @@ function dayFactorForDimension(dimDef: ViewerDimensionDef, timeOfDay: number): n
   return clamp01(Math.cos(timeOfDay * Math.PI * 2) * 2 + 0.5);
 }
 
-function resolveBiomeName(chunks: ChunkRuntime | null, dimDef: ViewerDimensionDef, camera: THREE.Camera): string {
+function resolveBiomeName(chunks: ChunkRuntime | null, dimDef: ViewerDimensionDef, camera: ActiveCamera): string {
   const ccx = Math.floor(camera.position.x / 16);
   const ccz = Math.floor(camera.position.z / 16);
   return chunks?.biomeAt(ccx, ccz) ?? dimDef?.defaultBiome ?? 'minecraft:plains';
@@ -598,13 +520,13 @@ function fogDensity(dimensionSky: 'normal' | 'nether' | 'end'): number {
 function applyFogRange(engine: Engine, topView: boolean, dense: boolean, viewDistance: number, lodDistance: number) {
   const viewBlocks = viewDistance * 16;
   if (topView) {
-    engine.shared.fogNear.value = 1e9;
-    engine.shared.fogFar.value = 1e9 + 1;
-    engine.shared.envFogDensity.value = 0;
+    engine.display.frame.fogNear = 1e7;
+    engine.display.frame.fogFar = 2e7;
+    engine.display.frame.envFogDensity = 0;
     return;
   }
-  engine.shared.fogNear.value = dense ? viewBlocks * 0.1 : viewBlocks * 0.6;
-  engine.shared.fogFar.value = (viewDistance + lodDistance) * 16 * (dense ? 0.6 : 0.95);
+  engine.display.frame.fogNear = dense ? viewBlocks * 0.1 : viewBlocks * 0.6;
+  engine.display.frame.fogFar = (viewDistance + lodDistance) * 16 * (dense ? 0.6 : 0.95);
 }
 
 function applyLightingAndFog(
@@ -613,15 +535,13 @@ function applyLightingAndFog(
   props: ViewerOptions,
   dimDef: ViewerDimensionDef,
   topView: boolean,
-  skyColor: THREE.Color,
-  horizonColor: THREE.Color,
 ) {
   const camera = engine.activeCamera;
   const dayFactor = dayFactorForDimension(dimDef, props.timeOfDay);
   const dense = dimDef?.sky === 'nether';
 
-  engine.shared.skyDarken.value = dimDef?.hasSkyLight ? 0.05 + 0.95 * dayFactor : 0;
-  engine.shared.ambient.value = dimDef?.ambientLight ?? 0.18;
+  engine.display.frame.skyDarken = dimDef?.hasSkyLight ? 0.05 + 0.95 * dayFactor : 0;
+  engine.display.frame.ambient = dimDef?.ambientLight ?? 0.18;
   applyFogRange(engine, topView, dense, props.viewDistance, props.lodDistance);
 
   const biomeName = resolveBiomeName(chunks, dimDef, camera);
@@ -636,34 +556,31 @@ function applyLightingAndFog(
   const bright = 0.15 + 0.85 * (dimDef?.hasSkyLight ? dayFactor : 1);
   const skyDim = skyDimFactor(dimensionSky);
 
-  skyColor.setRGB(sky[0] * bright * skyDim, sky[1] * bright * skyDim, sky[2] * bright * skyDim);
-  (engine.scene.background as THREE.Color).lerp(skyColor, 0.05);
-
+  const frame = engine.display.frame;
   const fogBright = dimensionSky === 'normal' ? bright : 1;
-  horizonColor
-    .setRGB(fog[0] * fogBright, fog[1] * fogBright, fog[2] * fogBright)
-    .lerp(skyColor, dimensionSky === 'normal' ? 0.3 : 0.1);
-
-  engine.shared.fogColor.value.copy(horizonColor).lerp(engine.scene.background as THREE.Color, dense ? 0.15 : 0.45);
-  engine.shared.envFogColor.value
-    .copy(engine.shared.fogColor.value)
-    .lerp(
-      engine.scene.background as THREE.Color,
+  for (let i = 0; i < 3; i++) {
+    const skyColor = sky[i] * bright * skyDim;
+    frame.sky[i] = skyColor;
+    frame.clear[i] += (skyColor - frame.clear[i]) * 0.05;
+    const horizon = (frame.horizon[i] = mix(fog[i] * fogBright, skyColor, dimensionSky === 'normal' ? 0.3 : 0.1));
+    const fogColor = (frame.fogColor[i] = mix(horizon, frame.clear[i], dense ? 0.15 : 0.45));
+    frame.envFogColor[i] = mix(
+      fogColor,
+      frame.clear[i],
       dimensionSky === 'normal' ? 0.35 : dimensionSky === 'end' ? 0.3 : 0.1,
     );
-  if (!topView) engine.shared.envFogDensity.value = fogDensity(dimensionSky);
-
-  engine.sky.update(
-    camera,
-    props.timeOfDay,
-    dayFactor,
-    !topView && props.viewMode === 'perspective' && dimensionSky === 'normal',
-    skyColor,
-    horizonColor,
-  );
+  }
+  if (!topView) frame.envFogDensity = fogDensity(dimensionSky);
+  frame.timeOfDay = props.timeOfDay;
+  frame.dayFactor = dayFactor;
+  frame.skyVisible = !topView && dimensionSky === 'normal';
 }
 
-function getPersistableView(engine: Engine, camera: THREE.Camera, viewMode: ViewMode): FlyView {
+function mix(a: number, b: number, t: number) {
+  return a + (b - a) * t;
+}
+
+function getPersistableView(engine: Engine, camera: ActiveCamera, viewMode: ViewMode): FlyView {
   const flyView = engine.flyControls.getView();
   return isTopViewMode(viewMode) ? cameraView(camera, flyView.yaw, flyView.pitch) : flyView;
 }
@@ -672,7 +589,7 @@ function maybeReportStats(
   state: FrameState,
   now: number,
   latestStats: ChunkSchedulerStats,
-  camera: THREE.Camera,
+  camera: ActiveCamera,
   viewMode: ViewMode,
   onStats?: ViewerOptions['onStats'],
 ) {
@@ -685,7 +602,7 @@ function maybePersistActiveView(
   state: FrameState,
   now: number,
   engine: Engine,
-  camera: THREE.Camera,
+  camera: ActiveCamera,
   viewMode: ViewMode,
 ) {
   if (now - state.lastPersist <= 500) return;
@@ -697,15 +614,15 @@ function maybePersistActiveView(
 
 function renderFrame({ engine, chunks, latestStats, props, capabilities, state }: FrameContext) {
   const now = performance.now();
-  state.timer.update(now);
-  const dt = Math.min(state.timer.getDelta(), 0.1);
-  engine.shared.animationTime.value = now / 1000;
+  const dt = Math.min((now - state.previousTime) / 1000, 0.1);
+  state.previousTime = now;
+  engine.display.frame.ticks = Math.floor(now / 50);
   state.activeViewMode = syncViewMode(engine, state.activeViewMode, props.viewMode);
   updateActiveControls(engine, props.viewMode, dt);
 
   const topView = isTopViewMode(props.viewMode);
   const dimDef = updateChunksAndTopMap(engine, chunks, props, capabilities, now);
-  applyLightingAndFog(engine, chunks, props, dimDef, topView, state.skyColor, state.horizonColor);
+  applyLightingAndFog(engine, chunks, props, dimDef, topView);
 
   const camera = engine.activeCamera;
   engine.overlays.configure(
@@ -714,11 +631,11 @@ function renderFrame({ engine, chunks, latestStats, props, capabilities, state }
     !!props.overlaysEnabled && !!serviceCapabilities().delivery.families.includes('overlay-media'),
   );
   engine.overlays.tick(now);
-  engine.overlayScene.render(engine.renderer, {
+  engine.overlayScene.render({
     camera,
     topView,
-    width: engine.renderer.domElement.clientWidth,
-    height: engine.renderer.domElement.clientHeight,
+    width: engine.display.canvas.clientWidth,
+    height: engine.display.canvas.clientHeight,
     now,
     dayFactor: dayFactorForDimension(dimDef, props.timeOfDay),
     sky: dimensionSkyMode(dimDef),
@@ -728,13 +645,13 @@ function renderFrame({ engine, chunks, latestStats, props, capabilities, state }
   if (now - state.lastStatsReport > 250) props.onOverlayStatus?.(engine.overlays.diagnosticSnapshot());
   maybeReportStats(state, now, latestStats, camera, props.viewMode, props.onStats);
   maybePersistActiveView(state, now, engine, camera, props.viewMode);
-  engine.transparency.render(engine.scene, camera);
+  engine.display.draw(camera);
 }
 
 function createChunkRuntime(engine: Engine, props: ViewerOptions): ChunkRuntime {
   const dimDef = dimensionDefinition(engine.dimensions, props.dimension);
   return new ChunkRuntime(
-    new ChunkScene(engine.scene, engine.materials),
+    new ChunkScene(engine.display),
     engine.initPayload,
     {
       renderRoot: resourceClient.current(props.world)!.renderRoot,
@@ -784,7 +701,7 @@ function updateRuntimeAfterCameraTarget(engine: Engine, chunks: ChunkRuntime | n
 }
 
 /**
- * Owns the canvas, WebGL resources and world lifecycle independently of UI
+ * Owns the canvas, WebGPU resources and world lifecycle independently of UI
  * rendering. Call update with current options and dispose when the host is
  * removed. Updates during resource loading apply to the eventual engine;
  * disposed controllers ignore all late resources and capability responses.
@@ -800,8 +717,7 @@ export class ViewerController {
   private resourceRequest = new AbortController();
   private resourceGeneration = 0;
   private readonly unsubscribe: () => void;
-  private onResize: (() => void) | null = null;
-  private frameState: FrameState | null = null;
+  private resizeObserver: ResizeObserver | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -826,12 +742,15 @@ export class ViewerController {
     void this.initialize();
   }
 
-  private async initialize(): Promise<void> {
+  private async initialize(restoring?: ViewerResources): Promise<void> {
     const generation = ++this.resourceGeneration;
     const controller = this.resourceRequest;
+    // Device selection and shader compilation overlap resource fetches. The
+    // canvas stays detached until its verified atlas and sky are installed.
+    const pending = openCanvas(this.container);
+    let attached = false;
     try {
-      THREE.ColorManagement.enabled = false;
-      const resources = await loadViewerResources(controller.signal);
+      const [resources, display] = await Promise.all([restoring ?? loadViewerResources(controller.signal), pending]);
       for (;;) {
         const world = this.props.world;
         if (!world) break;
@@ -855,29 +774,54 @@ export class ViewerController {
       }
       if (this.disposed || generation !== this.resourceGeneration) return;
       const props = this.props;
+      const previous = restoring ? this.engine : null;
       const engine = createEngine(
+        display,
         this.container,
         resources,
-        readInitialView(location.search, readStored(browserStorage('localStorage'), VIEW_STORAGE_KEY)),
+        previous
+          ? { ...previous.flyControls.getView(), hasAngles: true }
+          : readInitialView(location.search, readStored(browserStorage('localStorage'), VIEW_STORAGE_KEY)),
         props.viewMode,
         props.fastMoveMultiplier,
         props.inertiaEnabled,
       );
+      if (previous) {
+        for (const key of ['topPerspectiveCamera', 'topOrthographicCamera'] as const) {
+          const {
+            position: { x, y, z },
+            zoom,
+          } = previous[key];
+          engine[key].position.set(x, y, z);
+          engine[key].zoom = zoom;
+        }
+      }
       if (this.engine) {
         this.chunks?.dispose();
         this.chunks = null;
-        this.frameState?.timer.dispose();
-        if (this.onResize) window.removeEventListener('resize', this.onResize);
+        this.resizeObserver?.disconnect();
         disposeEngine(this.engine);
       }
+      this.container.appendChild(engine.display.canvas);
       this.engine = engine;
-      this.onResize = createResizeHandler(engine, this.container);
-      window.addEventListener('resize', this.onResize);
+      attached = true;
+      const resize = createResizeHandler(engine, this.container);
+      this.resizeObserver = new ResizeObserver(resize);
+      this.resizeObserver.observe(this.container);
       const state = createFrameState(props.viewMode);
-      state.timer.connect(document);
-      this.frameState = state;
-      this.syncEngine(null);
-      engine.renderer.setAnimationLoop(() => {
+      resize();
+      this.syncEngine(null, !!previous);
+      const recover = () => {
+        // A newer render root already has its own initialization in flight.
+        if (generation === this.resourceGeneration) void this.initialize(resources);
+      };
+      const tick = () => {
+        if (this.disposed || engine !== this.engine) return;
+        // Recreate all GPU handles and reload resident terrain after device loss.
+        if (engine.display.gpu.lost()) {
+          recover();
+          return;
+        }
         try {
           renderFrame({
             engine,
@@ -887,16 +831,27 @@ export class ViewerController {
             capabilities: this.capabilities,
             state,
           });
+          engine.animation = requestAnimationFrame(tick);
         } catch (error) {
-          engine.renderer.setAnimationLoop(null);
+          if (engine.display.gpu.lost()) {
+            recover();
+            return;
+          }
           if (!this.disposed) this.onError(error instanceof Error ? error.message : String(error));
         }
-      });
+      };
+      engine.animation = requestAnimationFrame(tick);
       this.onReady?.();
     } catch (error) {
       if (this.disposed || generation !== this.resourceGeneration) return;
       controller.abort();
       if (!this.disposed) this.onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (!attached)
+        void pending.then(
+          (d) => d.dispose(),
+          () => {},
+        );
     }
   }
 
@@ -944,7 +899,7 @@ export class ViewerController {
     this.syncEngine(previous);
   }
 
-  private syncEngine(previous: ViewerOptions | null): void {
+  private syncEngine(previous: ViewerOptions | null, restoring = false): void {
     const engine = this.engine;
     if (!engine) return;
     const props = this.props;
@@ -995,7 +950,7 @@ export class ViewerController {
       );
     }
     const target = props.cameraTarget;
-    if (target && (!previous || target.seq !== previous.cameraTarget?.seq)) {
+    if (!restoring && target && (!previous || target.seq !== previous.cameraTarget?.seq)) {
       moveCameraToTarget(engine, target, props.viewMode);
       persistView(getPersistableView(engine, engine.activeCamera, props.viewMode), true);
       props.onStats?.(statsForCamera(this.latestStats, engine.activeCamera, props.viewMode));
@@ -1014,8 +969,7 @@ export class ViewerController {
     this.worldRequest?.abort();
     this.worldRequest = null;
     this.props.onDiagnosticSnapshotProvider?.(null);
-    if (this.onResize) window.removeEventListener('resize', this.onResize);
-    this.frameState?.timer.dispose();
+    this.resizeObserver?.disconnect();
     this.chunks?.dispose();
     this.chunks = null;
     if (this.engine) disposeEngine(this.engine);
@@ -1023,6 +977,6 @@ export class ViewerController {
   }
 }
 
-function hexToRgb(hex: number) {
+function hexToRgb(hex: number): Rgb {
   return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 }

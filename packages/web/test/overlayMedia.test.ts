@@ -2,51 +2,71 @@ import { createOverlayMediaLoader } from '../src/runtime/overlayMediaLoader.js';
 import type { MediaFeature, MediaVersion } from '@violet-map/core/overlays';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as THREE from 'three';
-import { decodeOverlayMedia, modelResource } from '../src/render/overlayMedia.js';
+import { decodeOverlayMedia, modelResource, type MediaDevice } from '../src/render/overlayMedia.js';
 
 const loadMedia = createOverlayMediaLoader(decodeOverlayMedia);
 
-test('GLB instances share immutable GPU data and close shared image bitmaps exactly once', () => {
-  let closed = 0,
-    textureDisposed = 0,
-    geometryDisposed = 0,
-    materialDisposed = 0;
-  const image = {
-    width: 4,
-    height: 4,
-    close: () => {
-      closed++;
+test('GLB instances reuse one GPU asset and release it exactly once', () => {
+  const allocations: number[] = [];
+  const released: number[] = [];
+  const placements: { id: number; order: number; feature: MediaFeature }[] = [];
+  const gpu: MediaDevice = {
+    overlay_upload(glb, images) {
+      allocations.push(glb.length);
+      assert.equal(images.length, 1);
+      return JSON.stringify({ id: 5, bytes: 600 });
+    },
+    overlay_instance(id, order, json) {
+      placements.push({ id, order, feature: JSON.parse(json) });
+      return placements.length;
+    },
+    overlay_release(id) {
+      released.push(id);
     },
   };
-  const texture = new THREE.Texture(image);
-  texture.addEventListener('dispose', () => {
-    textureDisposed++;
-  });
-  const geometry = new THREE.BoxGeometry();
-  geometry.addEventListener('dispose', () => {
-    geometryDisposed++;
-  });
-  const material = new THREE.MeshStandardMaterial({ map: texture });
-  material.addEventListener('dispose', () => {
-    materialDisposed++;
-  });
-  const scene = new THREE.Group();
-  scene.add(new THREE.Mesh(geometry, material), new THREE.Mesh(geometry, material));
-  const resource = modelResource(scene);
-  const feature = { placement: 'model' } as MediaFeature;
-  const a = resource.instantiate(feature),
-    b = resource.instantiate(feature),
-    label = resource.instantiate({ ...feature, lighting: 'label' });
-  a.position.x = 25;
-  assert.equal(b.position.x, 0);
-  assert.equal((a.children[0] as THREE.Mesh).geometry, (b.children[0] as THREE.Mesh).geometry);
-  assert.equal((label.children[0] as THREE.Mesh).material instanceof THREE.MeshBasicMaterial, true);
-  resource.dispose();
-  resource.dispose();
+  const resource = modelResource(gpu, new Uint8Array(44), [[1, 1, new Uint8Array(4)]]);
+  const feature = { placement: 'model', position: [1, 2, 3], lighting: 'scene' } as MediaFeature;
+  const a = resource.instantiate(feature, 0);
+  const b = resource.instantiate({ ...feature, position: [4, 5, 6] }, 1);
+  const label = resource.instantiate({ ...feature, lighting: 'label' }, 2);
+  assert.deepEqual([a, b, label], [1, 2, 3]);
+  assert.deepEqual(allocations, [44]);
   assert.deepEqual(
-    { closed, textureDisposed, geometryDisposed, materialDisposed },
-    { closed: 1, textureDisposed: 1, geometryDisposed: 1, materialDisposed: 1 },
+    placements.map((p) => p.id),
+    [5, 5, 5],
+  );
+  assert.deepEqual(
+    placements.map((p) => p.order),
+    [0, 1, 2],
+  );
+  assert.deepEqual(placements[0].feature.position, [1, 2, 3]);
+  assert.deepEqual(placements[1].feature.position, [4, 5, 6]);
+  assert.equal(placements[2].feature.lighting, 'label');
+  assert.equal(resource.bytes, 600);
+  resource.dispose();
+  resource.dispose();
+  assert.deepEqual(released, [5]);
+  assert.throws(() => resource.instantiate(feature, 3), /disposed/);
+});
+
+test('static GLB upload rejects external dependencies and truncated image views before GPU work', async () => {
+  const version = { mediaType: 'model/gltf-binary' } as MediaVersion;
+  const glb = (model: unknown) => {
+    const raw = new TextEncoder().encode(JSON.stringify(model));
+    const bytes = new Uint8Array(28 + raw.length);
+    const view = new DataView(bytes.buffer);
+    for (const [i, v] of [0x46546c67, 2, bytes.length, raw.length, 0x4e4f534a].entries())
+      view.setUint32(i * 4, v, true);
+    bytes.set(raw, 20);
+    view.setUint32(24 + raw.length, 0x004e4942, true);
+    return bytes.buffer;
+  };
+  const decode = (model: unknown) =>
+    decodeOverlayMedia(glb(model), version, new AbortController().signal, 4096, {} as MediaDevice);
+  await assert.rejects(decode({ buffers: [{ uri: 'https://example.invalid/texture' }] }), /embedded/);
+  await assert.rejects(
+    decode({ images: [{ mimeType: 'image/png', bufferView: 0 }], bufferViews: [{ buffer: 0, byteLength: 100 }] }),
+    /image range/,
   );
 });
 
@@ -80,6 +100,7 @@ test('media failures and download limits fail before optional loaders, preservin
       },
       new AbortController().signal,
       4096,
+      {} as MediaDevice,
     ),
     /resource (?:size|digest)/,
   );
@@ -96,6 +117,7 @@ test('media failures and download limits fail before optional loaders, preservin
       },
       new AbortController().signal,
       4096,
+      {} as MediaDevice,
     ),
     /download budget/,
   );
@@ -126,6 +148,7 @@ test('media failures and download limits fail before optional loaders, preservin
       },
       new AbortController().signal,
       4096,
+      {} as MediaDevice,
     ),
     /resource (?:size|digest)/,
   );
@@ -144,6 +167,7 @@ test('media failures and download limits fail before optional loaders, preservin
       },
       new AbortController().signal,
       4096,
+      {} as MediaDevice,
     ),
     /HTTP 503/,
   );

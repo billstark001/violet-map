@@ -1,4 +1,4 @@
-import { chromiumExecutablePath } from '../helpers/browser.mjs';
+import { chromiumExecutablePath, webGpuTestArgs } from '../helpers/browser.mjs';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -12,7 +12,7 @@ import { createServices } from '../../packages/server/src/services.js';
 import { loadServerConfig } from '../../packages/server/src/configuration.js';
 import { project, closeServer, serverOrigin, startStaticSite } from './helpers/frontend.js';
 
-test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities and token isolation', async (t) => {
+test('three origins: static prefixes, CORS pixels/WebGPU, uploads, capabilities and token isolation', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-frontend-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const { PNG } = createRequire(new URL('../../packages/resources/package.json', import.meta.url))('pngjs');
@@ -75,7 +75,7 @@ test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities a
   const browser = await chromium.launch({
     executablePath: chrome,
     headless: true,
-    args: ['--enable-unsafe-swiftshader'],
+    args: webGpuTestArgs(),
   });
   t.after(() => browser.close());
   const context = await browser.newContext({ locale: 'en-US' });
@@ -160,17 +160,30 @@ test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities a
       ctx.drawImage(image, 0, 0);
       sizes.push(ctx.getImageData(0, 0, 1, 1).data[3]);
     }
-    const gpu = document.createElement('canvas').getContext('webgl2')!;
-    const texture = gpu.createTexture();
-    gpu.bindTexture(gpu.TEXTURE_2D, texture);
-    gpu.texImage2D(gpu.TEXTURE_2D, 0, gpu.RGBA, gpu.RGBA, gpu.UNSIGNED_BYTE, images[0]);
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) throw new Error('No WebGPU device');
+    const device = await adapter.requestDevice();
+    device.pushErrorScope('validation');
+    const image = images[0];
+    const size = [image.width, image.height];
+    const { GPUTextureUsage } = globalThis as unknown as {
+      GPUTextureUsage: { COPY_DST: number; RENDER_ATTACHMENT: number };
+    };
+    const texture = device.createTexture({
+      size,
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    device.queue.copyExternalImageToTexture({ source: image }, { texture }, size);
+    const gpuError = await device.popErrorScope();
+    device.destroy();
     return {
       sizes,
-      gpuError: gpu.getError(),
+      gpuError: gpuError?.message ?? null,
       exposedEtag: (await fetch(`${apiBase}api/assets/texture/minecraft%3Ablock%2Fstone`)).headers.get('etag'),
     };
   }, apiBase);
-  assert.equal(pixels.gpuError, 0);
+  assert.equal(pixels.gpuError, null);
   assert.ok(pixels.exposedEtag);
   assert.ok(pixels.sizes.every((alpha) => alpha > 0));
   assert.deepEqual(errors, []);
@@ -320,6 +333,14 @@ test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities a
   const keys = await consolePage.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('admin-token')));
   assert.equal(keys.length, 1);
   assert.ok(keys[0].includes(apiBase));
+  await viewer.bringToFront();
+  await originalCanvas!.evaluate((canvas) => {
+    const context = (canvas as HTMLCanvasElement).getContext('webgpu') as GPUCanvasContext;
+    context.getConfiguration()!.device.destroy();
+  });
+  await viewer.waitForFunction((canvas) => !canvas.isConnected, originalCanvas);
+  await viewer.locator('#viewport canvas').waitFor();
+  assert.equal(await viewer.getByRole('alert').count(), 0);
   await viewer.screenshot({ path: path.join(root, 'viewer.png') });
   assert.deepEqual(errors, [], 'camera persistence must tolerate restricted history without interrupting the viewer');
 });

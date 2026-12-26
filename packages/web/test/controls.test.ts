@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as THREE from 'three';
+import { PerspectiveCamera, OrthographicCamera } from '../src/render/camera.js';
 import { FlyControls, TopDownControls } from '../src/render/controls.js';
 
 type Handler = (event: any) => void;
@@ -73,7 +73,7 @@ test('camera controls clear movement keys released over an input', () => {
     HTMLElement: FakeElement,
   });
   try {
-    const flyCamera = new THREE.PerspectiveCamera();
+    const flyCamera = new PerspectiveCamera();
     const fly = new FlyControls(canvas as unknown as HTMLElement, flyCamera);
     documentEvents.emit('keydown', { code: 'KeyW', target: canvas });
     fly.update(1);
@@ -84,7 +84,7 @@ test('camera controls clear movement keys released over an input', () => {
     assert.equal(flyCamera.position.z, flyZ);
     fly.dispose();
 
-    const topCamera = new THREE.OrthographicCamera(-1, 1, 1, -1);
+    const topCamera = new OrthographicCamera(-1, 1, 1, -1);
     const top = new TopDownControls(canvas as unknown as HTMLElement, topCamera);
     documentEvents.emit('keydown', { code: 'KeyW', target: canvas });
     top.update(1);
@@ -119,8 +119,8 @@ test('camera shortcuts prevent browser selection and scrolling without intercept
   });
   try {
     for (const create of [
-      () => new FlyControls(canvas as unknown as HTMLElement, new THREE.PerspectiveCamera()),
-      () => new TopDownControls(canvas as unknown as HTMLElement, new THREE.OrthographicCamera()),
+      () => new FlyControls(canvas as unknown as HTMLElement, new PerspectiveCamera()),
+      () => new TopDownControls(canvas as unknown as HTMLElement, new OrthographicCamera()),
     ]) {
       const controls = create();
       try {
@@ -180,7 +180,7 @@ test('control disposal stops held movement, releases locks and tolerates denied 
   });
   Object.assign(globalThis, { document, window: new FakeEvents(), HTMLElement: FakeElement });
   try {
-    const camera = new THREE.PerspectiveCamera();
+    const camera = new PerspectiveCamera();
     const fly = new FlyControls(canvas as unknown as HTMLElement, camera);
     canvas.requestPointerLock = () => Promise.reject(new Error('permission denied'));
     canvas.emit('click');
@@ -193,7 +193,7 @@ test('control disposal stops held movement, releases locks and tolerates denied 
     fly.update(1);
     assert.deepEqual(camera.position, before);
     assert.equal(unlocked, 1);
-    const topCamera = new THREE.OrthographicCamera();
+    const topCamera = new OrthographicCamera();
     const top = new TopDownControls(canvas as unknown as HTMLElement, topCamera);
     canvas.emit('pointerdown', { target: canvas, button: 0, pointerId: 7 });
     assert.equal(canvas.focusCount, 2, 'dragging the map takes keyboard focus too');
@@ -222,7 +222,7 @@ test('Ctrl and R accelerate every camera equally; Command release cannot leave m
   });
   try {
     for (const mode of ['fly', 'topPerspective', 'topOrthographic']) {
-      const camera = mode === 'topOrthographic' ? new THREE.OrthographicCamera() : new THREE.PerspectiveCamera();
+      const camera = mode === 'topOrthographic' ? new OrthographicCamera() : new PerspectiveCamera();
       const controls =
         mode === 'fly'
           ? new FlyControls(canvas as unknown as HTMLElement, camera)

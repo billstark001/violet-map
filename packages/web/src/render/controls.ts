@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import { type PerspectiveCamera, OrthographicCamera, type ActiveCamera, Vector3 } from './camera';
 import { FAST_MOVEMENT_KEYS, FLY_MOVEMENT_KEYS, TOP_MOVEMENT_KEYS } from '../view/navigationKeys';
 
 export interface FlyView {
@@ -16,7 +16,7 @@ export interface TopView {
   zoom: number;
 }
 
-export type TopDownCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
+export type TopDownCamera = PerspectiveCamera | OrthographicCamera;
 
 const FLY_KEYS = new Set<string>(FLY_MOVEMENT_KEYS);
 const TOP_KEYS = new Set<string>(TOP_MOVEMENT_KEYS);
@@ -72,12 +72,12 @@ export class FlyControls {
   private baseSpeed = 12;
   private fastMultiplier = 4;
   inertiaEnabled = false;
-  velocity = new THREE.Vector3();
+  velocity = new Vector3();
   acceleration = 48;
   damping = 4.5;
-  private readonly forward = new THREE.Vector3();
-  private readonly right = new THREE.Vector3();
-  private readonly move = new THREE.Vector3();
+  private readonly forward = new Vector3();
+  private readonly right = new Vector3();
+  private readonly move = new Vector3();
   private onMouseMove = (e: MouseEvent) => {
     if (!this.enabled) return;
     if (document.pointerLockElement !== this.dom) return;
@@ -104,10 +104,9 @@ export class FlyControls {
 
   constructor(
     private dom: HTMLElement,
-    private camera: THREE.Camera,
+    private camera: ActiveCamera,
     initial?: Pick<FlyView, 'yaw' | 'pitch'>,
   ) {
-    camera.rotation.order = 'YXZ';
     if (initial) this.setAngles(initial.yaw, initial.pitch);
     else this.syncFromCamera();
     dom.addEventListener('click', this.onClick);
@@ -210,7 +209,7 @@ export class TopDownControls {
   private fastMultiplier = 4;
   private dragging = false;
   private capturedPointerId: number | null = null;
-  private readonly move = new THREE.Vector3();
+  private readonly move = new Vector3();
   private readonly onKey = (e: KeyboardEvent) => {
     if (!this.enabled) return;
     handleMovementKey(e, this.keys, TOP_KEYS);
@@ -219,12 +218,11 @@ export class TopDownControls {
     if (!this.enabled) return;
     e.preventDefault();
     const factor = Math.exp(-e.deltaY * 0.0015);
-    if (this.camera instanceof THREE.OrthographicCamera) {
+    if (this.camera instanceof OrthographicCamera) {
       this.camera.zoom = Math.max(0.05, Math.min(32, this.camera.zoom * factor));
     } else {
       this.camera.position.y = Math.max(32, Math.min(4096, this.camera.position.y / factor));
     }
-    this.camera.updateProjectionMatrix();
   };
   private readonly onPointerDown = (e: PointerEvent) => {
     if (!this.enabled) return;
@@ -254,7 +252,6 @@ export class TopDownControls {
     private camera: TopDownCamera,
     initial?: Partial<TopView>,
   ) {
-    this.camera.rotation.order = 'YXZ';
     this.lockTopDown();
     if (initial) {
       this.camera.position.set(
@@ -262,13 +259,12 @@ export class TopDownControls {
         Number.isFinite(initial.y) ? initial.y! : this.camera.position.y,
         Number.isFinite(initial.z) ? initial.z! : this.camera.position.z,
       );
-      if (this.camera instanceof THREE.OrthographicCamera) {
+      if (this.camera instanceof OrthographicCamera) {
         this.camera.zoom = Math.max(
           0.05,
           Math.min(32, Number.isFinite(initial.zoom) ? initial.zoom! : this.camera.zoom),
         );
       }
-      this.camera.updateProjectionMatrix();
     }
     document.addEventListener('keydown', this.onKey, { capture: true, passive: false });
     document.addEventListener('keyup', this.onKey, true);
@@ -291,7 +287,7 @@ export class TopDownControls {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.move.x += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.move.x -= 1;
     const scale =
-      this.camera instanceof THREE.OrthographicCamera
+      this.camera instanceof OrthographicCamera
         ? 1 / Math.sqrt(this.camera.zoom)
         : Math.max(0.25, this.camera.position.y / 512);
     if (this.move.lengthSq() > 0)
@@ -308,7 +304,7 @@ export class TopDownControls {
   }
 
   resize(aspect: number, frustumHeight: number) {
-    if (this.camera instanceof THREE.OrthographicCamera) {
+    if (this.camera instanceof OrthographicCamera) {
       this.camera.left = (-frustumHeight * aspect) / 2;
       this.camera.right = (frustumHeight * aspect) / 2;
       this.camera.top = frustumHeight / 2;
@@ -316,7 +312,6 @@ export class TopDownControls {
     } else {
       this.camera.aspect = aspect;
     }
-    this.camera.updateProjectionMatrix();
   }
 
   setEnabled(value: boolean) {
@@ -335,8 +330,7 @@ export class TopDownControls {
       x: this.camera.position.x,
       y: this.camera.position.y,
       z: this.camera.position.z,
-      zoom:
-        this.camera instanceof THREE.OrthographicCamera ? this.camera.zoom : 512 / Math.max(1, this.camera.position.y),
+      zoom: this.camera instanceof OrthographicCamera ? this.camera.zoom : 512 / Math.max(1, this.camera.position.y),
     };
   }
 
@@ -366,11 +360,9 @@ export class TopDownControls {
 
   private worldPerPixel(): number {
     const height = Math.max(1, this.dom.clientHeight);
-    if (this.camera instanceof THREE.OrthographicCamera) {
+    if (this.camera instanceof OrthographicCamera) {
       return (this.camera.top - this.camera.bottom) / this.camera.zoom / height;
     }
-    return (
-      (2 * Math.max(1, this.camera.position.y) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5)) / height
-    );
+    return (2 * Math.max(1, this.camera.position.y) * Math.tan(((this.camera.fov * Math.PI) / 180) * 0.5)) / height;
   }
 }

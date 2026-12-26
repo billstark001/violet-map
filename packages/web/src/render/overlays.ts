@@ -271,9 +271,9 @@ export function areaMaskLayout(bounds: { min: Vec2; max: Vec2 }, worldPerPixel: 
   return { origin, size: [width * step, height * step], width, height, limited: step > desired * 1.001 };
 }
 
-/** Map world XZ to normalized texture UVs, flipping the image-space vertical axis. */
+/** WebGPU textures start at the top left, so positive world Z increases V. */
 export function areaMaskUv(point: Vec2, layout: MaskLayout): Vec2 {
-  return [(point[0] - layout.origin[0]) / layout.size[0], 1 - (point[1] - layout.origin[1]) / layout.size[1]];
+  return [(point[0] - layout.origin[0]) / layout.size[0], (point[1] - layout.origin[1]) / layout.size[1]];
 }
 
 /** Conservative world bounds after scale and XYZ Euler rotations in radians.

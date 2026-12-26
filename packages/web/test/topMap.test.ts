@@ -25,8 +25,33 @@ test('top-map mesh retains the final partial cell for non-dividing LOD steps', (
   };
   const mesh = buildTopMapMesh(data, { step: 2 });
   assert.ok(mesh);
+  assert.ok(mesh.indices instanceof Uint16Array);
+  assert.deepEqual([...mesh.uvs!.subarray(0, 4)], [0, 0, 26214, 0]);
+  assert.deepEqual([...mesh.lights.subarray(0, 2)], [255, 255]);
+  assert.deepEqual(mesh.bounds?.min, [0, -16, 0]);
   assert.deepEqual(mesh.bounds?.max, [size, 10, size]);
   assert.ok(buildTopMapMesh(data, { step: size + 1 }));
+});
+
+test('dense top-map tiles keep indices beyond 65535 and encode vertical surfaces', () => {
+  const size = 128;
+  const data: PreparedTopMapTile = {
+    payload: {
+      size: { blocks: size, samples: size, lightSamples: size, colorSamples: size },
+      sampleStride: 1,
+      lightStride: 1,
+      minY: -10,
+      approach: 'top',
+    } as TopMapTilePayload,
+    heights: new Int16Array(size * size).fill(-10),
+    colors: new Uint8Array(size * size * 4),
+    lights: new Uint8Array(size * size * 2),
+  };
+  const mesh = buildTopMapMesh(data, { step: 1 });
+  assert.ok(mesh);
+  assert.ok(mesh.indices instanceof Uint32Array);
+  assert.ok(mesh.indices.at(-1)! > 65_535);
+  assert.deepEqual(mesh.bounds, { min: [0, -26, 0], max: [size, -10, size] });
 });
 
 test('decoded top-map tiles reject missing fields and fractional strides', () => {

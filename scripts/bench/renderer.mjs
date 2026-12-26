@@ -17,8 +17,11 @@ const { values } = parseArgs({
     fixture: { type: 'string' },
     region: { type: 'string' },
     baseline: { type: 'string' },
+    vendor: { type: 'string' },
     cold: { type: 'boolean' },
     high: { type: 'boolean' },
+    atomic: { type: 'boolean' },
+    mipmaps: { type: 'boolean' },
     turns: { type: 'string', default: '9' },
     runs: { type: 'string', default: '7' },
     out: { type: 'string', default: 'renderer/results/browser' },
@@ -47,7 +50,12 @@ const bundle = await build({
   build: {
     target: 'esnext',
     write: false,
-    lib: { entry: 'test/renderer-bench.js', formats: ['es'], fileName: () => 'bench.js' },
+    assetsInlineLimit: 0,
+    rolldownOptions: {
+      input: path.join(web, 'test/renderer-bench.js'),
+      preserveEntrySignatures: 'strict',
+      output: { entryFileNames: 'bench.js' },
+    },
   },
 });
 const files = new Map();
@@ -58,7 +66,31 @@ serve('/favicon.ico', 'image/x-icon', '');
 
 serve('/', 'text/html', '<!doctype html><title>Renderer benchmark</title>');
 
-serve('/bench.js', 'text/javascript', bundle[0].output.find((f) => f.isEntry).code);
+for (const file of [bundle].flat()[0].output) {
+  if (file.type === 'chunk') serve('/' + file.fileName, 'text/javascript', file.code);
+  else if (file.fileName.endsWith('.wasm')) serve('/' + file.fileName, 'application/wasm', file.source);
+}
+
+// An optional external checkout supplies only the display benchmark. Both
+// versions use this checkout's production Worker and the same input blobs.
+const variants = { webgpu: '/bench.js' };
+
+if (values.baseline) {
+  const root = path.resolve(values.baseline, 'packages/web');
+  const old = await build({
+    root,
+    configFile: false,
+    logLevel: 'error',
+    build: {
+      target: 'esnext',
+      write: false,
+      lib: { entry: 'test/renderer-bench.js', formats: ['es'], fileName: () => 'baseline.js' },
+    },
+  });
+  const js = [old].flat()[0].output.find((f) => f.isEntry);
+  serve('/baseline.js', 'text/javascript', js.code);
+  variants.baseline = '/baseline.js';
+}
 
 const assets = path.join(web, 'dist/assets');
 const names = await fs.readdir(assets);
@@ -72,13 +104,6 @@ for (const name of names.filter((n) => n === worker || n.endsWith('.wasm')))
     name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript',
     await fs.readFile(path.join(assets, name)),
   );
-
-const variants = { wasm: '/assets/' + worker };
-
-if (values.baseline) {
-  serve('/baseline.js', 'text/javascript', await fs.readFile(values.baseline));
-  variants.js = '/baseline.js';
-}
 
 const doc = JSON.parse(await fs.readFile(path.join(fixture, 'scene.json'), 'utf8'));
 const { bundle: models, atlas, blockInfo, textureHasAlpha } = doc;
@@ -210,24 +235,54 @@ try {
         browser = await launch();
       }
       const page = await browser.newPage();
-      page.on('pageerror', (e) => console.error(e.message));
+      const errors = [];
+      page.on('pageerror', (e) => {
+        console.error(e.message);
+        errors.push(e.message);
+      });
+      if (name === 'webgpu')
+        await page.addInitScript(() => {
+          const original = GPUAdapter.prototype.requestDevice;
+          GPUAdapter.prototype.requestDevice = async function (...args) {
+            window.actualAdapter = {
+              vendor: this.info.vendor,
+              architecture: this.info.architecture,
+              device: this.info.device,
+              description: this.info.description,
+            };
+            const device = await original.apply(this, args);
+            device.addEventListener('uncapturederror', (e) => console.error(e.error.message));
+            return device;
+          };
+        });
       page.on('console', (m) => {
-        if (m.type() === 'error') console.error(m.text().slice(0, 280));
+        if (m.type() === 'error') {
+          console.error(m.text().slice(0, 500));
+          errors.push(m.text().slice(0, 500));
+        }
       });
       await page.goto(url);
       const { screenshots, ...data } = await page.evaluate(
-        async ([worker, capture, turns]) => {
-          const { run } = await import('/bench.js');
+        async ([worker, capture, turns, high, atomic, mipmaps, entry]) => {
+          const { run } = await import(entry);
           return Promise.race([
-            run(worker, capture, turns),
+            run(worker, capture, turns, high, atomic, mipmaps),
             new Promise((_, reject) => setTimeout(() => reject(Error('renderer timeout')), 30000)),
           ]);
         },
-        [variants[name], i === 0, turns],
+        ['/assets/' + worker, i === 0, turns, !!values.high, !!values.atomic, !!values.mipmaps, variants[name]],
       );
       for (const [index, png] of screenshots.entries())
         await fs.writeFile(path.join(out, name + index + '.png'), Buffer.from(png, 'base64'));
+      data.adapter = await page.evaluate(() => window.actualAdapter);
       await page.close();
+      assert.deepEqual(errors, [], 'GPU or page failure');
+      if (name === 'webgpu') assert.ok(data.status.triangles > 0, 'empty frame');
+      if (values.vendor)
+        assert.ok(
+          (data.adapter?.vendor || data.gpu).toLowerCase().includes(values.vendor.toLowerCase()),
+          'unexpected adapter: ' + JSON.stringify(data.adapter ?? data.gpu),
+        );
       results.push({ name, round: i, ...data });
       console.log(name, i, Math.round(data.times.first), 'ms', data.meshBytes, 'bytes');
     }
@@ -240,20 +295,17 @@ try {
   for (const name of Object.keys(variants)) {
     const rows = results.filter((r) => r.name === name);
     const times = Object.fromEntries(Object.keys(rows[0].times).map((k) => [k, median(rows.map((r) => r.times[k]))]));
-    for (const k of ['angles', 'edits']) times[k] = median(rows.flatMap((r) => r[k]));
+    for (const k of ['angles', 'submit', 'edits']) if (rows[0][k]) times[k] = median(rows.flatMap((r) => r[k]));
     times.lod = median(rows.map((r) => r.lod.reduce((a, b) => a + b, 0)));
-    console.log(name, rows[0].gpu, times);
+    console.log(name, rows[0].adapter ?? rows[0].gpu, times);
   }
   const differences = [];
   if (values.baseline)
     for (let i = 0; i < 4; i++) {
       const [a, b] = await Promise.all(
-        ['js', 'wasm'].map((name) =>
-          sharp(path.join(out, name + i + '.png'))
-            .removeAlpha()
-            .raw()
-            .toBuffer(),
-        ),
+        Object.keys(variants)
+          .map((name) => path.join(out, name + i + '.png'))
+          .map((file) => sharp(file).removeAlpha().raw().toBuffer()),
       );
       let sum = 0,
         different = 0,
@@ -272,7 +324,15 @@ try {
   await fs.writeFile(
     path.join(out, 'timings.json'),
     JSON.stringify(
-      { chrome: browser.version(), coldBrowser: !!values.cold, origin, size, results, differences },
+      {
+        chrome: browser.version(),
+        coldBrowser: !!values.cold,
+        mipmaps: !!values.mipmaps,
+        origin,
+        size,
+        results,
+        differences,
+      },
       null,
       2,
     ) + '\n',

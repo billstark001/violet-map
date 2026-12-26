@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { OverlayMask } from '../src/render/overlayMask.js';
 import {
   areaMaskLayout,
   areaMaskUv,
@@ -127,9 +128,36 @@ test('world-XZ mask UVs are height-independent, bounded, and report resolution c
   assert.equal(layout.limited, false);
   const uv = areaMaskUv([32, 64], layout);
   assert.ok(uv.every((v) => v > 0 && v < 1));
+  assert.deepEqual(areaMaskUv(layout.origin, layout), [0, 0]);
+  assert.ok(areaMaskUv([32, 100], layout)[1] > uv[1]);
   const huge = areaMaskLayout({ min: [-10000, -10000], max: [10000, 10000] }, 0.001, 256);
   assert.equal(huge.limited, true);
   assert.ok(huge.width <= 256 && huge.height <= 256);
+});
+
+test('a retained area mask uploads only on invalidation or layout change and releases once', () => {
+  const calls: number[][] = [];
+  const mask = new OverlayMask({
+    overlay_limit: () => 128,
+    overlay_mask: (w, h, rect) => calls.push([w, h, ...rect]),
+  });
+  const bounds = { min: [0, 0] as [number, number], max: [60, 80] as [number, number] };
+  mask.update(bounds, 0.5);
+  assert.equal(mask.layout?.limited, true);
+  assert.equal(mask.bytes, calls[0][0] * calls[0][1] * 4);
+  mask.update(bounds, 0.5);
+  assert.equal(calls.length, 1);
+  mask.invalidate();
+  mask.update(bounds, 0.5);
+  assert.deepEqual(calls[0], calls[1]);
+  mask.update(bounds, 4);
+  assert.equal(mask.layout?.limited, false);
+  assert.notDeepEqual(calls[1], calls[2]);
+  mask.update(null, 4);
+  mask.dispose();
+  assert.deepEqual(calls[3], [0, 0, 0, 0, 0, 0]);
+  assert.equal(calls.length, 4);
+  assert.equal(mask.bytes, 0);
 });
 
 test('media bounds include anchor, intrinsic orientation, scale, Euler rotations and billboard pivot', () => {

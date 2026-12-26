@@ -13,12 +13,10 @@ import {
   sampleCurve,
   type OverlayBounds,
 } from './overlays';
-import * as THREE from 'three';
-import { Line2 } from 'three/addons/lines/Line2.js';
-import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
-import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { PerspectiveCamera, type ActiveCamera } from './camera';
+import type { Display } from './display';
 import { log } from '../logger';
-import type { SharedUniforms } from './materials';
+
 import {
   planOverlayAdmission,
   planOverlayFeatures,
@@ -26,8 +24,8 @@ import {
   type OverlayCandidate,
 } from '../scheduling/overlayPlanner';
 import { OVERLAY_ADMISSION_LIMITS, OVERLAY_RETRY_MS } from '../scheduling/overlayPolicy';
-import { OverlayMask, createMaskMaterial } from './overlayMask';
-import type { OverlayMediaResource } from './overlayMedia';
+import { OverlayMask } from './overlayMask';
+import type { OverlayMediaResource, MediaDevice } from './overlayMedia';
 import type { OverlayMediaLoader } from '../runtime/overlayMediaLoader';
 import type { OverlayDisplay, OverlayDisplaySnapshot } from '../runtime/overlayDisplay';
 import { OverlayResourcePool, type ResourceLease } from '../resources/overlayPool';
@@ -37,16 +35,14 @@ interface RecordBase {
   feature: OverlayFeature;
   order: number;
   bounds: OverlayBounds;
-  object?: THREE.Object3D;
-  fill?: THREE.Mesh;
+  object?: number;
   lease?: ResourceLease<OverlayMediaResource>;
   retryAt?: number;
-  curve?: { material: LineMaterial; positions: number[]; capped: boolean };
-  dispose?: () => void;
+  curve?: { positions: number[]; capped: boolean };
 }
 
 export interface OverlayFrame {
-  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  camera: ActiveCamera;
   topView: boolean;
   width: number;
   height: number;
@@ -58,45 +54,29 @@ export interface OverlayFrame {
 }
 
 export class OverlayScene implements OverlayDisplay {
-  readonly group = new THREE.Group();
   private readonly mask: OverlayMask;
   private readonly records = new Map<string, RecordBase>();
   private pool = new OverlayResourcePool<OverlayMediaResource>();
   private media = new Map<string, OverlayMediaReference>();
-  private readonly lights = new THREE.Group();
-  private readonly hemisphere = new THREE.HemisphereLight(0xffffff, 0x888899, 1);
-  private readonly sun = new THREE.DirectionalLight(0xffffff, 2);
   private readonly issues = new Map<string, string>();
   private enabled = false;
   private disposed = false;
   private suppressed = 0;
   private samplingLimited = 0;
   private curvePoints = 0;
-  private readonly matrix = new THREE.Matrix4();
-  private readonly lastMatrix = new THREE.Matrix4();
-  private readonly frustum = new THREE.Frustum();
-  private readonly box = new THREE.Box3();
+  private matrix: number[] = [];
   private lastViewport = '';
   constructor(
-    private readonly scene: THREE.Scene,
-    private readonly shared: SharedUniforms,
-    private readonly loadMedia: OverlayMediaLoader<OverlayMediaResource>,
+    private readonly display: Pick<Display, 'gpu'>,
+    private readonly loadMedia: OverlayMediaLoader<OverlayMediaResource, MediaDevice>,
   ) {
-    this.mask = new OverlayMask(shared);
-    this.group.name = 'map-overlays';
-    scene.add(this.group);
-    this.sun.position.set(0.4, 1, 0.25);
-    this.lights.add(this.hemisphere, this.sun);
-    this.lights.visible = false;
-    scene.add(this.lights);
+    this.mask = new OverlayMask(display.gpu);
   }
+
   setEnabled(enabled: boolean) {
     this.enabled = enabled;
-    this.group.visible = enabled;
-    if (!enabled) {
-      this.shared.overlayMaskEnabled.value = 0;
-      this.lights.visible = false;
-    }
+    this.display.gpu.overlay_visible(enabled);
+    if (!enabled) this.mask.dispose();
   }
 
   reset() {
@@ -116,8 +96,7 @@ export class OverlayScene implements OverlayDisplay {
       const existing = this.records.get(key);
       if (existing && JSON.stringify(existing.feature) === JSON.stringify(feature)) {
         existing.order = order;
-        if (existing.object) this.orderObject(existing.object, existing.order);
-        if (existing.fill) existing.fill.renderOrder = existing.order;
+        if (existing.object !== undefined) this.display.gpu.overlay_order(existing.object, order);
         continue;
       }
       if (existing) {
@@ -158,27 +137,19 @@ export class OverlayScene implements OverlayDisplay {
     if (!item) throw new Error(`unknown media version ${feature.assetId}/${feature.versionId}`);
     return mediaBounds(feature, item.version);
   }
-  render(renderer: THREE.WebGLRenderer, frame: OverlayFrame) {
-    if (this.disposed) return;
-    if (!this.enabled) {
-      this.shared.overlayMaskEnabled.value = 0;
-      this.lights.visible = false;
-      return;
-    }
+  render(frame: OverlayFrame) {
+    if (this.disposed || !this.enabled) return;
     const camera = frame.camera;
-    camera.updateMatrixWorld();
-    this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this.frustum.setFromProjectionMatrix(this.matrix);
-    const viewport = `${frame.width}/${frame.height}`;
-    const resample = !this.matrix.equals(this.lastMatrix) || viewport !== this.lastViewport;
+    const matrix = camera.viewProjection();
+    const viewport = frame.width + '/' + frame.height;
+    const resample = viewport !== this.lastViewport || matrix.some((v, i) => v !== this.matrix[i]);
     if (resample) {
-      this.lastMatrix.copy(this.matrix);
+      this.matrix = matrix;
       this.lastViewport = viewport;
     }
     this.suppressed = 0;
     this.samplingLimited = 0;
-    let hasMedia = false,
-      maskBounds: { min: [number, number]; max: [number, number] } | null = null;
+    let maskBounds: { min: [number, number]; max: [number, number] } | null = null;
     const viewBounds = this.topBounds(frame);
     const candidates: OverlayCandidate[] = [];
     for (const record of this.records.values()) {
@@ -191,26 +162,33 @@ export class OverlayScene implements OverlayDisplay {
           record.bounds.max[2] >= viewBounds.min[1] &&
           record.bounds.min[2] <= viewBounds.max[1];
       else {
-        this.box.min.fromArray(record.bounds.min);
-        this.box.max.fromArray(record.bounds.max);
+        const { min, max } = record.bounds;
+        let padding = 0;
         if (f.kind === 'curve' && f.style.widthUnit === 'pixels') {
           const distance =
-            camera.position.distanceTo(this.box.getCenter(new THREE.Vector3())) +
-            this.box.getSize(new THREE.Vector3()).length();
-          const unit =
-            camera instanceof THREE.PerspectiveCamera
-              ? (2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / Math.max(1, frame.height)
-              : (camera.top - camera.bottom) / camera.zoom / Math.max(1, frame.height);
-          this.box.expandByScalar(unit * f.style.width);
+            camera.position.distanceTo({
+              x: (min[0] + max[0]) / 2,
+              y: (min[1] + max[1]) / 2,
+              z: (min[2] + max[2]) / 2,
+            }) + Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+          const span =
+            camera instanceof PerspectiveCamera
+              ? 2 * distance * Math.tan((camera.fov * Math.PI) / 360)
+              : camera.top - camera.bottom;
+          padding = (span * f.style.width) / (camera.zoom * Math.max(1, frame.height));
         }
-        visible = this.frustum.intersectsBox(this.box);
+        visible = camera.intersects(
+          padding ? min.map((v) => v - padding) : min,
+          padding ? max.map((v) => v + padding) : max,
+          matrix,
+        );
       }
       candidates.push({
         key: record.key,
         feature: f,
         spatiallyVisible: visible,
         retryAt: record.retryAt,
-        active: !!(record.object || record.fill || record.lease),
+        active: record.object !== undefined || !!record.lease || !!record.curve,
         curvePoints: record.curve ? record.curve.positions.length / 3 : 0,
       });
     }
@@ -230,59 +208,48 @@ export class OverlayScene implements OverlayDisplay {
       const f = record.feature;
       if (admission.activate) {
         try {
-          this.activate(record, renderer);
+          this.activate(record);
         } catch (error) {
           record.retryAt = frame.now + OVERLAY_RETRY_MS;
           this.issue(record.key, error);
         }
       }
-      if (admission.sample && record.object) this.sample(record, frame);
+      if (admission.sample && record.curve) this.sample(record, frame);
       if (record.curve?.capped) this.samplingLimited++;
-      if (f.kind === 'media') {
-        hasMedia = true;
-        if (record.object && f.placement === 'billboard')
-          record.object.quaternion
-            .copy(camera.quaternion)
-            .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...f.rotation, 'XYZ')));
-      }
-      if (f.kind === 'area') {
-        if (frame.topView && record.fill) {
-          record.fill.visible = true;
-          if (record.object) record.object.visible = false;
-          const min: [number, number] = [
-              Math.max(record.bounds.min[0], viewBounds.min[0]),
-              Math.max(record.bounds.min[2], viewBounds.min[1]),
-            ],
-            max: [number, number] = [
-              Math.min(record.bounds.max[0], viewBounds.max[0]),
-              Math.min(record.bounds.max[2], viewBounds.max[1]),
-            ];
-          if (!maskBounds) maskBounds = { min, max };
-          else
-            for (let axis = 0; axis < 2; axis++) {
-              maskBounds.min[axis] = Math.min(maskBounds.min[axis], min[axis]);
-              maskBounds.max[axis] = Math.max(maskBounds.max[axis], max[axis]);
-            }
-        } else {
-          if (record.fill) record.fill.visible = false;
-          if (record.object) record.object.visible = true;
-        }
+      if (f.kind === 'area' && frame.topView && record.object !== undefined) {
+        const min: [number, number] = [
+            Math.max(record.bounds.min[0], viewBounds.min[0]),
+            Math.max(record.bounds.min[2], viewBounds.min[1]),
+          ],
+          max: [number, number] = [
+            Math.min(record.bounds.max[0], viewBounds.max[0]),
+            Math.min(record.bounds.max[2], viewBounds.max[1]),
+          ];
+        if (!maskBounds) maskBounds = { min, max };
+        else
+          for (let axis = 0; axis < 2; axis++) {
+            maskBounds.min[axis] = Math.min(maskBounds.min[axis], min[axis]);
+            maskBounds.max[axis] = Math.max(maskBounds.max[axis], max[axis]);
+          }
       }
     }
-    this.mask.update(renderer, frame.topView ? maskBounds : null, this.worldPerPixel(frame));
-    this.lights.visible = hasMedia;
-    this.hemisphere.intensity =
-      frame.sky === 'normal' ? 0.4 + frame.dayFactor * 1.1 : Math.max(0.65, frame.ambient * 2);
-    this.hemisphere.color.set(frame.sky === 'nether' ? 0xffc0a0 : frame.sky === 'end' ? 0xc8bbff : 0xffffff);
-    this.sun.intensity = frame.sky === 'normal' ? 0.3 + frame.dayFactor * 2 : 0.7;
+    this.mask.update(frame.topView ? maskBounds : null, this.worldPerPixel(frame));
+    const normal = frame.sky === 'normal';
+    const hemisphere = normal ? 0.4 + frame.dayFactor * 1.1 : Math.max(0.65, frame.ambient * 2);
+    const sun = normal ? 0.3 + frame.dayFactor * 2 : 0.7;
+    const tint = frame.sky === 'nether' ? [1, 0.5271, 0.3515] : frame.sky === 'end' ? [0.5776, 0.4969, 1] : [1, 1, 1];
+    this.display.gpu.overlay_frame(
+      frame.topView,
+      new Float32Array([frame.width, frame.height, hemisphere, sun, ...tint, 0]),
+    );
   }
   private topBounds(frame: OverlayFrame) {
     const c = frame.camera;
     const halfH =
-      c instanceof THREE.PerspectiveCamera
-        ? (Math.max(c.near, c.position.y + 2048) * Math.tan(THREE.MathUtils.degToRad(c.fov) / 2)) / c.zoom
+      c instanceof PerspectiveCamera
+        ? (Math.max(c.near, c.position.y + 2048) * Math.tan((c.fov * Math.PI) / 360)) / c.zoom
         : (c.top - c.bottom) / c.zoom / 2;
-    const halfW = c instanceof THREE.PerspectiveCamera ? halfH * c.aspect : (c.right - c.left) / c.zoom / 2;
+    const halfW = c instanceof PerspectiveCamera ? halfH * c.aspect : (c.right - c.left) / c.zoom / 2;
     return {
       min: [c.position.x - halfW, c.position.z - halfH] as [number, number],
       max: [c.position.x + halfW, c.position.z + halfH] as [number, number],
@@ -290,95 +257,41 @@ export class OverlayScene implements OverlayDisplay {
   }
   private worldPerPixel(frame: OverlayFrame) {
     const c = frame.camera;
-    return c instanceof THREE.PerspectiveCamera
-      ? (2 * Math.max(c.near, c.position.y - frame.surfaceMaxY) * Math.tan(THREE.MathUtils.degToRad(c.fov) / 2)) /
+    return c instanceof PerspectiveCamera
+      ? (2 * Math.max(c.near, c.position.y - frame.surfaceMaxY) * Math.tan((c.fov * Math.PI) / 360)) /
           c.zoom /
           Math.max(1, frame.height)
       : (c.top - c.bottom) / c.zoom / Math.max(1, frame.height);
   }
-  private orderObject(object: THREE.Object3D, order: number) {
-    object.traverse((child) => {
-      child.renderOrder = 100 + order;
-    });
-  }
-  private activate(record: RecordBase, renderer: THREE.WebGLRenderer) {
+  private activate(record: RecordBase) {
     const feature = record.feature;
     record.retryAt = undefined;
     this.issues.delete(record.key);
     if (feature.kind === 'area') {
       const fill = buildAreaFill(feature),
         wall = buildAreaWall(feature);
-      const fillGeometry = new THREE.BufferGeometry();
-      fillGeometry.setAttribute('position', new THREE.BufferAttribute(fill.positions, 3));
-      fillGeometry.setIndex(new THREE.BufferAttribute(fill.indices, 1));
-      record.fill = new THREE.Mesh(fillGeometry, createMaskMaterial(feature.fill.color, feature.fill.opacity));
-      record.fill.position.fromArray(fill.origin);
-      record.fill.renderOrder = record.order;
-      this.mask.scene.add(record.fill);
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(wall.positions, 3));
-      geometry.setIndex(new THREE.BufferAttribute(wall.indices, 1));
-      geometry.computeBoundingSphere();
-      const material = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(feature.wall.color).convertSRGBToLinear(),
-        opacity: feature.wall.opacity,
-        transparent: true,
-        depthTest: feature.wall.occlusion === 'terrain',
-        depthWrite: feature.wall.opacity === 1,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      });
-      record.object = new THREE.Mesh(geometry, material);
-      record.object.position.fromArray(wall.origin);
-      this.orderObject(record.object, record.order);
-      this.group.add(record.object);
-      record.dispose = () => {
-        fillGeometry.dispose();
-        (record.fill!.material as THREE.Material).dispose();
-        geometry.dispose();
-        material.dispose();
-      };
+      record.object = this.display.gpu.overlay_area(
+        record.order,
+        JSON.stringify(feature),
+        fill.positions,
+        fill.indices,
+        wall.positions,
+        wall.indices,
+      );
       this.mask.invalidate();
     } else if (feature.kind === 'curve') {
-      const material = new LineMaterial({
-        color: new THREE.Color(feature.style.color).convertSRGBToLinear(),
-        linewidth: feature.style.width,
-        worldUnits: feature.style.widthUnit === 'blocks',
-        transparent: true,
-        opacity: feature.style.opacity,
-        depthTest: true,
-        depthWrite: feature.style.opacity === 1,
-        alphaToCoverage: true,
-      });
-      const geometry = new LineGeometry();
-      record.object = new Line2(geometry, material);
-      record.object.position.fromArray(feature.nodes[0].anchor);
-      record.object.frustumCulled = false;
-      record.curve = { material, positions: [], capped: false };
-      record.dispose = () => {
-        (record.object as Line2).geometry.dispose();
-        material.dispose();
-      };
-      this.orderObject(record.object, record.order);
-      this.group.add(record.object);
+      record.curve = { positions: [], capped: false };
     } else {
       const item = this.media.get(`${feature.assetId}/${feature.versionId}`);
       if (!item) throw new Error('unknown pinned media version');
       const lease = this.pool.acquire(`${item.version.digest}:${item.version.mediaType}:decode-v1`, (signal) =>
-        this.loadMedia(item, signal, renderer.capabilities.maxTextureSize),
+        this.loadMedia(item, signal, this.display.gpu.overlay_limit(), this.display.gpu),
       );
       record.lease = lease;
       lease.promise
         .then((resource) => {
           if (this.disposed || record.lease !== lease) return;
-          const object = new THREE.Group();
-          object.position.fromArray(feature.position);
-          object.rotation.set(...feature.rotation, 'XYZ');
-          object.scale.fromArray(feature.scale);
-          object.add(resource.instantiate(feature));
-          this.orderObject(object, record.order);
-          record.object = object;
-          this.group.add(object);
+          record.object = resource.instantiate(feature, record.order);
         })
         .catch((error) => {
           if (record.lease !== lease || this.disposed) return;
@@ -390,11 +303,10 @@ export class OverlayScene implements OverlayDisplay {
     }
   }
   private sample(record: RecordBase, frame: OverlayFrame) {
-    const feature = record.feature as CurveFeature,
-      line = record.object as Line2;
+    const feature = record.feature as CurveFeature;
     try {
       const sampled = sampleCurve(feature, {
-        projection: { matrix: this.matrix.elements, width: frame.width, height: frame.height },
+        projection: { matrix: this.matrix, width: frame.width, height: frame.height },
         ...curveSamplingBudget(this.curvePoints, record.curve!.positions.length / 3, OVERLAY_ADMISSION_LIMITS),
       });
       record.curve!.capped = sampled.capped;
@@ -402,14 +314,12 @@ export class OverlayScene implements OverlayDisplay {
         positions = sampled.points.flatMap((point) => point.map((v, i) => v - origin[i]));
       const previous = record.curve!.positions;
       if (previous.length !== positions.length || positions.some((v, i) => v !== previous[i])) {
-        const geometry = new LineGeometry();
-        geometry.setPositions(positions);
-        line.geometry.dispose();
-        line.geometry = geometry;
+        const id = this.display.gpu.overlay_curve(record.order, JSON.stringify(feature), new Float32Array(positions));
+        if (record.object !== undefined) this.display.gpu.overlay_remove(record.object);
+        record.object = id;
         this.curvePoints += (positions.length - previous.length) / 3;
         record.curve!.positions = positions;
       }
-      record.curve!.material.resolution.set(frame.width, frame.height);
     } catch (error) {
       this.issue(record.key, error);
       this.release(record);
@@ -423,17 +333,11 @@ export class OverlayScene implements OverlayDisplay {
   }
   private release(record: RecordBase) {
     if (record.curve) this.curvePoints -= record.curve.positions.length / 3;
-    record.dispose?.();
-    record.dispose = undefined;
-    if (record.object) {
-      this.group.remove(record.object);
-      record.object = undefined;
+    if (record.object !== undefined) {
+      this.display.gpu.overlay_remove(record.object);
+      if (record.feature.kind === 'area') this.mask.invalidate();
     }
-    if (record.fill) {
-      this.mask.scene.remove(record.fill);
-      this.mask.invalidate();
-    }
-    record.fill = undefined;
+    record.object = undefined;
     record.curve = undefined;
     record.lease?.release();
     record.lease = undefined;
@@ -444,13 +348,25 @@ export class OverlayScene implements OverlayDisplay {
     this.media.clear();
     this.mask.dispose();
     this.issues.clear();
-    this.lights.visible = false;
+    this.suppressed = this.samplingLimited = 0;
   }
+  /** Retained instances, in manifest order. Bounds use the same transforms as admission. */
+  objects() {
+    return [...this.records.values()].flatMap((record) => {
+      if (record.object === undefined) return [];
+      const { feature, bounds } = record;
+      const position =
+        feature.kind === 'media' ? feature.position : feature.kind === 'curve' ? feature.nodes[0].anchor : bounds.min;
+      const scale = feature.kind === 'media' ? feature.scale : [1, 1, 1];
+      return [{ id: record.object, position, scale, bounds }];
+    });
+  }
+
   diagnosticSnapshot(): OverlayDisplaySnapshot {
     const resources = this.pool.snapshot();
     return {
       features: this.records.size,
-      active: [...this.records.values()].filter((record) => record.object || record.fill || record.lease).length,
+      active: [...this.records.values()].filter((record) => record.object !== undefined || record.lease).length,
       suppressed: this.suppressed,
       versions: resources.versions,
       pending: resources.pending,
@@ -467,6 +383,5 @@ export class OverlayScene implements OverlayDisplay {
     this.disposed = true;
     this.clear();
     this.pool.dispose();
-    this.scene.remove(this.group, this.lights);
   }
 }

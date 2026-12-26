@@ -3,7 +3,8 @@ import { UNCLIPPED_VIEW } from '../src/view/worldGeometry.js';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
-import * as THREE from 'three';
+import { OrthographicCamera } from '../src/render/camera.js';
+import { RecordingDisplay, topTile } from './helpers/terrainDisplay.js';
 import { TopMapScene } from '../src/render/topMapScene.js';
 import { TopMapRuntime } from '../src/runtime/topMapRuntime.js';
 
@@ -24,12 +25,14 @@ test('a transient manifest failure is retried on a later update', async () => {
     if (calls === 1) throw new Error('temporary outage');
     return Response.json({ hasTopMap: false, world: 'world', dimension: 'minecraft:overworld' });
   };
-  const manager = new TopMapRuntime(new TopMapScene(new THREE.Scene(), {} as never), 96);
+  const gpu = new RecordingDisplay();
+  const display = new TopMapScene(gpu);
+  const manager = new TopMapRuntime(display, 96);
   try {
     manager.configure('world', 'minecraft:overworld', true);
     await setImmediate();
     assert.equal(manager.diagnosticSnapshot().manifestLoaded, false);
-    const camera = new THREE.OrthographicCamera(-10, 10, 10, -10);
+    const camera = new OrthographicCamera(-10, 10, 10, -10);
     camera.position.set(0, 100, 0);
     manager.update(captureView(camera, true, UNCLIPPED_VIEW), performance.now() + 6000, new Set());
     await setImmediate();
@@ -77,23 +80,19 @@ test('digest and archive scope switches abort pending tiles and dispose prior GP
       },
     });
   };
-  const manager = new TopMapRuntime(new TopMapScene(new THREE.Scene(), {} as never), 96);
+  const gpu = new RecordingDisplay();
+  const display = new TopMapScene(gpu);
+  const manager = new TopMapRuntime(display, 96);
   t.after(() => manager.dispose());
   manager.configure('archive', 'minecraft:overworld', true);
   await setImmediate();
-  // A resident fixture isolates replacement/disposal from GPU allocation and meshing.
   const state = manager as any;
-  let disposed = 0;
   const resident = () => {
-    const geometry = new THREE.BufferGeometry();
-    const material = new THREE.ShaderMaterial();
-    const texture = new THREE.Texture();
-    for (const resource of [geometry, material, texture]) resource.addEventListener('dispose', () => disposed++);
-    const mesh = new THREE.Mesh(geometry, material);
-    state.display.group.add(mesh);
-    state.display.tiles.set('0,0', { mesh, material, texture, step: 1, coverageKey: '*', meshBytes: 0 });
+    const data = topTile();
+    display.add('0,0', data);
+    display.update('0,0', 1, '*', undefined);
     state.scheduler.loaded('0,0', 0);
-    state.tiles.set('0,0', { texture });
+    state.tiles.set('0,0', data);
     const abort = new AbortController();
     state.tileRequests.set('0,0', abort);
     return abort;
@@ -105,7 +104,8 @@ test('digest and archive scope switches abort pending tiles and dispose prior GP
   await setImmediate();
   assert.equal(oldDownload.signal.aborted, true);
   assert.equal(state.tiles.has('0,0'), false);
-  assert.equal(disposed, 3);
+  assert.deepEqual(gpu.removed, [0]);
+  assert.deepEqual(gpu.removedTextures, [0]);
   const priorArchive = resident();
   scope = 'archive-B';
   generation++;
@@ -113,7 +113,8 @@ test('digest and archive scope switches abort pending tiles and dispose prior GP
   await setImmediate();
   assert.equal(priorArchive.signal.aborted, true);
   assert.equal(state.tiles.has('0,0'), false);
-  assert.equal(disposed, 6);
+  assert.deepEqual(gpu.removed, [0, 1]);
+  assert.deepEqual(gpu.removedTextures, [0, 1]);
 });
 
 test('an obsolete tile failure cannot poison the replacement request or release its slot', async (t) => {
@@ -157,7 +158,9 @@ test('an obsolete tile failure cannot poison the replacement request or release 
       },
     });
   };
-  const manager = new TopMapRuntime(new TopMapScene(new THREE.Scene(), {} as never), 96);
+  const gpu = new RecordingDisplay();
+  const display = new TopMapScene(gpu);
+  const manager = new TopMapRuntime(display, 96);
   t.after(() => {
     manager.dispose();
     globalThis.fetch = originalFetch;
@@ -169,7 +172,7 @@ test('an obsolete tile failure cannot poison the replacement request or release 
   let load!: Promise<void>;
   const loadTile = state.loadTile.bind(state);
   state.loadTile = (...args: unknown[]) => (load = loadTile(...args));
-  const camera = new THREE.OrthographicCamera(-10, 10, 10, -10);
+  const camera = new OrthographicCamera(-10, 10, 10, -10);
   camera.position.set(0, 100, 0);
   manager.update(captureView(camera, true, UNCLIPPED_VIEW), performance.now(), new Set());
   assert.deepEqual(manager.diagnosticSnapshot().wantedTiles, ['0,0']);
