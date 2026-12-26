@@ -139,20 +139,7 @@ impl Input {
         };
         let origin: [i32; 3] = serde_json::from_value(region["origin"].clone())?;
         let size: [usize; 3] = serde_json::from_value(region["size"].clone())?;
-        let mut volume = 1usize;
-        for (p, n) in origin.into_iter().zip(size) {
-            ensure!(
-                n > 0
-                    && n.is_multiple_of(16)
-                    && n <= 65536
-                    && p % 16 == 0
-                    && p > i32::MIN + 16
-                    && p.checked_add(n as i32 + 16).is_some(),
-                "expected positive, section-aligned bounds"
-            );
-            volume = volume.checked_mul(n).context("volume overflow")?;
-        }
-        ensure!(volume <= 128 * 1024 * 1024, "scene exceeds 128 Mi voxels");
+        crate::scene::checked_volume(origin, size)?;
         let (mut doc, bytes) = mca::read(save, origin, size)?;
         for field in ["camera", "patch", "brush"] {
             if let Some(v) = region.get(field) {

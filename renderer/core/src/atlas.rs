@@ -27,15 +27,27 @@ fn rect(v: &Value) -> Result<[f32; 4]> {
 }
 
 impl Atlas {
+    pub(crate) fn valid_size(width: u32, height: u32) -> bool {
+        (1..=8192).contains(&width) && (1..=8192).contains(&height)
+    }
     pub fn read(path: &Path) -> Result<Self> {
-        let decoder = png::Decoder::new(BufReader::new(std::fs::File::open(path)?));
+        Self::decode(BufReader::new(std::fs::File::open(path)?))
+    }
+
+    pub fn decode(reader: impl std::io::BufRead + std::io::Seek) -> Result<Self> {
+        let decoder = png::Decoder::new(reader);
         let mut reader = decoder.read_info()?;
-        let mut pixels = vec![0; reader.output_buffer_size().context("oversized atlas")?];
-        let info = reader.next_frame(&mut pixels)?;
+        let info = reader.info();
+        ensure!(
+            Self::valid_size(info.width, info.height),
+            "invalid atlas size"
+        );
         ensure!(
             info.color_type == png::ColorType::Rgba && info.bit_depth == png::BitDepth::Eight,
             "expected RGBA8 atlas.png"
         );
+        let mut pixels = vec![0; reader.output_buffer_size().context("oversized atlas")?];
+        let info = reader.next_frame(&mut pixels)?;
         Ok(Self {
             width: info.width,
             height: info.height,

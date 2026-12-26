@@ -194,6 +194,25 @@ pub struct Scene {
     pub relight: Lighting,
 }
 
+/// The same limits apply before allocation in raw saves and portable snapshots.
+pub(crate) fn checked_volume(origin: [i32; 3], size: [usize; 3]) -> Result<usize> {
+    let mut volume = 1usize;
+    for (p, n) in origin.into_iter().zip(size) {
+        ensure!(
+            n > 0
+                && n.is_multiple_of(16)
+                && n <= 65536
+                && p % 16 == 0
+                && p > i32::MIN + 16
+                && p.checked_add(n as i32 + 16).is_some(),
+            "expected positive, section-aligned bounds"
+        );
+        volume = volume.checked_mul(n).context("scene volume overflow")?;
+    }
+    ensure!(volume <= 128 * 1024 * 1024, "scene exceeds 128 Mi voxels");
+    Ok(volume)
+}
+
 impl Scene {
     pub fn load(path: &Path, relight: Lighting, packs: &[std::path::PathBuf]) -> Result<Self> {
         let (data, image) = rayon::join(
@@ -236,19 +255,7 @@ impl Scene {
     ) -> Result<Self> {
         let origin: [i32; 3] = serde_json::from_value(doc["origin"].clone())?;
         let size: [usize; 3] = serde_json::from_value(doc["size"].clone())?;
-        let mut volume = 1usize;
-        for (base, n) in origin.into_iter().zip(size) {
-            ensure!(
-                n > 0
-                    && n.is_multiple_of(16)
-                    && base % 16 == 0
-                    && n < (i32::MAX - 16) as usize
-                    && base.checked_add(n as i32 + 16).is_some()
-                    && base > i32::MIN + 16,
-                "expected section-aligned scene bounds"
-            );
-            volume = volume.checked_mul(n).context("scene volume overflow")?;
-        }
+        let volume = checked_volume(origin, size)?;
         ensure!(
             volume.checked_mul(4) == Some(bytes.len()),
             "wrong cells.bin size"

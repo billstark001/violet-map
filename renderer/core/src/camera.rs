@@ -50,20 +50,23 @@ impl Camera {
             aspect.is_finite() && aspect > 0.,
             "invalid camera aspect ratio"
         );
+        // Keep the near-range projection stable. Automatic cameras for tall
+        // snapshots can sit more than 500 blocks from the focus point.
+        let far = (2.0 * eye.distance(target)).max(500.);
         let proj = if let Some(height) = self.ortho_height {
             ensure!(
                 height > 0. && self.fov.is_none(),
                 "orthoHeight must be positive and excludes fov"
             );
             let h = height / 2.;
-            DMat4::orthographic_rh(-h * aspect, h * aspect, -h, h, 0.1, 500.)
+            DMat4::orthographic_rh(-h * aspect, h * aspect, -h, h, 0.1, far)
         } else {
             let fov = self.fov.unwrap_or(45.);
             ensure!(
                 fov > 0. && fov < 180.,
                 "expected vertical FOV in (0,180) degrees"
             );
-            DMat4::perspective_rh(fov.to_radians(), aspect, 0.1, 500.)
+            DMat4::perspective_rh(fov.to_radians(), aspect, 0.1, far)
         };
         let m = (proj * view).as_mat4();
         let inv = proj.inverse().as_mat4();
@@ -75,6 +78,23 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distant_target_is_inside_both_projections() {
+        for ortho_height in [None, Some(384.)] {
+            let c = Camera {
+                eye: [384., 268.8, 576.],
+                target: [0.; 3],
+                up: None,
+                fov: None,
+                ortho_height,
+            };
+            let matrix = glam::Mat4::from_cols_array(&c.matrices(4. / 3.).unwrap()[0]);
+            for y in [-192., 0., 192.] {
+                let p = matrix.project_point3(glam::Vec3::new(0., y, 0.));
+                assert!((0.0..1.0).contains(&p.z));
+            }
+        }
+    }
     #[test]
     fn overhead_and_invalid_camera() {
         let mut c = Camera {

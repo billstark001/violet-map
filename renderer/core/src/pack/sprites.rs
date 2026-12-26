@@ -337,8 +337,7 @@ pub(super) fn overlay(
     names.insert("__missing__".to_owned());
     ensure!(names.len() <= 2049, "atlas sprite limit exceeded");
     ensure!(
-        (1..=8192).contains(&atlas.width)
-            && (1..=8192).contains(&atlas.height)
+        Atlas::valid_size(atlas.width, atlas.height)
             && atlas.pixels.len() == 4 * atlas.width as usize * atlas.height as usize,
         "invalid base atlas size"
     );
