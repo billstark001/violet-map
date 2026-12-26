@@ -1,5 +1,26 @@
 # 预览性能与图像对照
 
+## 从原始存档到首图
+
+测量结果和环境见[原生读档报告](native.md)。从 `prototypes/violet-renderer` 目录运行。以下测量由 Rust 驱动，`$saveDirectory` 和 `$clientJar` 指向本地存档和匹配的 26.1.2 客户端。快照目录须不存在或为空。省略 `--scene` 可只测两种原始读档模式。
+
+```powershell
+cargo build --release --locked --bins --examples
+$exe = '.\target\release\violet-renderer.exe'
+$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.json')
+& $exe @raw --prepare results/native-real
+foreach ($gpu in 'intel','nvidia') {
+  & .\target\release\examples\cold.exe --exe $exe @raw --scene results/native-real --gpu $gpu --runs 7 --out "results/cold-$gpu.json"
+  if ($LASTEXITCODE) { throw 'cold test failed' }
+  & $exe @raw --gpu $gpu --audit 256 > "results/audit-$gpu.json"
+  if ($LASTEXITCODE) { throw 'visibility audit failed' }
+}
+```
+
+`cold` 为每个样本创建独立进程，轮换 raw、relight、snapshot 三组的起始顺序，校验适配器和各组 PNG。`--audit` 是同一设备上的成对重绘。两项均保留系统和驱动缓存。浏览器兼容性可单独运行 `node bench/webgpu-probe.mjs` 检测，生成 results/webgpu-probe.json，只创建管线。浏览器探针依赖工作区 Playwright 和 Chrome。
+
+## 复现旧版 JS 与 Rust 对照
+
 从仓库根目录运行。沿用工作区的 Vite、Playwright 和 sharp，原生端使用已编译的 release 程序。Windows 默认启动安装在 Program Files 的 Chrome，也可通过环境变量 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH 指定可执行文件。其他系统默认使用 Playwright Chromium。
 
 ```powershell
@@ -49,11 +70,11 @@ node $bench compare "$base-js" "$base-native" --out $base
 node prototypes/violet-renderer/bench/check-assets.mjs $exe $gpu
 ```
 
-独显组用 nvidia。重算组在 js 和 native 两行均加 `--relight`，并改用新的输出目录。合成楼组使用 results/fixtures/tower。check-assets 对比预先构建的图集与 Rust 直接叠加同版本完整资源目录的首图，检查纯着色器操作无需重建区段。依赖真实样本和客户端提取缓存。
+独显组用 nvidia。重算组在 js 和 native 两行均加 `--relight`，并改用新的输出目录。为与旧版 JS 的逐列重算一致，Node 驱动会把该参数映射为 Rust 的 `--column-light`。直接调用 Rust 的 `--relight` 会跨列传播。合成楼组使用 results/fixtures/tower。check-assets 对比预先构建的图集与 Rust 直接叠加同版本完整资源目录的首图，检查纯着色器操作无需重建区段。依赖真实样本和客户端提取缓存。
 
 compare 核对场景文件摘要、光照模式、区段数、三角形数、可见性汇总、实体模型数和各操作重建数量。比较结果包含 comparison.json 和独立的 compare.html。后者包含两端原图，可拖动滑杆、切换四帧或逐像素查看色差，文件应与存档图像一样只保留在本地。
 
-## 测量口径
+## JS 对照的测量口径
 
 不传 --scene 时两端显式使用原始纯色对照。合成建筑含 41,079 个方块，覆盖 48 个 16³ 区段，画面 960 × 720。只有不透明立方体和玻璃，天空光固定 15，方块光固定 0。JS 的 [scene.js](scene.js) 直接调用 Violet Map 的建模、区段网格、地形材质及透明渲染代码。加上 --scene 后，两端分别读取同一份 scene.json、cells.bin 和 atlas.png。JS 通过本机回环接口取这三个文件，Rust 从文件系统读取。两端从原始模型定义生成各自网格。JAR 解包、存档裁剪和公共图集准备都在计时外。
 
@@ -71,6 +92,14 @@ compare 核对场景文件摘要、光照模式、区段数、三角形数、可
 | raw    | 只换相机并回读 RGBA，跳过 PNG 编码与像素传输 |
 
 results.json 保存每次的毫秒数及最近秩分位数，summary 数组顺序为 P50、P95。冷启动只有 7 次，建议报告中位数及范围。热测 wall 从 Node 发起单次调用到收到完整结果。mesh 包含编辑与相机设置，install 记录几何替换，submit 记录提交，readEncode 包括回读及编码。各阶段可能等待 GPU，无法单独代表 GPU 用时。各列分位数也不能直接相加。
+
+可在原型目录中用上述 JS 参考快照验证 Rust 读取的逐格数据、图集像素和模型定义。
+
+```powershell
+$env:VIOLET_MCA_TEST_SAVE = $saveDirectory
+$env:VIOLET_TEST_CLIENT_JAR = $clientJar
+cargo test --release --locked --all-targets -- --include-ignored
+```
 
 ## 图像检查
 

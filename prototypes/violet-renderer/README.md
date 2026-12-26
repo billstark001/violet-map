@@ -1,35 +1,44 @@
 # Violet Renderer
 
-Rust + wgpu 离屏建筑预览原型。一次性从本地存档和客户端生成场景后，可执行文件可独立加载场景、解析资源、编辑、换相机和返回 PNG。运行时无需浏览器、Node、窗口或地图服务。
+Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直接出 PNG，也可以常驻，按 JSON 命令编辑和换机位。构建和运行都无需 Node、npm、浏览器、Java 运行时或地图服务。源码构建使用本仓库的声明式配置，运行时可单独分发可执行文件。
 
-[真实存档测量与画面对照](bench/real-world.md) · [基准方法](bench/README.md) · [旧版纯色基准](bench/measurements.md)
+[直接读档耗时、剔除与兼容性](bench/native.md) · [原 JS 和 Rust 画面对照](bench/real-world.md) · [基准方法](bench/README.md)
 
-## 构建和出图
+## 从存档出图
 
-在本目录使用 PowerShell 7 运行。已验证 Windows、rustup 的 stable-x86_64-pc-windows-gnu、MinGW-w64 和 Vulkan。依赖由 Cargo.lock 锁定。
+在本目录使用 PowerShell 7。`$clientJar` 指向本地客户端 JAR，`$saveDirectory` 指向存档根目录。下例的 [surv.json](bench/surv.json) 定义了 Surv#Vanilla 的测试建筑、机位和两组可逆编辑。更换存档时按实际坐标配置选区。
 
 ```powershell
 cargo build --release --locked
 cargo test --release --locked
 $exe = '.\target\release\violet-renderer.exe'
-# 只给 --jar 可单独生成有真实材质的 tower，--save 用于指定本次测量的 Surv#Vanilla 存档。
-node --conditions=development --import tsx bench/prepare.ts --jar $clientJar --save $saveDirectory
-& $exe --scene results/fixtures/real --gpu intel --output building.png
-& $exe --scene results/fixtures/real --gpu nvidia --angle 0.78 --tick 13 --output rotated.png
-& $exe --scene results/fixtures/tower --camera '{"eye":[32,120,32],"target":[32,22,32],"orthoHeight":80}' --output top.png
-& $exe --scene results/fixtures/real --relight --sky-darken 0.08 --ambient 0.08 --output night.png
+$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.json')
+& $exe @raw --gpu intel --output building.png
+& $exe @raw --gpu nvidia --angle 0.78 --tick 13 --output rotated.png
+& $exe @raw --relight --sky-darken 0.08 --ambient 0.08 --output night.png
+& $exe --tower --jar $clientJar --output tower.png
+
+# 可选。仅用 CPU 把原始场景和选用的资源包写到新目录，后续直接使用该快照。
+& $exe @raw --prepare results/my-scene
+& $exe --scene results/my-scene --output cached.png
 ```
 
-上面的两个路径变量分别指向 Minecraft 26.1.2 客户端 JAR 和存档根目录。提取器使用仓库的工作区依赖，只读源文件，输出写到被 Git 忽略的 results/fixtures。真实样本的版本、坐标、取景和编辑在 [prepare.ts](bench/prepare.ts) 定义。该脚本用于重现实验，其他建筑可以直接提供下述场景数据。仅有 MinGW 链接器时，可用 `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy` 和本目录的 `rustup override set stable-x86_64-pc-windows-gnu`。
+`--region` 接受 JSON 文件。最低配置为 `{"origin":[-96,48,48],"size":[64,64,64]}`。坐标顺序是 XYZ，起点包含在内，终点不含，各分量须对齐 16。可选 camera、patch、brush。选区最多 128 Mi 格，所需内存和 GPU 资源仍取决于实际场景。`--prepare` 不使用 GPU，保留原始光照，不覆盖已有同名文件。直接出图不会缓存或改写存档、客户端及资源包。
 
-未指定场景时查找当前目录下的 results/fixtures/tower。没有准备材质时，打印提示并使用内置的两色回归样本。可用 `--synthetic` 显式选择它。Windows 默认 Vulkan，支持 `--backend dx12`，本轮只对 Vulkan 做了性能验证。GPU 选择支持 auto、intel、nvidia 或显卡名片段。透明合成需要 RGBA32F 混合。
+已验证 Windows、stable-x86_64-pc-windows-gnu、MinGW-w64。仅有 MinGW 链接器时，可用 `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy` 和本目录的 `rustup override set stable-x86_64-pc-windows-gnu`。默认 Windows/Linux 走 Vulkan，macOS 走 Metal，Windows 可显式传 `--backend dx12`。GPU 支持 auto、intel、nvidia 或显卡名片段。透明合成要求 RGBA32F 混合，[详见能力表和实测](bench/native.md#兼容性)。
 
 ## 数据与资源
 
-- **scene.json** 使用项目的原始 AssetBundle、blockInfo、atlas、textureHasAlpha，另含 palette（索引 0 为空气）、biomes（已解析的群系颜色）、对齐 16 的 XYZ origin 与 size、camera。blockEntities 和 entities 可附 id、position、yaw、data。离线提取器只导出定位与注册所需的基础字段，不导出背包等 NBT 内容。场景可省略测试专用的 patch 和 brush。
-- **cells.bin** 每格四字节，顺序为小端 u16 调色板索引、u8 群系索引、天空光高四位与方块光低四位。局部坐标按 `x + sizeX * (z + sizeZ * y)` 排列。裁剪框外按空气和满天空光处理。
-- **atlas.png** 为 RGBA8 图集。资源目录通过 `--pack DIR` 在 Rust 中覆盖，支持包根目录或 assets 目录，可重复传入，后者优先。支持 blockstates、models、纹理、png.mcmeta 和 violet_map/renderers.json。按可达依赖加载，复用未替换的图块。目录模式不直接读 ZIP 或 JAR。方块元数据与群系颜色来自场景。
-- **光照** 默认保留存档光照，missingLight 用 [cx,cz,缺天空光,缺方块光] 指定要补算的通道。默认编辑只更新几何和顶点采样。开启 `--relight` 后，初始重算全部列，编辑后重算受影响的列并对亮度逐格差分。传播范围与项目 computeColumnLight 一致，止于区块边缘，裁剪与列边界可能产生亮度差。
+- [MCA 读取](src/mca.rs) 支持现代 Java 版 sections 和调色板，按需读取主世界 `dimensions/minecraft/overworld/region` 或旧布局 `region`，同时读取可选的 entities 文件。支持内置区块、外置 .mcc、gzip、zlib 和未压缩数据。缺地形列、LZ4 或旧式数值 ID 存档会报错。跨版本不会执行游戏的数据迁移。
+- [资源](src/pack.rs) 从客户端和项目内置声明出发，按需解压可达依赖。`--pack DIR_OR_ZIP` 可重复传入，后者优先。目录可以是包根或 assets。支持 blockstates、models、纹理、png.mcmeta 和 violet_map/renderers.json。只读 ZIP/JAR，不会把归档内容提取到磁盘。限制包括所有输入归档合计 256 MiB 和 131072 个条目。未实现完整的游戏资源包版本、过滤器及覆盖目录规则。
+- [元数据](src/resources.rs) 使用 [26.1 方块表](data/README.md)、项目覆盖、群系定义与颜色图，按需补默认状态。目标客户端 26.1.2，版本、未注册方块见 `stats.source`。模型和实体支持范围仍由项目注册表决定。`--tower --jar` 直接为回归楼加载砖和浅蓝色染色玻璃。`--synthetic` 是独立的两色测试。无输入时优先找 results/fixtures/tower，否则提示并使用两色样本。
+- **场景快照** 含 scene.json、atlas.png 和 cells.bin。前两者保存模型、注册信息、调色板、群系、机位和 RGBA8 图集。只读取渲染所需的实体字段，不含背包等完整 NBT。cells.bin 每格四字节，小端 u16 状态索引、u8 群系索引、天空光高四位和方块光低四位。顺序为 `x + sizeX * (z + sizeZ * y)`，索引 0 为空气。
+
+## 光照和可见性
+
+- 默认保留存档光。`missingLight` 以 `[cx,cz,缺天空光,缺方块光]` 声明缺失通道，补算时已有通道固定，邻列可向内传播。默认编辑保留原光照场。
+- **需要编辑实时改变光线时加 `--relight`**。在整个选区传播天光、方块光，跨 X、Z 列和 Y 区段。编辑后清除失效光路、重传播并刷新取样受影响的网格。顶面视为露天，选区外部的光源和遮挡不参与重算。可扩大选区让关注区域远离边界。`--column-light` 仅用来复现原 JS 的逐列算法。
+- 默认 `--cull frustum` 根据实际顶点包围盒剔除视锥外的区段批次。`--cull none` 关闭该步骤。命令也可用 `"cull":"none"` 或 `"cull":"frustum"` 临时覆盖。`draws` 记录可见批次、几何三角形和计入三次透明提交的三角形数量。`--audit 256` 为离线诊断，比较 3 组各 256 个机位的原始像素，另测原机位逐批试删。详见[实验报告](bench/native.md)。
 
 ## 连续预览
 
@@ -49,6 +58,6 @@ set 使用绝对坐标 [x,y,z,paletteIndex]。整批验证后应用，重复位�
 
 ## 职责划分
 
-- [pack](src/pack.rs)、[atlas](src/atlas.rs)、[model](src/model.rs) 和 [instances](src/instances.rs) 解析目录叠加、纹理动画、模型继承、变体权重、multipart、旋转、uvlock 与注册模型。
-- [scene](src/scene.rs)、[light](src/light.rs)、[world](src/world.rs) 和 [mesher](src/mesher.rs) 处理状态与群系染色、列光照、邻域采样、AO、面覆盖、含水与流体、贪心合并和可见性。多个脏区段通过 Rayon 并行生成，摄像机变化不重建网格。
+- [pack](src/pack.rs)、[atlas](src/atlas.rs)、[model](src/model.rs) 和 [instances](src/instances.rs) 解析目录与归档叠加、纹理动画、模型继承、变体权重、multipart、旋转、uvlock 与注册模型。
+- [scene](src/scene.rs)、[light](src/light.rs)、[world](src/world.rs) 和 [mesher](src/mesher.rs) 处理状态与群系染色、跨列光照、邻域采样、AO、面覆盖、含水与流体、贪心合并和可见性。多个脏区段通过 Rayon 并行生成，摄像机变化不重建网格。
 - [gpu](src/gpu.rs) 使用 24 字节顶点、共享索引和常驻区段缓冲。[WGSL](src/oit.wgsl) 解包位置、选动画帧、平铺采样、裁剪透明像素、合成天空与方块光，再执行[项目的 16 桶透明合成](../../docs/transparency.md)。每帧仍会绘制并回读全图。

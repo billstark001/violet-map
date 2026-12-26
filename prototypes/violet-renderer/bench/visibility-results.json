@@ -1,0 +1,519 @@
+{
+  "measurement": [
+    {
+      "gpu": "Intel(R) UHD Graphics",
+      "perGroup": 256,
+      "orbit": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 3.1632000000000002,
+          "p95": 5.4655,
+          "mean": 3.3965804687500003
+        },
+        "culledMs": {
+          "p50": 3.1534000000000004,
+          "p95": 5.1934,
+          "mean": 3.3593332031249985
+        },
+        "triangles": {
+          "p50": 175618,
+          "p95": 175618,
+          "mean": 175585.21875
+        },
+        "passTriangles": {
+          "p50": 197446,
+          "p95": 197446,
+          "mean": 197347.65625
+        },
+        "batches": {
+          "p50": 101,
+          "p95": 101,
+          "mean": 100.8984375
+        }
+      },
+      "close": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 2.9823,
+          "p95": 4.0315,
+          "mean": 3.0791558593749997
+        },
+        "culledMs": {
+          "p50": 2.6954000000000002,
+          "p95": 3.8638000000000003,
+          "mean": 2.8237640624999996
+        },
+        "triangles": {
+          "p50": 125630,
+          "p95": 175596,
+          "mean": 119902.7109375
+        },
+        "passTriangles": {
+          "p50": 139702,
+          "p95": 197380,
+          "mean": 133642.1796875
+        },
+        "batches": {
+          "p50": 67,
+          "p95": 100,
+          "mean": 67.96484375
+        }
+      },
+      "orthographic": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 3.3790999999999998,
+          "p95": 7.152699999999999,
+          "mean": 3.975961328124999
+        },
+        "culledMs": {
+          "p50": 3.0003,
+          "p95": 6.5767999999999995,
+          "mean": 3.565996484374999
+        },
+        "triangles": {
+          "p50": 88130,
+          "p95": 151908,
+          "mean": 90575.28125
+        },
+        "passTriangles": {
+          "p50": 98808,
+          "p95": 169646,
+          "mean": 100341.28125
+        },
+        "batches": {
+          "p50": 47,
+          "p95": 84,
+          "mean": 49.23828125
+        }
+      },
+      "redrawJitter": [],
+      "mismatches": [],
+      "fixedCamera": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "reduced": {
+          "batches": 82,
+          "triangles": 146622,
+          "passTriangles": 163870
+        },
+        "pairs": 64,
+        "allMs": {
+          "p50": 3.1348000000000003,
+          "p95": 3.8294,
+          "mean": 3.1941390624999997
+        },
+        "reducedMs": {
+          "p50": 2.9074999999999998,
+          "p95": 3.3588,
+          "mean": 2.946982812500001
+        }
+      }
+    },
+    {
+      "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU",
+      "perGroup": 256,
+      "orbit": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 1.3803999999999998,
+          "p95": 1.8879000000000001,
+          "mean": 1.448967578125001
+        },
+        "culledMs": {
+          "p50": 1.3694,
+          "p95": 2.0319000000000003,
+          "mean": 1.4460171875000003
+        },
+        "triangles": {
+          "p50": 175618,
+          "p95": 175618,
+          "mean": 175585.21875
+        },
+        "passTriangles": {
+          "p50": 197446,
+          "p95": 197446,
+          "mean": 197347.65625
+        },
+        "batches": {
+          "p50": 101,
+          "p95": 101,
+          "mean": 100.8984375
+        }
+      },
+      "close": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 1.3226,
+          "p95": 1.7748,
+          "mean": 1.3802804687499988
+        },
+        "culledMs": {
+          "p50": 1.282,
+          "p95": 1.8512,
+          "mean": 1.3569246093750007
+        },
+        "triangles": {
+          "p50": 125630,
+          "p95": 175596,
+          "mean": 119902.7109375
+        },
+        "passTriangles": {
+          "p50": 139702,
+          "p95": 197380,
+          "mean": 133642.1796875
+        },
+        "batches": {
+          "p50": 67,
+          "p95": 100,
+          "mean": 67.96484375
+        }
+      },
+      "orthographic": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 1.3644,
+          "p95": 1.6485,
+          "mean": 1.3980496093750001
+        },
+        "culledMs": {
+          "p50": 1.3213000000000001,
+          "p95": 1.6103,
+          "mean": 1.3484667968749995
+        },
+        "triangles": {
+          "p50": 88130,
+          "p95": 151908,
+          "mean": 90575.28125
+        },
+        "passTriangles": {
+          "p50": 98808,
+          "p95": 169646,
+          "mean": 100341.28125
+        },
+        "batches": {
+          "p50": 47,
+          "p95": 84,
+          "mean": 49.23828125
+        }
+      },
+      "redrawJitter": [],
+      "mismatches": [],
+      "fixedCamera": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "reduced": {
+          "batches": 82,
+          "triangles": 146622,
+          "passTriangles": 163870
+        },
+        "pairs": 64,
+        "allMs": {
+          "p50": 1.4936,
+          "p95": 1.756,
+          "mean": 1.5318406249999998
+        },
+        "reducedMs": {
+          "p50": 1.4538000000000002,
+          "p95": 1.7819,
+          "mean": 1.501403125
+        }
+      }
+    }
+  ],
+  "verification": [
+    {
+      "gpu": "Intel(R) UHD Graphics",
+      "perGroup": 256,
+      "orbit": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 2.911,
+          "p95": 3.648,
+          "mean": 2.991519531250001
+        },
+        "culledMs": {
+          "p50": 2.8749000000000002,
+          "p95": 4.008,
+          "mean": 2.9835789062500013
+        },
+        "triangles": {
+          "p50": 175618,
+          "p95": 175618,
+          "mean": 175585.21875
+        },
+        "passTriangles": {
+          "p50": 197446,
+          "p95": 197446,
+          "mean": 197347.65625
+        },
+        "batches": {
+          "p50": 101,
+          "p95": 101,
+          "mean": 100.8984375
+        }
+      },
+      "close": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 3.0812,
+          "p95": 4.3001000000000005,
+          "mean": 3.2297468749999996
+        },
+        "culledMs": {
+          "p50": 2.8192999999999997,
+          "p95": 4.293,
+          "mean": 2.950782421875
+        },
+        "triangles": {
+          "p50": 125630,
+          "p95": 175596,
+          "mean": 119902.7109375
+        },
+        "passTriangles": {
+          "p50": 139702,
+          "p95": 197380,
+          "mean": 133642.1796875
+        },
+        "batches": {
+          "p50": 67,
+          "p95": 100,
+          "mean": 67.96484375
+        }
+      },
+      "orthographic": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 3.3822,
+          "p95": 5.5354,
+          "mean": 3.62283046875
+        },
+        "culledMs": {
+          "p50": 2.9205,
+          "p95": 5.0546999999999995,
+          "mean": 3.1460230468749995
+        },
+        "triangles": {
+          "p50": 88130,
+          "p95": 151908,
+          "mean": 90575.28125
+        },
+        "passTriangles": {
+          "p50": 98808,
+          "p95": 169646,
+          "mean": 100341.28125
+        },
+        "batches": {
+          "p50": 47,
+          "p95": 84,
+          "mean": 49.23828125
+        }
+      },
+      "redrawJitter": [
+        {
+          "group": "orbit",
+          "index": 126,
+          "pixels": 1,
+          "maxDelta": 1,
+          "unculledRedrawsDifferent": 16,
+          "unexplainedChannels": 0,
+          "eye": [-106.03992217490314, 114, -10.958156286810272],
+          "target": [-66, 81, 75],
+          "fov": 43,
+          "orthoHeight": null
+        }
+      ],
+      "mismatches": [],
+      "fixedCamera": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "reduced": {
+          "batches": 82,
+          "triangles": 146622,
+          "passTriangles": 163870
+        },
+        "pairs": 64,
+        "allMs": {
+          "p50": 4.4109,
+          "p95": 6.2332,
+          "mean": 4.486879687499998
+        },
+        "reducedMs": {
+          "p50": 4.2132000000000005,
+          "p95": 5.5309,
+          "mean": 4.139932812500001
+        }
+      }
+    },
+    {
+      "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU",
+      "perGroup": 256,
+      "orbit": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 1.3703,
+          "p95": 2.1264000000000003,
+          "mean": 1.4652511718749996
+        },
+        "culledMs": {
+          "p50": 1.3672,
+          "p95": 2.0373,
+          "mean": 1.4588710937499998
+        },
+        "triangles": {
+          "p50": 175618,
+          "p95": 175618,
+          "mean": 175585.21875
+        },
+        "passTriangles": {
+          "p50": 197446,
+          "p95": 197446,
+          "mean": 197347.65625
+        },
+        "batches": {
+          "p50": 101,
+          "p95": 101,
+          "mean": 100.8984375
+        }
+      },
+      "close": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 1.3358,
+          "p95": 1.5518,
+          "mean": 1.3603804687500005
+        },
+        "culledMs": {
+          "p50": 1.2929,
+          "p95": 1.5315999999999999,
+          "mean": 1.3256812499999995
+        },
+        "triangles": {
+          "p50": 125630,
+          "p95": 175596,
+          "mean": 119902.7109375
+        },
+        "passTriangles": {
+          "p50": 139702,
+          "p95": 197380,
+          "mean": 133642.1796875
+        },
+        "batches": {
+          "p50": 67,
+          "p95": 100,
+          "mean": 67.96484375
+        }
+      },
+      "orthographic": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "allMs": {
+          "p50": 1.3864,
+          "p95": 2.0502,
+          "mean": 1.4549710937499993
+        },
+        "culledMs": {
+          "p50": 1.3244,
+          "p95": 1.9287,
+          "mean": 1.396283203124999
+        },
+        "triangles": {
+          "p50": 88130,
+          "p95": 151908,
+          "mean": 90575.28125
+        },
+        "passTriangles": {
+          "p50": 98808,
+          "p95": 169646,
+          "mean": 100341.28125
+        },
+        "batches": {
+          "p50": 47,
+          "p95": 84,
+          "mean": 49.23828125
+        }
+      },
+      "redrawJitter": [],
+      "mismatches": [],
+      "fixedCamera": {
+        "all": {
+          "batches": 101,
+          "triangles": 175618,
+          "passTriangles": 197446
+        },
+        "reduced": {
+          "batches": 82,
+          "triangles": 146622,
+          "passTriangles": 163870
+        },
+        "pairs": 64,
+        "allMs": {
+          "p50": 1.4268,
+          "p95": 1.6714,
+          "mean": 1.4677250000000002
+        },
+        "reducedMs": {
+          "p50": 1.3899,
+          "p95": 1.6901,
+          "mean": 1.4346453124999996
+        }
+      }
+    }
+  ]
+}

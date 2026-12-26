@@ -137,7 +137,7 @@ export function nativeDriver(exe, gpu, backend, scene, relight, packs = []) {
   if (scene) args.push('--scene', scene);
   else args.push('--synthetic');
   for (const pack of packs) args.push('--pack', pack);
-  if (relight) args.push('--relight');
+  if (relight) args.push('--column-light');
   if (backend) args.push('--backend', backend);
   return {
     metadata: { args },
