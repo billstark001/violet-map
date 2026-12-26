@@ -1,13 +1,13 @@
 mod audit;
 use crate::{
-    atlas::Atlas,
     culling::{Bounds, Cull, DrawStats, Frustum},
     pipeline::{Pass, Stage},
+    scene::Scene,
     world::{Mesh, SectionMesh},
 };
 use anyhow::{Context, Result, ensure};
 use std::{
-    sync::mpsc,
+    sync::{Arc, Mutex, MutexGuard, mpsc},
     time::{Duration, Instant},
 };
 use wgpu::{util::DeviceExt, *};
@@ -25,18 +25,33 @@ const _: () = assert!(STRIDE.is_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT));
 pub struct Gpu {
     pub info: AdapterInfo,
     pub init: Init,
+    shared: Arc<Shared>,
+    groups: [BindGroup; 5],
+    atlas_bytes: u64,
+    sections: Vec<ResidentSection>,
+    origins: Buffer,
+}
+
+/// One offscreen renderer for every scene in a session. No references back
+/// to a scene: evicting any one cache entry releases its atlas and meshes.
+struct Shared {
     device: Device,
     queue: Queue,
     camera: Buffer,
-    passes: Vec<Pass>,
+    passes: [Pass; 5],
     output: Texture,
-    readback: Buffer,
-    sections: Vec<ResidentSection>,
-    origins: Buffer,
-    indices: Option<Buffer>,
+    readback: Mutex<Buffer>,
+    indices: Mutex<Option<Buffer>>,
 }
 
-#[derive(serde::Serialize)]
+/// Keep the shared frame targets reserved until the caller reads the image.
+pub struct Submitted<'a> {
+    index: SubmissionIndex,
+    device: &'a Device,
+    readback: MutexGuard<'a, Buffer>,
+}
+
+#[derive(Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Init {
     instance_ms: f64,
@@ -119,42 +134,9 @@ fn texture(
     })
 }
 
-fn make_passes(
-    device: &Device,
-    queue: &Queue,
-    camera: &Buffer,
-    output: &Texture,
-    data: &Atlas,
-) -> Vec<Pass> {
+fn make_passes(device: &Device, output: &Texture) -> [Pass; 5] {
     use TextureFormat::{Depth32Float, Rgba8Unorm, Rgba16Float, Rgba32Float};
     let shader = device.create_shader_module(include_wgsl!("oit.wgsl"));
-    let extent = Extent3d {
-        width: data.width,
-        height: data.height,
-        depth_or_array_layers: 1,
-    };
-    let tex = texture(
-        device,
-        "pack atlas",
-        Rgba8Unorm,
-        extent,
-        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-    );
-    queue.write_texture(
-        tex.as_image_copy(),
-        &data.pixels,
-        TexelCopyBufferLayout {
-            bytes_per_row: Some(data.width * 4),
-            ..Default::default()
-        },
-        extent,
-    );
-    let sprites = device.create_buffer_init(&util::BufferInitDescriptor {
-        label: Some("atlas animation table"),
-        contents: bytemuck::cast_slice(&data.table),
-        usage: BufferUsages::STORAGE,
-    });
-    let atlas = tex.create_view(&Default::default());
     let target = |label: &str, format| {
         texture(
             device,
@@ -172,7 +154,6 @@ fn make_passes(
     let accumulation = target("glass color sum", Rgba16Float);
     let view = output.create_view(&Default::default());
     let inputs = [
-        (1, &atlas),
         (2, &depth),
         (3, &bounds),
         (4, &bins[0]),
@@ -181,22 +162,22 @@ fn make_passes(
         (7, &bins[3]),
     ];
     let pass = |stage, reads: &[(u32, &TextureView)], writes: &[TextureView], z| {
-        Pass::create(device, &shader, stage, (camera, &sprites), reads, writes, z)
+        Pass::create(device, &shader, stage, reads, writes, z)
     };
-    vec![
+    [
         pass(
             Stage::Opaque,
-            &inputs[..1],
+            &[],
             std::slice::from_ref(&opaque),
             Some(depth.clone()),
         ),
         pass(
             Stage::Bounds,
-            &inputs[..2],
+            &inputs[..1],
             std::slice::from_ref(&bounds),
             None,
         ),
-        pass(Stage::Bins, &inputs[..3], &bins, None),
+        pass(Stage::Bins, &inputs[..2], &bins, None),
         pass(
             Stage::Color,
             &inputs,
@@ -306,19 +287,13 @@ impl ContextGpu {
     }
 }
 impl Gpu {
-    pub fn new(context: ContextGpu, scene: &crate::scene::Scene) -> Result<Self> {
-        let atlas = &scene.atlas;
-        let count = scene.sections();
+    pub fn new(context: ContextGpu, scene: &Scene) -> Result<Self> {
         let ContextGpu {
             info,
             device,
             queue,
-            mut init,
+            init,
         } = context;
-        ensure!(
-            atlas.width.max(atlas.height) <= device.limits().max_texture_dimension_2d,
-            "atlas exceeds device limits"
-        );
         let ready = Instant::now();
         let camera = device.create_buffer(&BufferDescriptor {
             label: Some("camera"),
@@ -339,9 +314,77 @@ impl Gpu {
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let passes = make_passes(&device, &queue, &camera, &output, atlas);
-        init.pipeline_ms = crate::ms(ready, Instant::now());
-        let offsets: Vec<_> = (0..count)
+        let passes = make_passes(&device, &output);
+        let shared = Arc::new(Shared {
+            device,
+            queue,
+            camera,
+            passes,
+            output,
+            readback: Mutex::new(readback),
+            indices: Mutex::new(None),
+        });
+        let mut gpu = Self::bind_scene(shared, info, init, scene)?;
+        gpu.init.pipeline_ms = crate::ms(ready, Instant::now());
+        Ok(gpu)
+    }
+
+    /// Allocate independent scene resources without opening another device
+    /// or recompiling any shaders. Mesh installation follows the normal path.
+    pub fn for_scene(&self, scene: &Scene) -> Result<Self> {
+        Self::bind_scene(
+            self.shared.clone(),
+            self.info.clone(),
+            Init::default(),
+            scene,
+        )
+    }
+
+    fn bind_scene(
+        shared: Arc<Shared>,
+        info: AdapterInfo,
+        init: Init,
+        scene: &Scene,
+    ) -> Result<Self> {
+        let device = &shared.device;
+        let atlas = &scene.atlas;
+        ensure!(
+            atlas.width.max(atlas.height) <= device.limits().max_texture_dimension_2d,
+            "atlas exceeds device limits"
+        );
+        let extent = Extent3d {
+            width: atlas.width,
+            height: atlas.height,
+            depth_or_array_layers: 1,
+        };
+        let tex = texture(
+            device,
+            "pack atlas",
+            TextureFormat::Rgba8Unorm,
+            extent,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        );
+        shared.queue.write_texture(
+            tex.as_image_copy(),
+            &atlas.pixels,
+            TexelCopyBufferLayout {
+                bytes_per_row: Some(atlas.width * 4),
+                ..Default::default()
+            },
+            extent,
+        );
+        let sprites = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("atlas animation table"),
+            contents: bytemuck::cast_slice(&atlas.table),
+            usage: BufferUsages::STORAGE,
+        });
+        let atlas_bytes = u64::from(atlas.width) * u64::from(atlas.height) * 4 + sprites.size();
+        let view = tex.create_view(&Default::default());
+        let groups = shared
+            .passes
+            .each_ref()
+            .map(|pass| pass.bind(device, &shared.camera, &sprites, &view));
+        let offsets: Vec<_> = (0..scene.sections())
             .map(|id| scene.origin_of(id).map(|v| v as f32))
             .collect();
         let origins = device.create_buffer_init(&util::BufferInitDescriptor {
@@ -359,16 +402,25 @@ impl Gpu {
         Ok(Self {
             info,
             init,
-            device,
-            queue,
-            camera,
-            passes,
-            output,
-            readback,
+            shared,
+            groups,
+            atlas_bytes,
             sections,
             origins,
-            indices: None,
         })
+    }
+
+    /// Scene-owned allocation sizes, including spare vertex capacity. Shared
+    /// targets and indices, driver bookkeeping and transient uploads are excluded.
+    pub fn resident_bytes(&self) -> u64 {
+        let meshes: u64 = self
+            .sections
+            .iter()
+            .flat_map(|section| [&section.opaque, &section.glass])
+            .flatten()
+            .map(|mesh| mesh.vertices.size())
+            .sum();
+        self.atlas_bytes + self.origins.size() + meshes
     }
 
     // Every pass draws the same winding. Grow a single shared index buffer
@@ -380,11 +432,13 @@ impl Gpu {
             .max()
             .unwrap_or(0)
             / 4;
-        if n == 0
-            || self
-                .indices
-                .as_ref()
-                .is_some_and(|b| b.size() >= n as u64 * 24)
+        if n == 0 {
+            return;
+        }
+        let mut shared_indices = self.shared.indices.lock().unwrap();
+        if shared_indices
+            .as_ref()
+            .is_some_and(|b| b.size() >= n as u64 * 24)
         {
             return;
         }
@@ -394,11 +448,13 @@ impl Gpu {
                 [v, v + 2, v + 1, v, v + 3, v + 2]
             })
             .collect();
-        self.indices = Some(self.device.create_buffer_init(&util::BufferInitDescriptor {
-            label: Some("shared quad indices"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: BufferUsages::INDEX,
-        }));
+        *shared_indices = Some(self.shared.device.create_buffer_init(
+            &util::BufferInitDescriptor {
+                label: Some("shared quad indices"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: BufferUsages::INDEX,
+            },
+        ));
     }
 
     pub fn replace(&mut self, id: usize, mesh: SectionMesh) {
@@ -406,15 +462,15 @@ impl Gpu {
         Geometry::update(
             &mut section.opaque,
             &mesh.opaque,
-            &self.device,
-            &self.queue,
+            &self.shared.device,
+            &self.shared.queue,
             section.origin,
         );
         Geometry::update(
             &mut section.glass,
             &mesh.glass,
-            &self.device,
-            &self.queue,
+            &self.shared.device,
+            &self.shared.queue,
             section.origin,
         );
         section.visibility = mesh.visibility;
@@ -439,7 +495,11 @@ impl Gpu {
         matrices: &[[f32; 16]; 2],
         lighting: [f32; 4],
         cull: Cull,
-    ) -> Result<(SubmissionIndex, DrawStats)> {
+    ) -> Result<(Submitted<'_>, DrawStats)> {
+        let shared = &self.shared;
+        let readback = shared.readback.try_lock().map_err(|_| {
+            anyhow::anyhow!("read the previous frame before submitting another scene")
+        })?;
         let frustum = Frustum::new(&matrices[0]);
         let mut stats = DrawStats::default();
         let mut draws = [Vec::new(), Vec::new()];
@@ -455,21 +515,24 @@ impl Gpu {
                 }
             }
         }
-        self.queue
-            .write_buffer(&self.camera, 128, bytemuck::cast_slice(&lighting));
-        self.queue
-            .write_buffer(&self.camera, 0, bytemuck::cast_slice(matrices));
-        let mut encoder = self
+        shared
+            .queue
+            .write_buffer(&shared.camera, 128, bytemuck::cast_slice(&lighting));
+        shared
+            .queue
+            .write_buffer(&shared.camera, 0, bytemuck::cast_slice(matrices));
+        let mut encoder = shared
             .device
             .create_command_encoder(&CommandEncoderDescriptor {
                 label: Some("offscreen frame"),
             });
-        for step in &self.passes {
-            let mut pass = step.begin(&mut encoder);
+        let indices = shared.indices.lock().unwrap().clone();
+        for (step, group) in shared.passes.iter().zip(&self.groups) {
+            let mut pass = step.begin(&mut encoder, group);
             if step.stage == Stage::Composite {
                 pass.draw(0..3, 0..1);
             } else {
-                let Some(indices) = &self.indices else {
+                let Some(indices) = &indices else {
                     continue;
                 };
                 pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
@@ -480,9 +543,9 @@ impl Gpu {
             }
         }
         encoder.copy_texture_to_buffer(
-            self.output.as_image_copy(),
+            shared.output.as_image_copy(),
             TexelCopyBufferInfo {
-                buffer: &self.readback,
+                buffer: &readback,
                 layout: TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(STRIDE),
@@ -491,27 +554,46 @@ impl Gpu {
             },
             SIZE,
         );
-        self.queue
+        let index = shared
+            .queue
             .submit([encoder.finish()])
-            .map(|s| (s, stats))
-            .context("GPU submission failed")
+            .context("GPU submission failed")?;
+        Ok((
+            Submitted {
+                index,
+                device: &shared.device,
+                readback,
+            },
+            stats,
+        ))
     }
 
     // Wait for the submitted image, including the device->host copy, before timing PNG encoding.
-    pub fn pixels(&self, index: SubmissionIndex) -> Result<Vec<u8>> {
+    pub fn pixels(&self, frame: Submitted<'_>) -> Result<Vec<u8>> {
+        let Submitted {
+            index,
+            device,
+            readback,
+        } = frame;
+        ensure!(
+            std::ptr::eq(device, &self.shared.device),
+            "frame belongs to another device"
+        );
         let (tx, rx) = mpsc::sync_channel(1);
-        let slice = self.readback.slice(..);
+        let slice = readback.slice(..);
         slice.map_async(MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
         let timeout = Duration::from_secs(30);
-        self.device.poll(PollType::Wait {
-            submission_index: Some(index),
-            timeout: Some(timeout),
-        })?;
-        rx.recv_timeout(timeout)??;
-        let bytes = slice.get_mapped_range()?.to_vec();
-        self.readback.unmap();
-        Ok(bytes)
+        let bytes = (|| -> Result<_> {
+            device.poll(PollType::Wait {
+                submission_index: Some(index),
+                timeout: Some(timeout),
+            })?;
+            rx.recv_timeout(timeout)??;
+            Ok(slice.get_mapped_range()?.to_vec())
+        })();
+        readback.unmap();
+        bytes
     }
 }

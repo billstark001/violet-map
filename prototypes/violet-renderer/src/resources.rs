@@ -1,5 +1,6 @@
 //! Prepare data used by the Rust renderer from the same model registrations,
 //! ordered block overrides and biome policies as the web renderer.
+use crate::pack::Sources;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -162,75 +163,105 @@ fn biome_path(id: &str) -> String {
     let (ns, name) = id.split_once(':').unwrap_or(("minecraft", id));
     format!("data/{ns}/worldgen/biome/{name}.json")
 }
-pub fn keys(doc: &Value) -> Result<Vec<String>> {
-    let mut keys = vec!["version.json".into(), GRASS.into(), FOLIAGE.into()];
-    for name in doc["biomeNames"]
-        .as_array()
-        .context("missing biome names")?
-    {
-        let name = name.as_str().context("invalid biome id")?;
-        ensure!(
-            !name.contains("..")
-                && name
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_:/-.".contains(&c)),
-            "invalid biome name"
-        );
-        keys.push(biome_path(name));
-    }
-    Ok(keys)
+#[derive(Default)]
+pub(crate) struct Cache {
+    version: Value,
+    builtin: Value,
+    defs: Value,
+    grass: Vec<u32>,
+    foliage: Vec<u32>,
+    colors: HashMap<String, Value>,
 }
 
-pub fn prepare(doc: &mut Value, files: &HashMap<String, Vec<u8>>) -> Result<()> {
-    let version: Value = serde_json::from_slice(
-        files
-            .get("version.json")
-            .context("missing client version.json")?,
-    )?;
-    doc["dataVersion"] = version["id"].clone();
-    doc["clientDataVersion"] = version["world_version"].clone();
-    registry(doc)?;
-    doc["bundle"] = builtin()?;
-    doc["atlas"] = json!({});
-    doc["textureHasAlpha"] = json!({});
-    let defs: Value = serde_json::from_str(BIOMES)?;
-    let grass_map = colormap(files.get(GRASS))?;
-    let foliage_map = colormap(files.get(FOLIAGE))?;
-    let mut biomes = Vec::new();
-    for name in doc["biomeNames"].as_array().context("biome names")? {
-        let name = name.as_str().context("biome name")?;
-        let client: Option<Value> = files
-            .get(&biome_path(name))
-            .map(|b| serde_json::from_slice(b))
-            .transpose()?;
-        let def = defs
-            .get(name)
-            .or(client.as_ref())
-            .unwrap_or(&defs["default"]);
-        let e = &def["effects"];
-        let t = def["temperature"].as_f64().unwrap_or(0.8).clamp(0., 1.);
-        let d = t * def["downfall"].as_f64().unwrap_or(0.4).clamp(0., 1.);
-        let i = ((1. - t) * 255.) as usize + 256 * ((1. - d) * 255.) as usize;
-        let mut grass = color(&e["grass_color"])
-            .unwrap_or_else(|| grass_map.get(i).copied().unwrap_or(0x48b518));
-        if e["grass_color_modifier"] == "swamp" {
-            grass = 0x6a7039;
-        }
-        if e["grass_color_modifier"] == "dark_forest" {
-            grass = ((grass & 0xfefefe) + 0x28340a) >> 1;
-        }
-        let foliage = color(&e["foliage_color"])
-            .unwrap_or_else(|| foliage_map.get(i).copied().unwrap_or(0x48b518));
-        let channel = |k: &str| {
-            rgb(color(&e[k])
-                .or_else(|| color(&def["attributes"][format!("minecraft:visual/{k}")]))
-                .or_else(|| color(&defs["default"]["effects"][k]))
-                .unwrap_or(0))
+impl Cache {
+    pub fn prepare(&mut self, doc: &mut Value, packs: &Sources) -> Result<()> {
+        let cold = self.builtin.is_null();
+        let mut keys = if cold {
+            vec!["version.json".into(), GRASS.into(), FOLIAGE.into()]
+        } else {
+            Vec::new()
         };
-        biomes.push(json!({"grass":rgb(grass),"foliage":rgb(foliage),"water":channel("water_color"),"fog":channel("fog_color"),"sky":channel("sky_color")}));
+        if self.colors.len() > 2048 {
+            self.colors.clear();
+        }
+        for name in doc["biomeNames"]
+            .as_array()
+            .context("missing biome names")?
+        {
+            let name = name.as_str().context("invalid biome id")?;
+            ensure!(
+                name.len() <= 1024
+                    && !name.contains("..")
+                    && name.bytes().all(|c| c.is_ascii_lowercase()
+                        || c.is_ascii_digit()
+                        || b"_:/-.".contains(&c)),
+                "invalid biome name"
+            );
+            if !self.colors.contains_key(name) {
+                keys.push(biome_path(name));
+            }
+        }
+        let files = packs.extras(&keys)?;
+        if cold {
+            self.version = serde_json::from_slice(
+                files
+                    .get("version.json")
+                    .context("missing client version.json")?,
+            )?;
+            self.defs = serde_json::from_str(BIOMES)?;
+            self.grass = colormap(files.get(GRASS))?;
+            self.foliage = colormap(files.get(FOLIAGE))?;
+            self.builtin = builtin()?;
+        }
+        doc["dataVersion"] = self.version["id"].clone();
+        doc["clientDataVersion"] = self.version["world_version"].clone();
+        registry(doc)?;
+        doc["bundle"] = self.builtin.clone();
+        doc["atlas"] = json!({});
+        doc["textureHasAlpha"] = json!({});
+        let defs = &self.defs;
+        let mut biomes = Vec::new();
+        for name in doc["biomeNames"].as_array().context("biome names")? {
+            let name = name.as_str().context("biome name")?;
+            if let Some(colors) = self.colors.get(name) {
+                biomes.push(colors.clone());
+                continue;
+            }
+            let client: Option<Value> = files
+                .get(&biome_path(name))
+                .map(|b| serde_json::from_slice(b))
+                .transpose()?;
+            let def = defs
+                .get(name)
+                .or(client.as_ref())
+                .unwrap_or(&defs["default"]);
+            let e = &def["effects"];
+            let t = def["temperature"].as_f64().unwrap_or(0.8).clamp(0., 1.);
+            let d = t * def["downfall"].as_f64().unwrap_or(0.4).clamp(0., 1.);
+            let i = ((1. - t) * 255.) as usize + 256 * ((1. - d) * 255.) as usize;
+            let mut grass = color(&e["grass_color"])
+                .unwrap_or_else(|| self.grass.get(i).copied().unwrap_or(0x48b518));
+            if e["grass_color_modifier"] == "swamp" {
+                grass = 0x6a7039;
+            }
+            if e["grass_color_modifier"] == "dark_forest" {
+                grass = ((grass & 0xfefefe) + 0x28340a) >> 1;
+            }
+            let foliage = color(&e["foliage_color"])
+                .unwrap_or_else(|| self.foliage.get(i).copied().unwrap_or(0x48b518));
+            let channel = |k: &str| {
+                rgb(color(&e[k])
+                    .or_else(|| color(&def["attributes"][format!("minecraft:visual/{k}")]))
+                    .or_else(|| color(&defs["default"]["effects"][k]))
+                    .unwrap_or(0))
+            };
+            let colors = json!({"grass":rgb(grass),"foliage":rgb(foliage),"water":channel("water_color"),"fog":channel("fog_color"),"sky":channel("sky_color")});
+            self.colors.insert(name.to_owned(), colors.clone());
+            biomes.push(colors);
+        }
+        doc["biomes"] = Value::Array(biomes);
+        Ok(())
     }
-    doc["biomes"] = Value::Array(biomes);
-    Ok(())
 }
 #[cfg(test)]
 mod tests {

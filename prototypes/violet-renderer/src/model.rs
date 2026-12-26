@@ -31,7 +31,7 @@ pub struct Variant {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct ModelKey {
+pub(crate) struct ModelKey {
     name: String,
     x: usize,
     y: usize,
@@ -85,11 +85,21 @@ impl ModelKey {
 // Callers take an owned copy once per palette entry, outside the voxel loop.
 type CachedVariant = (u32, Arc<[Quad]>);
 
+// The shared template carries logical sprite names. Atlas IDs only have
+// meaning within one selection and may even point to the missing texture.
+pub(crate) struct Template {
+    quads: Arc<[Quad]>,
+    // Bind one name per distinct sprite, even on models with many faces.
+    sprites: HashMap<String, Vec<usize>>,
+}
+pub(crate) type Cache = crate::source::Entries<ModelKey, Template, { 16 * 1024 * 1024 }>;
+
 pub struct Baker<'a> {
     bundle: &'a Value,
     textures: &'a HashMap<String, u32>,
     models: HashMap<ModelKey, Arc<[Quad]>>,
     states: HashMap<Value, Vec<CachedVariant>>,
+    shared: Option<&'a mut Cache>,
 }
 
 impl<'a> Baker<'a> {
@@ -99,7 +109,13 @@ impl<'a> Baker<'a> {
             textures,
             models: HashMap::new(),
             states: HashMap::new(),
+            shared: None,
         }
+    }
+
+    pub(crate) fn with_cache(mut self, cache: &'a mut Cache) -> Self {
+        self.shared = Some(cache);
+        self
     }
 
     /// Return all weighted alternatives in source order. The mesher selects
@@ -138,13 +154,65 @@ impl<'a> Baker<'a> {
     }
 
     fn geometry(&mut self, key: ModelKey) -> Arc<[Quad]> {
-        self.models
-            .entry(key)
-            .or_insert_with_key(|key| {
+        if let Some(bound) = self.models.get(&key) {
+            return bound.clone();
+        }
+        let missing = self.textures.get(MISSING).copied().unwrap_or(0);
+        let index = |name: &str| self.textures.get(name).copied().unwrap_or(missing);
+        let quads: Arc<[Quad]> = if let Some(shared) = &mut self.shared {
+            if let Some(cached) = shared.items.get(&key) {
+                shared.hits += 1;
+                let mut bound = cached.quads.clone();
+                for (sprite, faces) in &cached.sprites {
+                    let texture = index(sprite);
+                    if texture != bound[faces[0]].texture {
+                        let quads = Arc::make_mut(&mut bound);
+                        for &i in faces {
+                            quads[i].texture = texture;
+                        }
+                    }
+                }
+                bound
+            } else {
+                shared.misses += 1;
                 let model = flatten(&self.bundle["models"], &key.name);
-                bake_elements(&model, key, self.textures).into()
-            })
-            .clone()
+                let mut sprites = HashMap::<String, Vec<usize>>::new();
+                let mut face = 0;
+                let quads: Arc<[Quad]> = bake_elements(&model, &key, |name| {
+                    if let Some(indices) = sprites.get_mut(name) {
+                        indices.push(face);
+                    } else {
+                        sprites.insert(name.to_owned(), vec![face]);
+                    }
+                    face += 1;
+                    index(name)
+                })
+                .into();
+                let cost = key.name.len()
+                    + std::mem::size_of_val(&*quads)
+                    + sprites.capacity() * std::mem::size_of::<(String, Vec<usize>)>()
+                    + sprites
+                        .iter()
+                        .map(|(name, indices)| {
+                            name.len() + indices.capacity() * std::mem::size_of::<usize>()
+                        })
+                        .sum::<usize>();
+                shared.insert(
+                    key.clone(),
+                    Template {
+                        quads: quads.clone(),
+                        sprites,
+                    },
+                    cost,
+                );
+                quads
+            }
+        } else {
+            let model = flatten(&self.bundle["models"], &key.name);
+            bake_elements(&model, &key, index).into()
+        };
+        self.models.insert(key, quads.clone());
+        quads
     }
 
     fn build(&mut self, state: &Value) -> Vec<CachedVariant> {
@@ -305,12 +373,7 @@ fn flatten<'a>(models: &'a Value, name: &str) -> Model<'a> {
     }
 }
 
-fn resolve_texture<'a>(
-    mut id: &'a str,
-    vars: &HashMap<&str, &'a str>,
-    textures: &HashMap<String, u32>,
-) -> u32 {
-    let missing = textures.get(MISSING).copied().unwrap_or(0);
+fn resolve_texture<'a>(mut id: &'a str, vars: &HashMap<&str, &'a str>) -> Cow<'a, str> {
     for i in 0..16 {
         if let Some(var) = id.strip_prefix('#') {
             id = vars.get(var).copied().unwrap_or(MISSING);
@@ -321,12 +384,9 @@ fn resolve_texture<'a>(
         }
     }
     if id.starts_with('#') {
-        return missing;
+        return Cow::Borrowed(MISSING);
     }
-    textures
-        .get(normalize(id).as_ref())
-        .copied()
-        .unwrap_or(missing)
+    normalize(id)
 }
 
 fn direction(name: &str) -> Option<usize> {
@@ -439,7 +499,11 @@ fn normal_dir(v: &[DVec3; 4]) -> usize {
     }
 }
 
-fn bake_elements(model: &Model<'_>, key: &ModelKey, textures: &HashMap<String, u32>) -> Vec<Quad> {
+fn bake_elements(
+    model: &Model<'_>,
+    key: &ModelKey,
+    mut index: impl FnMut(&str) -> u32,
+) -> Vec<Quad> {
     let mut quads = Vec::new();
     for element in model.elements {
         let (Some(from), Some(to), Some(faces)) = (
@@ -472,11 +536,10 @@ fn bake_elements(model: &Model<'_>, key: &ModelKey, textures: &HashMap<String, u
                 positions: verts.map(|p| (p / 16.0).as_vec3().to_array()),
                 uvs,
                 uv_scale: model.uv_scale,
-                texture: resolve_texture(
+                texture: index(&resolve_texture(
                     face["texture"].as_str().unwrap_or(MISSING),
                     &model.textures,
-                    textures,
-                ),
+                )),
                 face: baked_face,
                 cull: face["cullface"]
                     .as_str()

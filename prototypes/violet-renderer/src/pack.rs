@@ -5,23 +5,60 @@ mod sources;
 mod sprites;
 
 use crate::atlas::Atlas;
+use crate::source::Entries;
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 pub use sources::Sources;
-use sources::{Input, read};
+pub(crate) use sources::Stamp;
+use sources::{Input, charge, read};
 use std::{
     collections::{BTreeSet, HashSet},
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
 };
 
-fn read_json(path: &Input<'_>, remaining: &AtomicU64) -> Result<Value> {
+struct Parsed {
+    data: Value,
+    size: usize,
+}
+
+type JsonCache = Entries<String, Arc<Parsed>, { 8 * 1024 * 1024 }>;
+
+#[derive(Default)]
+pub(crate) struct Cache {
+    states: JsonCache,
+    models: JsonCache,
+    renderers: Option<Vec<(bool, Parsed)>>,
+    sprites: sprites::Cache,
+}
+impl Cache {
+    pub fn begin(&mut self) {
+        self.states.begin();
+        self.models.begin();
+        self.sprites.begin();
+    }
+    pub fn stats(&self) -> Value {
+        json!({
+            "blockstateHits": self.states.hits, "blockstateMisses": self.states.misses,
+            "modelHits": self.models.hits, "modelMisses": self.models.misses,
+            "textureHits": self.sprites.hits, "textureMisses": self.sprites.misses
+        })
+    }
+}
+
+fn read_json(path: &Input<'_>, remaining: &AtomicU64) -> Result<Parsed> {
     let bytes = read(path, remaining)?;
     let v: Value = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
         .with_context(|| format!("invalid resource JSON in {}", path.display()))?;
     ensure!(v.is_object(), "expected JSON object in {}", path.display());
-    Ok(v)
+    Ok(Parsed {
+        data: v,
+        size: bytes.len(),
+    })
 }
 
 fn id(s: &str) -> String {
@@ -89,21 +126,40 @@ fn overlay_json(
     kind: &str,
     keys: &[String],
     remaining: &AtomicU64,
+    cache: &mut JsonCache,
 ) -> Result<()> {
     let overrides: Vec<_> = keys
         .par_iter()
         .map(|id| -> Result<_> {
+            if let Some(entry) = cache.items.get(id) {
+                charge(entry.size as u64, remaining)?;
+                return Ok(Some((id, entry.clone(), true)));
+            }
             let input = files.json(kind, id, table.contains_key(id))?;
             input
-                .map(|input| read_json(&input, remaining).map(|data| (id.clone(), data)))
+                .map(|input| read_json(&input, remaining).map(|data| (id, Arc::new(data), false)))
                 .transpose()
         })
         .collect::<Result<_>>()?;
-    table.extend(overrides.into_iter().flatten());
+    for (id, entry, hit) in overrides.into_iter().flatten() {
+        table.insert(id.clone(), entry.data.clone());
+        if hit {
+            cache.hits += 1;
+        } else {
+            cache.misses += 1;
+            let size = entry.size + id.len();
+            cache.insert(id.clone(), entry, size);
+        }
+    }
     Ok(())
 }
 
-fn merge(doc: &mut Value, files: &Sources, remaining: &AtomicU64) -> Result<BTreeSet<String>> {
+fn merge(
+    doc: &mut Value,
+    files: &Sources,
+    remaining: &AtomicU64,
+    cache: &mut Cache,
+) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     if let Some(palette) = doc["palette"].as_array() {
         for state in palette {
@@ -127,23 +183,42 @@ fn merge(doc: &mut Value, files: &Sources, remaining: &AtomicU64) -> Result<BTre
         names.extend(states.keys().cloned());
     }
     let names: Vec<_> = names.into_iter().collect();
-    overlay_json(states, files, "blockstates", &names, remaining)?;
+    overlay_json(
+        states,
+        files,
+        "blockstates",
+        &names,
+        remaining,
+        &mut cache.states,
+    )?;
     for name in names {
         if let Some(v) = states.get(&name) {
             references(v, &mut models, &mut textures);
         }
     }
     object(&mut bundle, "renderers")?;
-    for (client, path) in files.renderers()? {
-        let definitions = read_json(&path, remaining)?;
+    if let Some(entries) = &cache.renderers {
+        for (_, entry) in entries {
+            charge(entry.size as u64, remaining)?;
+        }
+    } else {
+        cache.renderers = Some(
+            files
+                .renderers()?
+                .into_iter()
+                .map(|(client, path)| Ok((client, read_json(&path, remaining)?)))
+                .collect::<Result<_>>()?,
+        );
+    }
+    for (client, definitions) in cache.renderers.iter().flatten() {
         for kind in ["entities", "blockEntities"] {
-            if let Some(defs) = definitions.get(kind) {
+            if let Some(defs) = definitions.data.get(kind) {
                 let entries = defs
                     .as_object()
-                    .with_context(|| format!("invalid {kind} in {}", path.display()))?;
+                    .with_context(|| format!("invalid {kind} in renderer registration"))?;
                 let table = object(&mut bundle["renderers"], kind)?;
                 for (name, value) in entries {
-                    if !client || !table.contains_key(name) {
+                    if !*client || !table.contains_key(name) {
                         table.insert(name.clone(), value.clone());
                     }
                 }
@@ -167,7 +242,7 @@ fn merge(doc: &mut Value, files: &Sources, remaining: &AtomicU64) -> Result<BTre
     while !models.is_empty() {
         let mut batch = std::mem::take(&mut models);
         batch.retain(|name| visited.insert(name.clone()));
-        overlay_json(table, files, "models", &batch, remaining)?;
+        overlay_json(table, files, "models", &batch, remaining, &mut cache.models)?;
         for name in batch {
             let Some(model) = table.get(&name) else {
                 continue;
@@ -198,14 +273,30 @@ pub fn apply_all(doc: &mut Value, atlas: &mut Atlas, paths: &[PathBuf]) -> Resul
 
 impl Sources {
     pub fn apply_all(&self, doc: &mut Value, atlas: &mut Atlas) -> Result<()> {
+        self.apply_cached(doc, atlas, &mut Cache::default())
+    }
+
+    pub(crate) fn apply_cached(
+        &self,
+        doc: &mut Value,
+        atlas: &mut Atlas,
+        cache: &mut Cache,
+    ) -> Result<()> {
         if self.empty() && doc["atlas"].as_object().is_some_and(|v| !v.is_empty()) {
             return Ok(());
         }
         // Do not expose a partially installed pack if a sprite fails validation.
         let mut next = doc.clone();
         let remaining = AtomicU64::new(8 * 1024 * 1024);
-        let textures = merge(&mut next, self, &remaining)?;
-        if let Some(updated) = sprites::overlay(&mut next, atlas, self, textures, &remaining)? {
+        let textures = merge(&mut next, self, &remaining, cache)?;
+        if let Some(updated) = sprites::overlay(
+            &mut next,
+            atlas,
+            self,
+            textures,
+            &remaining,
+            &mut cache.sprites,
+        )? {
             *atlas = updated;
         }
         *doc = next;
@@ -235,6 +326,7 @@ mod tests {
                 jar: Some(PathBuf::from(&jar)),
                 save: (name == "real").then(|| PathBuf::from(&save)),
                 region: (name == "real").then(|| "bench/surv.json".into()),
+                region_inline: None,
                 prepare: None,
             };
             let snapshot = input.read(&[])?;
@@ -279,7 +371,12 @@ mod tests {
             }
         });
         let budget = AtomicU64::new(0);
-        let refs = merge(&mut doc, &Sources::default(), &budget)?;
+        let refs = merge(
+            &mut doc,
+            &Sources::default(),
+            &budget,
+            &mut Cache::default(),
+        )?;
         assert_eq!(
             refs,
             BTreeSet::from([

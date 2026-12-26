@@ -1,5 +1,7 @@
 mod atlas;
 mod culling;
+mod discovery;
+mod session;
 use culling::{Cull, DrawStats};
 mod mca;
 mod resources;
@@ -27,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     env,
-    io::{self, BufRead, Write},
+    io::{self, Write},
     time::Instant,
 };
 
@@ -220,6 +222,9 @@ fn main() -> Result<()> {
     } else {
         wgpu::Backends::VULKAN
     };
+    let mut discovery = discovery::Discovery::Auto;
+    let mut cache = Some(source::Cache::default());
+    let mut limit = 4usize;
     let mut path = None;
     let mut scene_path = None;
     let mut relight = Lighting::Stored;
@@ -235,7 +240,7 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "violet-renderer [--save DIR --jar CLIENT.jar --region JSON_FILE | --tower --jar CLIENT.jar | --scene DIR | --synthetic] [--prepare NEW_DIR] [--pack DIR_OR_ZIP]... [--relight | --column-light] [--cull none|frustum] [--audit N] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
+                    "violet-renderer [--save DIR --jar CLIENT.jar --region JSON_FILE | --tower --jar CLIENT.jar | --scene DIR | --synthetic] [--prepare NEW_DIR] [--pack DIR_OR_ZIP]... [--relight | --column-light] [--cull none|frustum] [--audit N] [--resident-limit N] [--no-resource-cache] [--system-vulkan] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
                 );
                 return Ok(());
             }
@@ -247,6 +252,12 @@ fn main() -> Result<()> {
             "--pack" => packs.push(std::path::PathBuf::from(
                 args.next().context("Missing pack directory")?,
             )),
+            "--system-vulkan" => discovery = discovery::Discovery::System,
+            "--no-resource-cache" => cache = None,
+            "--resident-limit" => {
+                limit = args.next().context("Missing scene limit")?.parse()?;
+                ensure!((1..=32).contains(&limit), "--resident-limit expects 1..32");
+            }
             "--tower" => input.tower = true,
             "--save" => input.save = Some(args.next().context("Missing save path")?.into()),
             "--jar" => input.jar = Some(args.next().context("Missing client JAR")?.into()),
@@ -343,36 +354,32 @@ fn main() -> Result<()> {
     {
         scene_path = Some(default);
     }
-    let default_cull = first_request.cull;
+    if !input.requested() && scene_path.is_none() && !synthetic {
+        eprintln!("No prepared tower. Using the two-color regression sample. See --scene.");
+    }
+    let defaults = session::Source {
+        raw: input,
+        scene: scene_path,
+        packs,
+    };
+    let mut settings = session::Session {
+        defaults,
+        cache,
+        limit,
+        light: relight,
+        cull: first_request.cull,
+    };
     let (context, loaded) = rayon::join(
-        || pollster::block_on(gpu::ContextGpu::open(&name, backend)),
-        || -> Result<_> {
-            let t = Instant::now();
-            let mut source = None;
-            let world = if input.requested() {
-                let snap = input.read(&packs)?;
-                source = Some(snap.stats);
-                Scene::build(&snap.doc, &snap.bytes, snap.atlas, relight)?
-            } else if let Some(dir) = &scene_path {
-                Scene::load(dir, relight, &packs)
-                    .with_context(|| format!("Reading {}", dir.display()))?
-            } else {
-                ensure!(
-                    relight == Lighting::Stored && packs.is_empty(),
-                    "--relight and --pack require a scene"
-                );
-                if !synthetic {
-                    eprintln!(
-                        "No prepared tower. Using the two-color regression sample. See --scene."
-                    );
-                }
-                sample::world()
-            };
-            Ok((world, ms(t, Instant::now()), source))
-        },
+        || discovery.open(&name, backend),
+        || settings.defaults.read(relight, &mut settings.cache),
     );
-    let (mut world, load_ms, source) = loaded?;
-    let mut gpu = Gpu::new(context?, &world)?;
+    let session::Loaded {
+        mut world,
+        source,
+        load_ms,
+    } = loaded?;
+    let (context, discovery, context_ms) = context?;
+    let mut gpu = Gpu::new(context, &world)?;
     let init = ms(start, Instant::now());
     let first_request_camera = first_request.camera.clone();
     let plan = prepare(&mut world, first_request)?;
@@ -386,32 +393,22 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
-    let (triangles, glass_sections, visibility) = gpu.counts();
-    let stats = json!({
-        "source":source,"blocks":world.blocks(),"sections":world.sections(),"objects":world.instances.len(),"palette":world.states.len(),"textures":world.textures.len(),"loadMs":load_ms,"triangles":triangles,"gpu":gpu.info.name,"vendor":gpu.info.vendor,
-        "device":gpu.info.device,"backend":format!("{:?}",gpu.info.backend),"driver":gpu.info.driver,
-        "driverInfo":gpu.info.driver_info,"initMs":init,"width":WIDTH,"height":HEIGHT,
-        "glassSections":glass_sections,"visibilitySum":visibility,"bins":16,"init":gpu.init,
-    });
+    let mut stats = session::stats(&world, &gpu);
+    stats["source"] = source;
+    stats["initMs"] = init.into();
+    stats["loadMs"] = load_ms.into();
+    stats["init"] = json!(gpu.init);
+    stats["discovery"] = discovery.into();
+    stats["contextMs"] = context_ms.into();
     let mut out = io::BufWriter::new(io::stdout().lock());
-    send(&mut out, &json!({"first":first,"stats":stats}))?;
-    if path.is_some() {
-        return Ok(());
-    }
-    for line in io::stdin().lock().lines() {
-        let request = serde_json::from_str(&line?).context("Invalid frame request");
-        let plan = match request.and_then(|mut req: Request| {
-            req.cull = req.cull.or(default_cull);
-            prepare(&mut world, req)
-        }) {
-            Ok(plan) => plan,
-            Err(error) => {
-                send(&mut out, &json!({"error":format!("{error:#}")}))?;
-                continue;
-            }
-        };
-        let frame = render(&world, &mut gpu, plan, None)?;
-        send(&mut out, &frame)?;
+    send(
+        &mut out,
+        &json!({"first":first,"stats":stats,"id":session::INITIAL}),
+    )?;
+    // Do not keep the first PNG data URL alive for the entire session.
+    drop(first);
+    if path.is_none() {
+        settings.serve(world, gpu, io::stdin().lock(), &mut out)?;
     }
     Ok(())
 }

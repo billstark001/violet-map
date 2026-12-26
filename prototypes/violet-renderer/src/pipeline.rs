@@ -62,7 +62,8 @@ impl Stage {
 pub struct Pass {
     pub stage: Stage,
     pipeline: RenderPipeline,
-    group: BindGroup,
+    layout: BindGroupLayout,
+    inputs: Vec<(u32, TextureView)>,
     targets: Vec<TextureView>,
     depth: Option<TextureView>,
 }
@@ -72,20 +73,14 @@ impl Pass {
         device: &Device,
         shader: &ShaderModule,
         stage: Stage,
-        (camera, sprites): (&Buffer, &Buffer),
         inputs: &[(u32, &TextureView)],
         outputs: &[TextureView],
         depth: Option<TextureView>,
     ) -> Self {
         let label = Some(stage.entry());
         let fullscreen = stage == Stage::Composite;
-        let mut entries = Vec::new();
         let mut layout_entries = Vec::new();
         if !fullscreen {
-            entries.push(BindGroupEntry {
-                binding: 10,
-                resource: sprites.as_entire_binding(),
-            });
             layout_entries.push(BindGroupLayoutEntry {
                 binding: 10,
                 visibility: ShaderStages::VERTEX,
@@ -95,10 +90,6 @@ impl Pass {
                     min_binding_size: None,
                 },
                 count: None,
-            });
-            entries.push(BindGroupEntry {
-                binding: 0,
-                resource: camera.as_entire_binding(),
             });
             layout_entries.push(BindGroupLayoutEntry {
                 binding: 0,
@@ -111,11 +102,8 @@ impl Pass {
                 count: None,
             });
         }
-        for &(binding, view) in inputs {
-            entries.push(BindGroupEntry {
-                binding,
-                resource: BindingResource::TextureView(view),
-            });
+        let atlas = (!fullscreen).then_some(1);
+        for binding in atlas.into_iter().chain(inputs.iter().map(|&(id, _)| id)) {
             let sample_type = if binding == 2 {
                 TextureSampleType::Depth
             } else {
@@ -135,11 +123,6 @@ impl Pass {
         let group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label,
             entries: &layout_entries,
-        });
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label,
-            layout: &group_layout,
-            entries: &entries,
         });
         let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label,
@@ -205,13 +188,53 @@ impl Pass {
         Self {
             stage,
             pipeline,
-            group,
+            layout: group_layout,
+            inputs: inputs
+                .iter()
+                .map(|&(id, view)| (id, view.clone()))
+                .collect(),
             targets: outputs.to_vec(),
             depth,
         }
     }
 
-    pub fn begin<'a>(&self, encoder: &'a mut CommandEncoder) -> RenderPass<'a> {
+    /// Each scene binds its own atlas against the same compiled pipeline.
+    pub fn bind(
+        &self,
+        device: &Device,
+        camera: &Buffer,
+        sprites: &Buffer,
+        atlas: &TextureView,
+    ) -> BindGroup {
+        let mut entries = Vec::with_capacity(self.inputs.len() + 3);
+        if self.stage != Stage::Composite {
+            entries.extend([
+                BindGroupEntry {
+                    binding: 0,
+                    resource: camera.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(atlas),
+                },
+                BindGroupEntry {
+                    binding: 10,
+                    resource: sprites.as_entire_binding(),
+                },
+            ]);
+        }
+        entries.extend(self.inputs.iter().map(|(binding, view)| BindGroupEntry {
+            binding: *binding,
+            resource: BindingResource::TextureView(view),
+        }));
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some(self.stage.entry()),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
+
+    pub fn begin<'a>(&self, encoder: &'a mut CommandEncoder, group: &BindGroup) -> RenderPass<'a> {
         let colors = self
             .targets
             .iter()
@@ -243,7 +266,7 @@ impl Pass {
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.group, &[]);
+        pass.set_bind_group(0, group, &[]);
         pass
     }
 }

@@ -17,3 +17,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 rayon = "1"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "dx12", "metal", "wgsl"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+ash = "0.38"

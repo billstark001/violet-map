@@ -1,13 +1,14 @@
 //! Match the web atlas builder's nearest sampling, eight-pixel bleed padding
 //! and per-tick interpolation. Repack old tiles as well as replacements so
 //! layering several high-resolution packs never retains obsolete pixels.
-use super::{Atlas, AtomicU64, Sources, object, read, read_json};
+use super::{Atlas, AtomicU64, Entries, Sources, charge, object, read, read_json};
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
+    sync::Arc,
 };
 
 const PAD: usize = 8;
@@ -21,6 +22,18 @@ struct Sprite {
     frames: Vec<Vec<u8>>,
     times: Vec<usize>,
 }
+
+// Retain source budget costs as well as decoded animation frames. A warm
+// selection must pass the same byte, pixel and frame limits as a cold one.
+pub(super) struct Tile {
+    sprite: Arc<Sprite>,
+    animation: Option<Value>,
+    png_bytes: usize,
+    meta_bytes: usize,
+    decoded: usize,
+}
+
+pub(super) type Cache = Entries<String, Arc<Tile>, { 32 * MIB }>;
 
 fn integer(v: &Value, default: usize) -> usize {
     v.as_f64().map_or(default, |n| n as usize)
@@ -235,7 +248,7 @@ impl Sprite {
     }
 }
 
-fn pack(doc: &mut Value, sprites: BTreeMap<String, Sprite>) -> Result<Atlas> {
+fn pack(doc: &mut Value, sprites: BTreeMap<String, Arc<Sprite>>) -> Result<Atlas> {
     // Power-of-two shelves and edge padding mirror assetPack.ts. Keep the
     // placeholder first regardless of the namespace of any custom sprite.
     let order: Vec<_> = sprites
@@ -317,6 +330,7 @@ pub(super) fn overlay(
     files: &Sources,
     mut names: BTreeSet<String>,
     metadata: &AtomicU64,
+    cache: &mut Cache,
 ) -> Result<Option<Atlas>> {
     let existing = doc["atlas"].as_object().context("missing atlas index")?;
     names.extend(existing.keys().cloned());
@@ -336,42 +350,66 @@ pub(super) fn overlay(
     let sources: Vec<_> = names
         .into_par_iter()
         .map(|name| -> Result<_> {
+            if let Some(tile) = cache.items.get(&name) {
+                charge(tile.png_bytes as u64, &compressed)?;
+                charge(tile.meta_bytes as u64, metadata)?;
+                return Ok((name, None, None, Some(tile.clone())));
+            }
             let (png, meta) = files.texture(&name)?;
             let png = png
                 .map(|path| read(&path, &compressed).map(|bytes| (path, bytes)))
                 .transpose()?;
             let animation = meta.map(|path| read_json(&path, metadata)).transpose()?;
-            Ok((name, png, animation))
+            Ok((name, png, animation, None))
         })
         .collect::<Result<_>>()?;
-    if sources
-        .iter()
-        .all(|(name, png, meta)| png.is_none() && meta.is_none() && existing.contains_key(name))
-    {
+    if sources.iter().all(|(name, png, meta, cached)| {
+        cached.is_none() && png.is_none() && meta.is_none() && existing.contains_key(name)
+    }) {
         return Ok(None);
     }
     object(doc, "textureHasAlpha")?;
     object(&mut doc["bundle"], "textureAnimations")?;
-    for (name, png, meta) in sources {
+    for (name, png, meta, cached) in sources {
         let rect = &doc["atlas"][&name];
-        let overridden = png.is_some() || meta.is_some() || rect.is_null();
-        let def = meta.as_ref().and_then(animation);
-        let sprite = if let Some((path, bytes)) = png {
-            let image = Sprite::decode(bytes, def.as_ref(), &mut decoded)
-                .with_context(|| format!("decoding {}", path.display()))?;
-            remaining = remaining
-                .checked_sub(image.w * image.h * image.frames.len())
-                .context("atlas pixel budget exceeded")?;
+        let overridden = cached.is_some() || png.is_some() || meta.is_some() || rect.is_null();
+        let mut def = meta.as_ref().and_then(|m| animation(&m.data));
+        let sprite = if let Some(tile) = cached {
+            cache.hits += 1;
+            decoded = decoded
+                .checked_sub(tile.decoded)
+                .context("decoded texture budget exceeded")?;
+            def = tile.animation.clone();
+            tile.sprite.clone()
+        } else if let Some((path, bytes)) = png {
+            cache.misses += 1;
+            let png_bytes = bytes.len();
+            let meta_bytes = meta.as_ref().map_or(0, |m| m.size);
+            let before = decoded;
+            let image = Arc::new(
+                Sprite::decode(bytes, def.as_ref(), &mut decoded)
+                    .with_context(|| format!("decoding {}", path.display()))?,
+            );
+            let cost = name.len() + meta_bytes + (4 * image.w * image.h + 32) * image.frames.len();
+            cache.insert(
+                name.clone(),
+                Arc::new(Tile {
+                    sprite: image.clone(),
+                    animation: def.clone(),
+                    png_bytes,
+                    meta_bytes,
+                    decoded: before - decoded,
+                }),
+                cost,
+            );
             image
         } else if rect.is_null() {
             // Keep one tile per missing resource ID. In particular, the air
             // model uses minecraft:missingno in addition to __missing__.
-            remaining = remaining
-                .checked_sub(16 * 16)
-                .context("atlas pixel budget exceeded")?;
-            Sprite::missing()
+            Arc::new(Sprite::missing())
         } else {
-            let old = Sprite::existing(atlas, rect, &mut remaining)?;
+            let mut unpack_budget = remaining;
+            let old = Sprite::existing(atlas, rect, &mut unpack_budget)?;
             if let Some(ref animation) = def {
                 ensure!(
                     old.w <= MAX_TILE && old.h <= MAX_TILE,
@@ -380,15 +418,14 @@ pub(super) fn overlay(
                 let image = Sprite::sample(old.w, old.h, old.frames.len(), Some(animation), |i| {
                     old.frames[i].clone()
                 });
-                remaining += old.w * old.h * old.frames.len();
-                remaining = remaining
-                    .checked_sub(image.w * image.h * image.frames.len())
-                    .context("atlas pixel budget exceeded")?;
-                image
+                Arc::new(image)
             } else {
-                old
+                Arc::new(old)
             }
         };
+        remaining = remaining
+            .checked_sub(sprite.w * sprite.h * sprite.frames.len())
+            .context("atlas pixel budget exceeded")?;
         frames = frames
             .checked_sub(sprite.frames.len())
             .context("atlas frame budget exceeded")?;
@@ -468,7 +505,10 @@ mod tests {
         let mut doc = json!({});
         let next = pack(
             &mut doc,
-            BTreeMap::from([("test:old".to_string(), old), ("test:new".to_string(), new)]),
+            BTreeMap::from([
+                ("test:old".to_string(), Arc::new(old)),
+                ("test:new".to_string(), Arc::new(new)),
+            ]),
         )?;
         let restored = Sprite::existing(&next, &doc["atlas"]["test:old"], &mut budget)?;
         assert_eq!(restored.frames, [vec![1, 2, 3, 0], vec![4, 5, 6, 255]]);

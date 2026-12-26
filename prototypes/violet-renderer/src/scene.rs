@@ -168,7 +168,29 @@ impl Scene {
         Self::build(&doc, &cells, atlas, relight)
     }
 
-    pub fn build(doc: &Value, bytes: &[u8], mut atlas: Atlas, relight: Lighting) -> Result<Self> {
+    pub fn build(doc: &Value, bytes: &[u8], atlas: Atlas, relight: Lighting) -> Result<Self> {
+        Self::build_inner(doc, bytes, atlas, relight, None)
+    }
+
+    /// Build the snapshot just read with this cache. Arbitrary --scene
+    /// snapshots use build() since they can redefine any model in the pack.
+    pub fn build_cached(
+        doc: &Value,
+        bytes: &[u8],
+        atlas: Atlas,
+        relight: Lighting,
+        cache: &mut crate::source::Cache,
+    ) -> Result<Self> {
+        Self::build_inner(doc, bytes, atlas, relight, Some(&mut cache.models))
+    }
+
+    fn build_inner(
+        doc: &Value,
+        bytes: &[u8],
+        mut atlas: Atlas,
+        relight: Lighting,
+        cache: Option<&mut crate::model::Cache>,
+    ) -> Result<Self> {
         let origin: [i32; 3] = serde_json::from_value(doc["origin"].clone())?;
         let size: [usize; 3] = serde_json::from_value(doc["size"].clone())?;
         let mut volume = 1usize;
@@ -212,6 +234,9 @@ impl Scene {
         }
         let (ids, textures) = atlas.index(&doc["atlas"], &doc["textureHasAlpha"])?;
         let mut baker = Baker::new(&doc["bundle"], &ids);
+        if let Some(cache) = cache {
+            baker = baker.with_cache(cache);
+        }
         let mut states = Vec::with_capacity(palette.len());
         for (i, p) in palette.iter().enumerate() {
             let name = p["name"].as_str().context("missing palette name")?;

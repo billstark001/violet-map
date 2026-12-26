@@ -18,6 +18,27 @@ fn slab() -> Value {
 }
 
 #[test]
+fn shared_geometry_rebinds_changed_and_missing_sprite_ids() {
+    let bundle = json!({"models":{"minecraft:slab":slab()}});
+    let mut shared = Cache::default();
+    let mut textures = atlas();
+    for (idx, expected) in [(None, 99), (Some(18), 18), (Some(4), 4), (None, 99)] {
+        textures.remove("minecraft:block/stone");
+        if let Some(n) = idx {
+            textures.insert("minecraft:block/stone".into(), n);
+        }
+        let mut baker = Baker::new(&bundle, &textures).with_cache(&mut shared);
+        let quad = baker.model_rotated("slab", 90, 0, true).remove(0);
+        assert_eq!(quad.texture, expected);
+        assert_eq!(
+            quad,
+            Baker::new(&bundle, &textures).model_rotated("slab", 90, 0, true)[0]
+        );
+    }
+    assert_eq!((shared.hits, shared.misses), (3, 1));
+}
+
+#[test]
 fn variant_order_weights_and_cache() {
     let bundle = json!({
         "blockstates": {"test:block": {"variants": {

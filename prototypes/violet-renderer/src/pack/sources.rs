@@ -8,6 +8,7 @@ use std::{
     io::{Cursor, Read},
     path::{Path, PathBuf},
     sync::Arc,
+    time::SystemTime,
 };
 use zip::ZipArchive;
 
@@ -66,13 +67,65 @@ fn valid(key: &str) -> bool {
     key.len() <= 1024 && key.split('/').count() <= 34 && key.split('/').all(component)
 }
 
-fn read_limited(reader: impl Read, len: u64, remaining: &AtomicU64) -> Result<Vec<u8>> {
+// A directory mtime alone won't change when a nested PNG is overwritten.
+// Check the ordered layers and all regular files in unpacked packs. ZIP
+// layers need only one stat each; don't reread the JAR on each selection.
+#[derive(PartialEq)]
+pub(crate) struct Stamp(Vec<(PathBuf, u64, SystemTime)>);
+
+impl Stamp {
+    pub(crate) fn read(paths: &[PathBuf]) -> Result<Self> {
+        let mut stamp = Self(Vec::new());
+        for path in paths {
+            let path = std::path::absolute(path)?;
+            let meta = metadata(&path)?.context("missing pack or symlink")?;
+            stamp.visit(path, meta, 0)?;
+        }
+        Ok(stamp)
+    }
+
+    fn visit(&mut self, path: PathBuf, meta: fs::Metadata, depth: usize) -> Result<()> {
+        ensure!(
+            self.0.len() < 131072 && depth <= 34,
+            "pack inventory limit exceeded"
+        );
+        if meta.is_dir() {
+            // Directory metadata may be stale on Windows. The sorted file
+            // inventory already captures added, renamed or deleted children.
+            self.0.push((path.clone(), 0, SystemTime::UNIX_EPOCH));
+            let mut children = Vec::new();
+            for entry in fs::read_dir(path)? {
+                let entry = entry?;
+                if entry.file_name().to_str().is_some_and(component) {
+                    ensure!(children.len() < 131072, "pack inventory limit exceeded");
+                    children.push(entry.path());
+                }
+            }
+            children.sort_unstable();
+            for child in children {
+                if let Some(meta) = metadata(&child)? {
+                    self.visit(child, meta, depth + 1)?;
+                }
+            }
+        } else {
+            self.0.push((path, meta.len(), meta.modified()?));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn charge(len: u64, remaining: &AtomicU64) -> Result<()> {
     ensure!(
         remaining
             .try_update(Relaxed, Relaxed, |n| n.checked_sub(len))
             .is_ok(),
         "resource pack byte limit exceeded"
     );
+    Ok(())
+}
+
+fn read_limited(reader: impl Read, len: u64, remaining: &AtomicU64) -> Result<Vec<u8>> {
+    charge(len, remaining)?;
     let mut bytes = Vec::with_capacity(len as usize);
     reader.take(len + 1).read_to_end(&mut bytes)?;
     ensure!(
