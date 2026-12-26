@@ -1,5 +1,7 @@
 # 工作区拆分与浏览器实测
 
+本页记录历史版本。复现文末的 Worker 对比命令请检出 `5ddb10b`。当前地图的 WebGPU 与旧版显示层对照见[显示层迁移实测](display.md)。
+
 对照基线为 `4e215e4`。同一台 Windows 笔记本，Intel UHD Graphics 与 GeForce RTX 3060 Laptop，建筑取自 Surv#Vanilla 的主世界，图像均为 960 × 720。保存原始计时与哈希，不随仓库分发存档、资源包、生成网格或截图。
 
 ## 地图生产 Worker

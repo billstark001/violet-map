@@ -21,8 +21,8 @@ foreach ($gpu in 'intel','nvidia') {
 }
 ```
 
-`cold` 为每个样本创建独立进程，轮换 raw、relight、snapshot 三组的起始顺序，校验适配器和各组 PNG。`--audit` 是同一设备上的成对重绘。两项均保留系统和驱动缓存。在地图根目录可用 `node scripts/bench/webgpu-probe.mjs` 单独验证浏览器兼容性，仅创建管线，结果写入 `renderer/results/webgpu-probe.json`。浏览器探针依赖工作区 Playwright 和 Chrome。
+`cold` 为每个样本创建独立进程，轮换 raw、relight、snapshot 三组的起始顺序，校验适配器和各组 PNG。`--audit` 是同一设备上的成对重绘。两项均保留系统和驱动缓存。在地图根目录可用 `node scripts/bench/webgpu-probe.mjs` 验证浏览器兼容性，使用已构建的显示模块创建管线并读回一帧，结果写入 `renderer/results/webgpu-probe.json`。浏览器探针依赖工作区 Playwright 和 Chrome。
 
 ## 浏览器与历史对照
 
-当前版本的生产 Worker、Chrome 与同机原生测试见[工作区迁移报告](workspace.md)。最初使用 JS 生成快照的脚本随旧 CPU 实现一起退役。历史复现实验请在提交 `4e215e4` 查看当时的基准说明和代码。常规测试无需外部资产，标为 ignored 的对照测试还需要用户本地存档、客户端和当时的参考快照。
+当前地图的双卡浏览器对照见[显示层迁移报告](display.md)。上一阶段生产 Worker、Chrome 与同机原生测试见[工作区迁移报告](workspace.md)。最初使用 JS 生成快照的脚本随旧 CPU 实现一起退役。历史复现实验请在提交 `4e215e4` 查看当时的基准说明和代码。常规测试无需外部资产，标为 ignored 的对照测试还需要用户本地存档、客户端和当时的参考快照。

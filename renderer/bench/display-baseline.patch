@@ -1,0 +1,48 @@
+diff --git a/packages/web/test/renderer-bench.js b/packages/web/test/renderer-bench.js
+index 0b1774a..9168854 100644
+--- a/packages/web/test/renderer-bench.js
++++ b/packages/web/test/renderer-bench.js
+@@ -10 +10 @@ THREE.ColorManagement.enabled = false;
+-export async function run(workerUrl, capture, turns) {
++export async function run(workerUrl, capture, turns, high, atomic, mipmaps) {
+@@ -55,0 +56,5 @@ export async function run(workerUrl, capture, turns) {
++  if (mipmaps) {
++    texture.minFilter = THREE.LinearMipmapLinearFilter;
++    texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
++    texture.generateMipmaps = true;
++  }
+@@ -58 +63,10 @@ export async function run(workerUrl, capture, turns) {
+-  const pixels = new Uint8Array(960 * 720 * 4);
++  const output = document.createElement('canvas');
++  output.width = 960;
++  output.height = 720;
++  const copy = output.getContext('2d', { willReadFrequently: true });
++  let submitted;
++  const done = () => {
++    submitted = performance.now();
++    copy.drawImage(renderer.domElement, 0, 0);
++    return copy.getImageData(0, 0, 960, 720);
++  };
+@@ -67,2 +81 @@ export async function run(workerUrl, capture, turns) {
+-    gl.readPixels(0, 0, 960, 720, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+-    if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL draw failed');
++    done();
+@@ -73,0 +87 @@ export async function run(workerUrl, capture, turns) {
++  const gpuReady = performance.now();
+@@ -79,0 +94 @@ export async function run(workerUrl, capture, turns) {
++  const installing = performance.now();
+@@ -80,0 +96,2 @@ export async function run(workerUrl, capture, turns) {
++  display.updateVisibility(new Set(columns.map((c) => c.key)));
++  const installed = performance.now();
+@@ -88,0 +106,4 @@ export async function run(workerUrl, capture, turns) {
++    install: installed - installing,
++    firstSubmit: submitted - installed,
++    firstRead: first - submitted,
++    init: gpuReady - start,
+@@ -96,0 +118 @@ export async function run(workerUrl, capture, turns) {
++    submit = [],
+@@ -101,0 +124 @@ export async function run(workerUrl, capture, turns) {
++    submit.push(submitted - t);
+@@ -152 +175 @@ export async function run(workerUrl, capture, turns) {
+-  return { gpu, times, angles, edits, lod, checks, meshBytes, visibleBytes: display.meshBytes, screenshots };
++  return { gpu, times, submit, angles, edits, lod, checks, meshBytes, visibleBytes: display.meshBytes, screenshots };
