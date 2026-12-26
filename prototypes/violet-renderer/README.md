@@ -1,8 +1,8 @@
 # Violet Renderer
 
-Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直接出 PNG，也可以常驻，按 JSON 命令编辑和换机位。构建和运行都无需 Node、npm、浏览器、Java 运行时或地图服务。源码构建使用本仓库的声明式配置，运行时可单独分发可执行文件。
+Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直接出 PNG，也可以常驻，按 JSON 命令切换建筑、编辑和换机位。构建和运行都无需 Node、npm、浏览器、Java 运行时或地图服务。源码构建使用本仓库的声明式配置，运行时可单独分发可执行文件。
 
-[直接读档耗时、剔除与兼容性](bench/native.md) · [原 JS 和 Rust 画面对照](bench/real-world.md) · [基准方法](bench/README.md)
+[Vulkan 启动与常驻切换实测](bench/resident.md) · [直接读档耗时、剔除与兼容性](bench/native.md) · [原 JS 和 Rust 画面对照](bench/real-world.md) · [基准方法](bench/README.md)
 
 ## 从存档出图
 
@@ -23,9 +23,29 @@ $raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.
 & $exe --scene results/my-scene --output cached.png
 ```
 
-`--region` 接受 JSON 文件。最低配置为 `{"origin":[-96,48,48],"size":[64,64,64]}`。坐标顺序是 XYZ，起点包含在内，终点不含，各分量须对齐 16。可选 camera、patch、brush。选区最多 128 Mi 格，所需内存和 GPU 资源仍取决于实际场景。`--prepare` 不使用 GPU，保留原始光照，不覆盖已有同名文件。直接出图不会缓存或改写存档、客户端及资源包。
+`--region` 接受 JSON 文件。最低配置为 `{"origin":[-96,48,48],"size":[64,64,64]}`。坐标顺序是 XYZ，起点包含在内，终点不含，各分量须对齐 16。可选 camera、patch、brush。选区最多 128 Mi 格，所需内存和 GPU 资源仍取决于实际场景。`--prepare` 不使用 GPU，保留原始光照，不覆盖已有同名文件。直接出图只读输入，缓存仅在进程内生效。
 
 已验证 Windows、stable-x86_64-pc-windows-gnu、MinGW-w64。仅有 MinGW 链接器时，可用 `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy` 和本目录的 `rustup override set stable-x86_64-pc-windows-gnu`。默认 Windows/Linux 走 Vulkan，macOS 走 Metal，Windows 可显式传 `--backend dx12`。GPU 支持 auto、intel、nvidia 或显卡名片段。透明合成要求 RGBA32F 混合，[详见能力表和实测](bench/native.md#兼容性)。
+
+Windows x64 上用 `--gpu intel` 或 `--gpu nvidia` 显式选卡时，CLI 默认尝试限制 Vulkan 驱动发现范围，Intel 路径还会排除 NVIDIA 的 Optimus 与 Present 隐式层。已有 `VK_*` 环境配置、自动选卡、按名称片段选择或指定 `--system-vulkan` 时保留系统发现流程。适配器或设备打开失败也会恢复系统流程并重试。只调整本进程初始化阶段，不修改系统注册表或驱动。详见[适用条件](bench/resident.md)。
+
+## 在常驻进程中切换建筑
+
+运行 `& $exe @raw --gpu intel` 后，读取一行包含首图的 JSON，启动场景名是 `initial`。按下列顺序每行发送一个请求并读取一行响应。`load` 新建并激活场景，`switch` 回到常驻场景，两者均绘制新帧。`list` 和 `unload` 只返回场景清单。
+
+```jsonl
+{"mode":"load","id":"hall","region":"bench/surv-hall.json"}
+{"mode":"switch","id":"initial"}
+{"mode":"switch","id":"hall","angle":0.78,"tick":13}
+{"mode":"list"}
+{"mode":"switch","id":"initial","encode":false}
+{"mode":"unload","id":"hall"}
+```
+
+- `load` 的 id 需唯一，最多 128 个 UTF-8 字节。可指定 `region`（文件路径或内联 JSON 对象）、`scene`（快照目录）或 `tower:true` 三者之一。读档可指定 `save`、`jar` 及有序的 `packs` 路径数组。未传时继承启动参数，显式传 `packs:[]` 清除叠加。相对路径均基于程序工作目录。例如 `{"mode":"load","id":"wing","region":{"origin":[-480,48,208],"size":[32,64,64]}}`。
+- 每个场景保留独立的编辑、光照和网格。所有场景使用启动时的光照策略。每帧沿用原有的独立相机参数语义。加载失败或切换到不存在的 id 时，返回 error 并保留原活动场景。常驻命令可以读取本机路径，只对可信输入开放。
+- 默认上限 4 个场景，用 `--resident-limit 1..32` 调整。达到上限时须先主动卸载非活动场景。曾编辑的场景即使已手动撤销，也须明确传 `"discard":true` 才可卸载。程序退出后内存中的编辑随之丢失，不会写回存档。
+- `stats.sceneGpuBytes` 为当前场景独占 GPU 缓冲和图集的估算。`stats.source.cache` 报告新选区复用的资源。`--no-resource-cache` 禁用跨选区的资源复用，仍共享设备和已加载的场景。更换资源包栈或检测到文件变化后，新加载使用新数据，已有场景保持原样。
 
 ## 数据与资源
 
