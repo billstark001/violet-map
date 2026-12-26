@@ -1,0 +1,2490 @@
+{
+  "current": "3a4f7ec",
+  "baseline": "1acdee40956bd65c48e967c61280a01b704633a1",
+  "sizes": {
+    "baseline": {
+      "bytes": 1900833,
+      "gzip": 610742,
+      "files": {
+        "display_bg-CQSURT6t.wasm": {
+          "bytes": 821151,
+          "gzip": 249937
+        },
+        "index-Clo2XtPD.js": {
+          "bytes": 284620,
+          "gzip": 87825
+        },
+        "meshWorker-D1Cl3GDw.js": {
+          "bytes": 10044,
+          "gzip": 3495
+        },
+        "overlay-gltf-COJ23drR.js": {
+          "bytes": 694,
+          "gzip": 416
+        },
+        "vendor-DS5KLsLv.js": {
+          "bytes": 21487,
+          "gzip": 7393
+        },
+        "vendor-storage-CdbSE3_O.js": {
+          "bytes": 3320,
+          "gzip": 1336
+        },
+        "vendor-ui-BcRMyA91.js": {
+          "bytes": 64260,
+          "gzip": 21552
+        },
+        "violet_bg-cKKV7qRF.wasm": {
+          "bytes": 695257,
+          "gzip": 238788
+        }
+      }
+    },
+    "current": {
+      "bytes": 1374429,
+      "gzip": 510786,
+      "files": {
+        "display_bg-dsvxK9fZ.wasm": {
+          "bytes": 406885,
+          "gzip": 164319
+        },
+        "index-Ct0ciMAN.js": {
+          "bytes": 286258,
+          "gzip": 88282
+        },
+        "meshWorker-C7ptPBb8.js": {
+          "bytes": 10032,
+          "gzip": 3487
+        },
+        "overlay-gltf-D21Kjh1A.js": {
+          "bytes": 694,
+          "gzip": 416
+        },
+        "vendor-DS5KLsLv.js": {
+          "bytes": 21487,
+          "gzip": 7393
+        },
+        "vendor-storage-CdbSE3_O.js": {
+          "bytes": 3320,
+          "gzip": 1336
+        },
+        "vendor-ui-BcRMyA91.js": {
+          "bytes": 64260,
+          "gzip": 21552
+        },
+        "violet_bg-CXNG_Gbb.wasm": {
+          "bytes": 581493,
+          "gzip": 224001
+        }
+      }
+    }
+  },
+  "pages": {
+    "intel": {
+      "gpu": "low",
+      "args": ["--force-low-power-gpu", "--use-angle=d3d11"],
+      "runs": 7,
+      "warmups": 1,
+      "url": "/?world=surv&viewMode=perspective&x=-22&y=114&z=159&lookAtX=-66&lookAtY=81&lookAtZ=75",
+      "viewport": {
+        "width": 960,
+        "height": 720
+      },
+      "mca": {
+        "region": {
+          "columns": 16,
+          "sha256": "06cca81b892eb2c9773e3141649865611efb5a7081291daf034b525eeb978d18"
+        },
+        "entities": {
+          "columns": 13,
+          "sha256": "3f87e26cd9224d3f0f3648ee381b3e0f5cd73a3058078ab2fc523b83787d124e"
+        }
+      },
+      "jarHash": "b1b3158572666445eff01e82fad8c7de2e4953db6d354f311730d77a8359d0b0",
+      "timing": "presentedMs measures navigation to Full 16/16, queue, active, retries and errors zero, then two RAF callbacks. UI reports throttled. Warmups have round <= 0.",
+      "stages": {
+        "clock": "Milliseconds since navigation. Durations below overlap and must not be added.",
+        "wasmMs": "Main-thread instantiateStreaming duration, including any remaining response transfer.",
+        "adapterMs": "requestAdapter duration.",
+        "deviceMs": "requestDevice duration.",
+        "pipelineSyncMs": "Sum of synchronous createRenderPipeline calls through page readiness, excluding deferred work.",
+        "validationMs": "First popErrorScope duration, including queued GPU-process work.",
+        "firstSubmitMs": "First queue.submit return, including non-terrain work.",
+        "firstTerrainSubmitMs": "First queue.submit return after an indexed terrain draw, including LOD, excluding top-map.",
+        "firstTerrainDoneMs": "First terrain submission onSubmittedWorkDone callback, before or after the UI report.",
+        "settledMs": "GPU queue completion callback for work submitted through presentedMs or first terrain, whichever is later.",
+        "workerInitMs": "First init message to a terrain worker, before structured cloning.",
+        "firstMeshMs": "First full or LOD mesh response delivered to the page."
+      },
+      "chrome": "159.0.8154.113",
+      "glRenderer": "ANGLE (Intel, Intel(R) UHD Graphics (0x00009A60) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.101.7088)",
+      "adapter": "intel gen-12lp",
+      "samples": [
+        {
+          "name": "current",
+          "round": 0,
+          "wasmStartMs": 191.9,
+          "wasmMs": 7,
+          "adapterStartMs": 226.6,
+          "adapterMs": 172.6,
+          "deviceStartMs": 401.7,
+          "deviceMs": 145.1,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 554.2,
+          "validationMs": 272,
+          "workerInitMs": 2394.1,
+          "firstSubmitMs": 2473.3,
+          "canvasMs": 2497.3,
+          "firstMeshMs": 2749.3,
+          "firstTerrainSubmitMs": 2755.7,
+          "firstTerrainDoneMs": 2765.4,
+          "firstFullMs": 2771.1,
+          "readyMs": 3000.2,
+          "presentedMs": 3005.5,
+          "settledMs": 3013.4,
+          "wasmFetchStartMs": 168.4,
+          "wasmResponseEndMs": 177.5
+        },
+        {
+          "name": "baseline",
+          "round": 0,
+          "wasmStartMs": 90.7,
+          "wasmMs": 44.9,
+          "adapterStartMs": 138.1,
+          "adapterMs": 226.7,
+          "deviceStartMs": 367.5,
+          "deviceMs": 9,
+          "pipelineSyncMs": 0.4,
+          "pipelineCount": 8,
+          "validationStartMs": 382.5,
+          "validationMs": 233.5,
+          "firstSubmitMs": 674,
+          "workerInitMs": 701.8,
+          "canvasMs": 746.2,
+          "firstMeshMs": 981.2,
+          "firstTerrainSubmitMs": 997,
+          "firstFullMs": 1014.8,
+          "firstTerrainDoneMs": 1027.4,
+          "readyMs": 1244.9,
+          "presentedMs": 1252.2,
+          "settledMs": 1260.1,
+          "wasmFetchStartMs": 75.9,
+          "wasmResponseEndMs": 82.6
+        },
+        {
+          "name": "baseline",
+          "round": 1,
+          "wasmStartMs": 85.7,
+          "wasmMs": 46.4,
+          "adapterStartMs": 134.4,
+          "adapterMs": 218.6,
+          "deviceStartMs": 355.1,
+          "deviceMs": 11.1,
+          "pipelineSyncMs": 0.6,
+          "pipelineCount": 8,
+          "validationStartMs": 373.6,
+          "validationMs": 240.8,
+          "firstSubmitMs": 667.5,
+          "workerInitMs": 700.7,
+          "canvasMs": 754.9,
+          "firstMeshMs": 996,
+          "firstTerrainSubmitMs": 1000.4,
+          "firstFullMs": 1011.2,
+          "firstTerrainDoneMs": 1034.5,
+          "readyMs": 1248.8,
+          "presentedMs": 1258.2,
+          "settledMs": 1294.3,
+          "wasmFetchStartMs": 70.5,
+          "wasmResponseEndMs": 76.5
+        },
+        {
+          "name": "current",
+          "round": 1,
+          "wasmStartMs": 65.9,
+          "wasmMs": 12,
+          "adapterStartMs": 100.6,
+          "adapterMs": 116.9,
+          "deviceStartMs": 220,
+          "workerInitMs": 305.9,
+          "deviceMs": 153,
+          "pipelineSyncMs": 0.4,
+          "pipelineCount": 8,
+          "validationStartMs": 380.7,
+          "firstMeshMs": 526.4,
+          "validationMs": 266.1,
+          "firstSubmitMs": 714.8,
+          "canvasMs": 726.9,
+          "firstFullMs": 728.5,
+          "readyMs": 728.5,
+          "firstTerrainSubmitMs": 736.7,
+          "presentedMs": 742.3,
+          "firstTerrainDoneMs": 812.4,
+          "settledMs": 815.4,
+          "wasmFetchStartMs": 62.2,
+          "wasmResponseEndMs": 71.6
+        },
+        {
+          "name": "current",
+          "round": 2,
+          "wasmStartMs": 84,
+          "wasmMs": 9.8,
+          "adapterStartMs": 115.1,
+          "adapterMs": 163.3,
+          "deviceStartMs": 282.5,
+          "workerInitMs": 356.5,
+          "deviceMs": 139.9,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 430.2,
+          "firstMeshMs": 568.5,
+          "validationMs": 261.1,
+          "firstSubmitMs": 743.2,
+          "canvasMs": 755.1,
+          "firstFullMs": 756,
+          "readyMs": 756,
+          "firstTerrainSubmitMs": 762.6,
+          "presentedMs": 767.4,
+          "firstTerrainDoneMs": 826.7,
+          "settledMs": 841.7,
+          "wasmFetchStartMs": 80,
+          "wasmResponseEndMs": 87.9
+        },
+        {
+          "name": "baseline",
+          "round": 2,
+          "wasmStartMs": 88.4,
+          "wasmMs": 36,
+          "adapterStartMs": 127,
+          "adapterMs": 230.2,
+          "deviceStartMs": 360.2,
+          "deviceMs": 12.2,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 379.1,
+          "validationMs": 227.1,
+          "firstSubmitMs": 663.4,
+          "workerInitMs": 696.5,
+          "canvasMs": 753.4,
+          "firstMeshMs": 999.2,
+          "firstTerrainSubmitMs": 1000.2,
+          "firstTerrainDoneMs": 1009.3,
+          "firstFullMs": 1021.9,
+          "readyMs": 1239.5,
+          "presentedMs": 1242.7,
+          "settledMs": 1253.3,
+          "wasmFetchStartMs": 73.9,
+          "wasmResponseEndMs": 79.2
+        },
+        {
+          "name": "baseline",
+          "round": 3,
+          "wasmStartMs": 93.4,
+          "wasmMs": 47.4,
+          "adapterStartMs": 143.1,
+          "adapterMs": 243.2,
+          "deviceStartMs": 389.3,
+          "deviceMs": 10.3,
+          "pipelineSyncMs": 0.2,
+          "pipelineCount": 8,
+          "validationStartMs": 405.8,
+          "validationMs": 237.4,
+          "firstSubmitMs": 694,
+          "workerInitMs": 722,
+          "canvasMs": 777,
+          "firstMeshMs": 1039.4,
+          "firstTerrainSubmitMs": 1041.4,
+          "firstFullMs": 1047,
+          "firstTerrainDoneMs": 1071.2,
+          "readyMs": 1271.1,
+          "presentedMs": 1283.1,
+          "settledMs": 1316.8,
+          "wasmFetchStartMs": 79,
+          "wasmResponseEndMs": 84.9
+        },
+        {
+          "name": "current",
+          "round": 3,
+          "wasmStartMs": 71.8,
+          "wasmMs": 9.6,
+          "adapterStartMs": 102.3,
+          "adapterMs": 127.7,
+          "deviceStartMs": 232.5,
+          "workerInitMs": 311.4,
+          "deviceMs": 144.8,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 383.9,
+          "firstMeshMs": 522.4,
+          "validationMs": 268.9,
+          "firstSubmitMs": 705,
+          "canvasMs": 715,
+          "firstFullMs": 716.1,
+          "readyMs": 716.1,
+          "firstTerrainSubmitMs": 721.4,
+          "presentedMs": 727.1,
+          "firstTerrainDoneMs": 798.4,
+          "settledMs": 803.2,
+          "wasmFetchStartMs": 68.1,
+          "wasmResponseEndMs": 75.2
+        },
+        {
+          "name": "current",
+          "round": 4,
+          "wasmStartMs": 62.5,
+          "wasmMs": 12.2,
+          "adapterStartMs": 104.7,
+          "adapterMs": 129.4,
+          "deviceStartMs": 236.5,
+          "workerInitMs": 289.2,
+          "deviceMs": 121,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 363.8,
+          "firstMeshMs": 499,
+          "validationMs": 260.1,
+          "firstSubmitMs": 682.8,
+          "canvasMs": 695.1,
+          "firstFullMs": 696.2,
+          "readyMs": 696.2,
+          "firstTerrainSubmitMs": 701.8,
+          "presentedMs": 705.8,
+          "firstTerrainDoneMs": 773.4,
+          "settledMs": 779.1,
+          "wasmFetchStartMs": 59.3,
+          "wasmResponseEndMs": 67
+        },
+        {
+          "name": "baseline",
+          "round": 4,
+          "wasmStartMs": 110.1,
+          "wasmMs": 50.2,
+          "adapterStartMs": 162.4,
+          "adapterMs": 220.5,
+          "deviceStartMs": 385.1,
+          "deviceMs": 9.6,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 400.2,
+          "validationMs": 235,
+          "firstSubmitMs": 691.1,
+          "workerInitMs": 722.7,
+          "canvasMs": 769.4,
+          "firstMeshMs": 999.4,
+          "firstTerrainSubmitMs": 1016.6,
+          "firstFullMs": 1030.2,
+          "firstTerrainDoneMs": 1053.1,
+          "readyMs": 1273.5,
+          "presentedMs": 1281.2,
+          "settledMs": 1288.8,
+          "wasmFetchStartMs": 93.4,
+          "wasmResponseEndMs": 101.4
+        },
+        {
+          "name": "baseline",
+          "round": 5,
+          "wasmStartMs": 91.1,
+          "wasmMs": 51.2,
+          "adapterStartMs": 144.6,
+          "adapterMs": 227.8,
+          "deviceStartMs": 375.2,
+          "deviceMs": 19.1,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 400.1,
+          "validationMs": 256.5,
+          "firstSubmitMs": 710.2,
+          "workerInitMs": 747.1,
+          "canvasMs": 802.8,
+          "firstMeshMs": 1036,
+          "firstTerrainSubmitMs": 1051.2,
+          "firstFullMs": 1068.1,
+          "firstTerrainDoneMs": 1070.3,
+          "readyMs": 1298.2,
+          "presentedMs": 1302.3,
+          "settledMs": 1310.7,
+          "wasmFetchStartMs": 75.1,
+          "wasmResponseEndMs": 81.6
+        },
+        {
+          "name": "current",
+          "round": 5,
+          "wasmStartMs": 76,
+          "wasmMs": 12.4,
+          "adapterStartMs": 111.7,
+          "adapterMs": 120.1,
+          "deviceStartMs": 234.4,
+          "workerInitMs": 289.1,
+          "deviceMs": 136.1,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 376.7,
+          "firstMeshMs": 500.9,
+          "validationMs": 254,
+          "firstSubmitMs": 683.2,
+          "canvasMs": 695.3,
+          "firstFullMs": 696.4,
+          "readyMs": 696.4,
+          "firstTerrainSubmitMs": 702.6,
+          "presentedMs": 707,
+          "firstTerrainDoneMs": 764.3,
+          "settledMs": 778.8,
+          "wasmFetchStartMs": 72.3,
+          "wasmResponseEndMs": 81.9
+        },
+        {
+          "name": "current",
+          "round": 6,
+          "wasmStartMs": 60.2,
+          "wasmMs": 11.4,
+          "adapterStartMs": 94.8,
+          "adapterMs": 123.3,
+          "deviceStartMs": 220.6,
+          "workerInitMs": 279.6,
+          "deviceMs": 124.2,
+          "pipelineSyncMs": 0.5,
+          "pipelineCount": 8,
+          "validationStartMs": 352.9,
+          "firstMeshMs": 481.2,
+          "validationMs": 260.4,
+          "firstSubmitMs": 665.7,
+          "canvasMs": 677.1,
+          "firstFullMs": 678,
+          "readyMs": 678.1,
+          "firstTerrainSubmitMs": 683.7,
+          "presentedMs": 688.4,
+          "firstTerrainDoneMs": 758.2,
+          "settledMs": 760.2,
+          "wasmFetchStartMs": 57.1,
+          "wasmResponseEndMs": 65.7
+        },
+        {
+          "name": "baseline",
+          "round": 6,
+          "wasmStartMs": 87.5,
+          "wasmMs": 47.8,
+          "adapterStartMs": 138,
+          "adapterMs": 228.9,
+          "deviceStartMs": 369.6,
+          "deviceMs": 10.1,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 387.2,
+          "validationMs": 197.7,
+          "firstSubmitMs": 640.2,
+          "workerInitMs": 672.2,
+          "canvasMs": 724.9,
+          "firstMeshMs": 950.5,
+          "firstTerrainSubmitMs": 965,
+          "firstFullMs": 982.8,
+          "firstTerrainDoneMs": 986,
+          "readyMs": 1219.4,
+          "presentedMs": 1225.1,
+          "settledMs": 1232.8,
+          "wasmFetchStartMs": 72.6,
+          "wasmResponseEndMs": 77.8
+        },
+        {
+          "name": "baseline",
+          "round": 7,
+          "wasmStartMs": 86.1,
+          "wasmMs": 52.9,
+          "adapterStartMs": 141.4,
+          "adapterMs": 239.9,
+          "deviceStartMs": 384.8,
+          "deviceMs": 10.9,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 402.5,
+          "validationMs": 257.4,
+          "firstSubmitMs": 718.5,
+          "workerInitMs": 763,
+          "canvasMs": 814.8,
+          "firstMeshMs": 1041.2,
+          "firstTerrainSubmitMs": 1051.7,
+          "firstTerrainDoneMs": 1062.1,
+          "firstFullMs": 1076,
+          "readyMs": 1305.2,
+          "presentedMs": 1310.1,
+          "settledMs": 1321.1,
+          "wasmFetchStartMs": 71.2,
+          "wasmResponseEndMs": 76.9
+        },
+        {
+          "name": "current",
+          "round": 7,
+          "wasmStartMs": 64.4,
+          "wasmMs": 8.6,
+          "adapterStartMs": 94.8,
+          "adapterMs": 122.4,
+          "deviceStartMs": 222.2,
+          "workerInitMs": 288.7,
+          "deviceMs": 182,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 412.7,
+          "firstMeshMs": 508.5,
+          "validationMs": 266.5,
+          "firstSubmitMs": 733.2,
+          "canvasMs": 746.3,
+          "firstFullMs": 747.9,
+          "readyMs": 747.9,
+          "firstTerrainSubmitMs": 757.7,
+          "presentedMs": 762.7,
+          "firstTerrainDoneMs": 825.7,
+          "settledMs": 832.5,
+          "wasmFetchStartMs": 60.3,
+          "wasmResponseEndMs": 67.7
+        }
+      ]
+    },
+    "nvidia": {
+      "gpu": "high",
+      "args": ["--force-high-performance-gpu", "--use-angle=d3d11"],
+      "runs": 7,
+      "warmups": 1,
+      "url": "/?world=surv&viewMode=perspective&x=-22&y=114&z=159&lookAtX=-66&lookAtY=81&lookAtZ=75",
+      "viewport": {
+        "width": 960,
+        "height": 720
+      },
+      "mca": {
+        "region": {
+          "columns": 16,
+          "sha256": "06cca81b892eb2c9773e3141649865611efb5a7081291daf034b525eeb978d18"
+        },
+        "entities": {
+          "columns": 13,
+          "sha256": "3f87e26cd9224d3f0f3648ee381b3e0f5cd73a3058078ab2fc523b83787d124e"
+        }
+      },
+      "jarHash": "b1b3158572666445eff01e82fad8c7de2e4953db6d354f311730d77a8359d0b0",
+      "timing": "presentedMs measures navigation to Full 16/16, queue, active, retries and errors zero, then two RAF callbacks. UI reports throttled. Warmups have round <= 0.",
+      "stages": {
+        "clock": "Milliseconds since navigation. Durations below overlap and must not be added.",
+        "wasmMs": "Main-thread instantiateStreaming duration, including any remaining response transfer.",
+        "adapterMs": "requestAdapter duration.",
+        "deviceMs": "requestDevice duration.",
+        "pipelineSyncMs": "Sum of synchronous createRenderPipeline calls through page readiness, excluding deferred work.",
+        "validationMs": "First popErrorScope duration, including queued GPU-process work.",
+        "firstSubmitMs": "First queue.submit return, including non-terrain work.",
+        "firstTerrainSubmitMs": "First queue.submit return after an indexed terrain draw, including LOD, excluding top-map.",
+        "firstTerrainDoneMs": "First terrain submission onSubmittedWorkDone callback, before or after the UI report.",
+        "settledMs": "GPU queue completion callback for work submitted through presentedMs or first terrain, whichever is later.",
+        "workerInitMs": "First init message to a terrain worker, before structured cloning.",
+        "firstMeshMs": "First full or LOD mesh response delivered to the page."
+      },
+      "chrome": "159.0.8154.113",
+      "glRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Laptop GPU (0x00002560) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.1060)",
+      "adapter": "nvidia ampere",
+      "samples": [
+        {
+          "name": "current",
+          "round": 0,
+          "wasmStartMs": 84.2,
+          "wasmMs": 12.4,
+          "adapterStartMs": 118.1,
+          "adapterMs": 216.7,
+          "deviceStartMs": 337.2,
+          "deviceMs": 612.9,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 957.3,
+          "validationMs": 235.5,
+          "workerInitMs": 2279.4,
+          "firstSubmitMs": 2349.7,
+          "canvasMs": 2370,
+          "firstMeshMs": 2622.1,
+          "firstTerrainSubmitMs": 2628.9,
+          "firstFullMs": 2639.6,
+          "firstTerrainDoneMs": 2650,
+          "readyMs": 2869.4,
+          "presentedMs": 2875,
+          "settledMs": 2879.9,
+          "wasmFetchStartMs": 80.6,
+          "wasmResponseEndMs": 94.3
+        },
+        {
+          "name": "baseline",
+          "round": 0,
+          "wasmStartMs": 85.5,
+          "wasmMs": 39.4,
+          "adapterStartMs": 127.2,
+          "adapterMs": 527.2,
+          "deviceStartMs": 657,
+          "deviceMs": 286.5,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 949.6,
+          "validationMs": 240.5,
+          "firstSubmitMs": 1230.8,
+          "workerInitMs": 1266.3,
+          "canvasMs": 1308.2,
+          "firstMeshMs": 1545.8,
+          "firstTerrainSubmitMs": 1553.7,
+          "firstTerrainDoneMs": 1566.2,
+          "firstFullMs": 1571.8,
+          "readyMs": 1675.6,
+          "presentedMs": 1682,
+          "settledMs": 1688.3,
+          "wasmFetchStartMs": 72.2,
+          "wasmResponseEndMs": 77.4
+        },
+        {
+          "name": "baseline",
+          "round": 1,
+          "wasmStartMs": 88.8,
+          "wasmMs": 41.8,
+          "adapterStartMs": 133,
+          "adapterMs": 493.9,
+          "deviceStartMs": 630.2,
+          "deviceMs": 261.1,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 896.6,
+          "validationMs": 240.3,
+          "firstSubmitMs": 1180.5,
+          "workerInitMs": 1212.9,
+          "canvasMs": 1252.4,
+          "firstMeshMs": 1496.4,
+          "firstTerrainSubmitMs": 1502.9,
+          "firstFullMs": 1512.5,
+          "firstTerrainDoneMs": 1528.4,
+          "readyMs": 1617.3,
+          "presentedMs": 1622.4,
+          "settledMs": 1626.8,
+          "wasmFetchStartMs": 74.4,
+          "wasmResponseEndMs": 81.8
+        },
+        {
+          "name": "current",
+          "round": 1,
+          "wasmStartMs": 56.2,
+          "wasmMs": 11.6,
+          "adapterStartMs": 86.5,
+          "workerInitMs": 339.4,
+          "adapterMs": 316,
+          "deviceStartMs": 405.5,
+          "firstMeshMs": 551.5,
+          "deviceMs": 512.1,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 923.3,
+          "validationMs": 274,
+          "firstSubmitMs": 1249.6,
+          "canvasMs": 1261.6,
+          "firstFullMs": 1263,
+          "readyMs": 1263,
+          "firstTerrainSubmitMs": 1268.9,
+          "presentedMs": 1273.1,
+          "firstTerrainDoneMs": 1333.6,
+          "settledMs": 1333.8,
+          "wasmFetchStartMs": 52.7,
+          "wasmResponseEndMs": 61.4
+        },
+        {
+          "name": "current",
+          "round": 2,
+          "wasmStartMs": 60.9,
+          "wasmMs": 10.2,
+          "adapterStartMs": 93.8,
+          "workerInitMs": 308.6,
+          "adapterMs": 279.8,
+          "deviceStartMs": 376.4,
+          "firstMeshMs": 517,
+          "deviceMs": 489.9,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 874.3,
+          "validationMs": 258.3,
+          "firstSubmitMs": 1180.9,
+          "canvasMs": 1193.5,
+          "firstFullMs": 1195,
+          "readyMs": 1195,
+          "firstTerrainSubmitMs": 1204.4,
+          "presentedMs": 1208.6,
+          "firstTerrainDoneMs": 1260.2,
+          "settledMs": 1261.8,
+          "wasmFetchStartMs": 57.3,
+          "wasmResponseEndMs": 64.1
+        },
+        {
+          "name": "baseline",
+          "round": 2,
+          "wasmStartMs": 85.7,
+          "wasmMs": 41.3,
+          "adapterStartMs": 129.4,
+          "adapterMs": 579.9,
+          "deviceStartMs": 711.8,
+          "deviceMs": 214.6,
+          "pipelineSyncMs": 0.2,
+          "pipelineCount": 8,
+          "validationStartMs": 931.5,
+          "validationMs": 250.5,
+          "firstSubmitMs": 1227.1,
+          "workerInitMs": 1264.9,
+          "canvasMs": 1315.5,
+          "firstMeshMs": 1530.1,
+          "firstTerrainSubmitMs": 1533.9,
+          "firstTerrainDoneMs": 1558.3,
+          "firstFullMs": 1571.5,
+          "readyMs": 1715.5,
+          "presentedMs": 1720.9,
+          "settledMs": 1724,
+          "wasmFetchStartMs": 71.5,
+          "wasmResponseEndMs": 77.3
+        },
+        {
+          "name": "baseline",
+          "round": 3,
+          "wasmStartMs": 84.5,
+          "wasmMs": 41.8,
+          "adapterStartMs": 129,
+          "adapterMs": 499.2,
+          "deviceStartMs": 631.5,
+          "deviceMs": 266.7,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 903.3,
+          "validationMs": 222.1,
+          "firstSubmitMs": 1166.7,
+          "workerInitMs": 1204.7,
+          "canvasMs": 1254.2,
+          "firstMeshMs": 1464.1,
+          "firstTerrainSubmitMs": 1468.2,
+          "firstTerrainDoneMs": 1498.8,
+          "firstFullMs": 1506.6,
+          "readyMs": 1648.3,
+          "presentedMs": 1654.9,
+          "settledMs": 1659.4,
+          "wasmFetchStartMs": 69.2,
+          "wasmResponseEndMs": 74.9
+        },
+        {
+          "name": "current",
+          "round": 3,
+          "wasmStartMs": 57.7,
+          "wasmMs": 10,
+          "adapterStartMs": 88.1,
+          "workerInitMs": 301.3,
+          "adapterMs": 278.8,
+          "deviceStartMs": 369.2,
+          "firstMeshMs": 513.7,
+          "deviceMs": 544.1,
+          "pipelineSyncMs": 0.2,
+          "pipelineCount": 8,
+          "validationStartMs": 918.9,
+          "validationMs": 205.5,
+          "firstSubmitMs": 1198.1,
+          "canvasMs": 1212.9,
+          "firstFullMs": 1214.4,
+          "readyMs": 1214.4,
+          "firstTerrainSubmitMs": 1220.9,
+          "presentedMs": 1226.1,
+          "firstTerrainDoneMs": 1271.7,
+          "settledMs": 1273,
+          "wasmFetchStartMs": 54.3,
+          "wasmResponseEndMs": 62
+        },
+        {
+          "name": "current",
+          "round": 4,
+          "wasmStartMs": 55.5,
+          "wasmMs": 11.3,
+          "adapterStartMs": 90.4,
+          "workerInitMs": 309.5,
+          "adapterMs": 288,
+          "deviceStartMs": 382.2,
+          "firstMeshMs": 524.4,
+          "deviceMs": 544.5,
+          "pipelineSyncMs": 0.2,
+          "pipelineCount": 8,
+          "validationStartMs": 932.5,
+          "validationMs": 257.1,
+          "firstSubmitMs": 1256.4,
+          "canvasMs": 1270.7,
+          "firstFullMs": 1271.9,
+          "readyMs": 1271.9,
+          "firstTerrainSubmitMs": 1280.3,
+          "presentedMs": 1285.7,
+          "firstTerrainDoneMs": 1341.6,
+          "settledMs": 1353.4,
+          "wasmFetchStartMs": 52,
+          "wasmResponseEndMs": 59.2
+        },
+        {
+          "name": "baseline",
+          "round": 4,
+          "wasmStartMs": 84.2,
+          "wasmMs": 39.8,
+          "adapterStartMs": 126.4,
+          "adapterMs": 485,
+          "deviceStartMs": 614.7,
+          "deviceMs": 254,
+          "pipelineSyncMs": 0.3,
+          "pipelineCount": 8,
+          "validationStartMs": 873.6,
+          "validationMs": 195.3,
+          "firstSubmitMs": 1113.8,
+          "workerInitMs": 1147.7,
+          "canvasMs": 1195.1,
+          "firstMeshMs": 1427.9,
+          "firstTerrainSubmitMs": 1443.3,
+          "firstFullMs": 1460.7,
+          "firstTerrainDoneMs": 1462.7,
+          "readyMs": 1562.1,
+          "presentedMs": 1569.5,
+          "settledMs": 1575.7,
+          "wasmFetchStartMs": 65.5,
+          "wasmResponseEndMs": 71
+        },
+        {
+          "name": "baseline",
+          "round": 5,
+          "wasmStartMs": 94,
+          "wasmMs": 46.1,
+          "adapterStartMs": 143,
+          "adapterMs": 523.4,
+          "deviceStartMs": 669.3,
+          "deviceMs": 261.8,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 939.1,
+          "validationMs": 238.4,
+          "firstSubmitMs": 1218.9,
+          "workerInitMs": 1253.9,
+          "canvasMs": 1300.8,
+          "firstMeshMs": 1515.8,
+          "firstTerrainSubmitMs": 1529.4,
+          "firstTerrainDoneMs": 1545.8,
+          "firstFullMs": 1557.2,
+          "readyMs": 1694.8,
+          "presentedMs": 1700.1,
+          "settledMs": 1703.9,
+          "wasmFetchStartMs": 77.4,
+          "wasmResponseEndMs": 86.6
+        },
+        {
+          "name": "current",
+          "round": 5,
+          "wasmStartMs": 77.5,
+          "wasmMs": 12.4,
+          "adapterStartMs": 118.7,
+          "adapterMs": 233.7,
+          "deviceStartMs": 355,
+          "workerInitMs": 414.7,
+          "firstMeshMs": 624.6,
+          "deviceMs": 557.8,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 918.5,
+          "validationMs": 239.2,
+          "firstSubmitMs": 1223.8,
+          "canvasMs": 1245.9,
+          "firstFullMs": 1246.9,
+          "readyMs": 1246.9,
+          "firstTerrainSubmitMs": 1253.7,
+          "presentedMs": 1258.6,
+          "firstTerrainDoneMs": 1301.8,
+          "settledMs": 1304.6,
+          "wasmFetchStartMs": 73.7,
+          "wasmResponseEndMs": 81.9
+        },
+        {
+          "name": "current",
+          "round": 6,
+          "wasmStartMs": 58.3,
+          "wasmMs": 11,
+          "adapterStartMs": 89.8,
+          "workerInitMs": 313.9,
+          "adapterMs": 294,
+          "deviceStartMs": 386.7,
+          "firstMeshMs": 525.3,
+          "deviceMs": 510.1,
+          "pipelineSyncMs": 0.2,
+          "pipelineCount": 8,
+          "validationStartMs": 901.9,
+          "validationMs": 184.3,
+          "firstSubmitMs": 1158.7,
+          "canvasMs": 1182.4,
+          "firstFullMs": 1183.9,
+          "readyMs": 1183.9,
+          "firstTerrainSubmitMs": 1194.1,
+          "presentedMs": 1200.8,
+          "firstTerrainDoneMs": 1230.6,
+          "settledMs": 1232,
+          "wasmFetchStartMs": 54.6,
+          "wasmResponseEndMs": 61.2
+        },
+        {
+          "name": "baseline",
+          "round": 6,
+          "wasmStartMs": 82.1,
+          "wasmMs": 42.4,
+          "adapterStartMs": 126.8,
+          "adapterMs": 534.3,
+          "deviceStartMs": 664.2,
+          "deviceMs": 245.8,
+          "pipelineSyncMs": 0.1,
+          "pipelineCount": 8,
+          "validationStartMs": 915,
+          "validationMs": 255.5,
+          "firstSubmitMs": 1210.9,
+          "workerInitMs": 1247.7,
+          "canvasMs": 1287.6,
+          "firstMeshMs": 1510,
+          "firstTerrainSubmitMs": 1525.6,
+          "firstTerrainDoneMs": 1538.5,
+          "firstFullMs": 1549.2,
+          "readyMs": 1651.7,
+          "presentedMs": 1659.9,
+          "settledMs": 1664.9,
+          "wasmFetchStartMs": 68.4,
+          "wasmResponseEndMs": 73.1
+        },
+        {
+          "name": "baseline",
+          "round": 7,
+          "wasmStartMs": 83.2,
+          "wasmMs": 40.8,
+          "adapterStartMs": 126.5,
+          "adapterMs": 528.4,
+          "deviceStartMs": 657.5,
+          "deviceMs": 256.7,
+          "pipelineSyncMs": 0.2,
+          "pipelineCount": 8,
+          "validationStartMs": 919.5,
+          "validationMs": 202.8,
+          "firstSubmitMs": 1166.3,
+          "workerInitMs": 1195.5,
+          "canvasMs": 1236.6,
+          "firstMeshMs": 1447.7,
+          "firstTerrainSubmitMs": 1454.9,
+          "firstTerrainDoneMs": 1483.4,
+          "firstFullMs": 1504.7,
+          "readyMs": 1642.4,
+          "presentedMs": 1647.8,
+          "settledMs": 1652.1,
+          "wasmFetchStartMs": 68.5,
+          "wasmResponseEndMs": 74.7
+        },
+        {
+          "name": "current",
+          "round": 7,
+          "wasmStartMs": 60.3,
+          "wasmMs": 6.1,
+          "adapterStartMs": 93.9,
+          "workerInitMs": 317.4,
+          "adapterMs": 284.7,
+          "deviceStartMs": 382.8,
+          "firstMeshMs": 528,
+          "deviceMs": 541.9,
+          "pipelineSyncMs": 0.6,
+          "pipelineCount": 8,
+          "validationStartMs": 930.8,
+          "validationMs": 232.4,
+          "firstSubmitMs": 1235.8,
+          "canvasMs": 1250.6,
+          "firstFullMs": 1252.1,
+          "readyMs": 1252.1,
+          "firstTerrainSubmitMs": 1261,
+          "presentedMs": 1267.1,
+          "firstTerrainDoneMs": 1307,
+          "settledMs": 1309.7,
+          "wasmFetchStartMs": 56.3,
+          "wasmResponseEndMs": 61.5
+        }
+      ]
+    }
+  },
+  "controlled": {
+    "intel": {
+      "chrome": "159.0.8154.113",
+      "coldBrowser": true,
+      "baselineWorker": true,
+      "variants": {
+        "webgpu": {
+          "entry": "/webgpu/bench.js",
+          "displayWasm": "/webgpu/assets/display_bg-dsvxK9fZ.wasm",
+          "worker": "/assets/meshWorker-C7ptPBb8.js"
+        },
+        "baseline": {
+          "entry": "/baseline/bench.js",
+          "displayWasm": "/baseline/assets/display_bg-CQSURT6t.wasm",
+          "worker": "/assets/meshWorker-D1Cl3GDw.js"
+        }
+      },
+      "mipmaps": true,
+      "origin": [-96, 48, 48],
+      "size": [64, 64, 64],
+      "device": "WebGPU intel gen-12lp",
+      "checks": {
+        "full": "3f6242d6ea73ed6ed9e460408856a8d62a5165d195df6196e06e536ea08b830c",
+        "lod1": "ad33fa01b440269cc782b9c22e23b70d77a48fc73b2008df61e21ed46748a98f",
+        "lod2": "b5aea13749c0d113e8aab71f9eb42faed94c90139414b81b06f0768a0a06a2fc",
+        "lod4": "42d3ee79ad99cc71cc061b05d0a17a2c1fdbd5acf2c43d46580adade130fd6c9",
+        "lod8": "9c9c5a343ea0886cbcec73eae764f26c6eceea48c429ce7c50a9337213f34f4f"
+      },
+      "meshBytes": 16522672,
+      "differences": [
+        {
+          "different": 0,
+          "large": 0,
+          "maxDelta": 0,
+          "mae": 0
+        },
+        {
+          "different": 0,
+          "large": 0,
+          "maxDelta": 0,
+          "mae": 0
+        },
+        {
+          "different": 0,
+          "large": 0,
+          "maxDelta": 0,
+          "mae": 0
+        },
+        {
+          "different": 0,
+          "large": 0,
+          "maxDelta": 0,
+          "mae": 0
+        }
+      ],
+      "samples": [
+        {
+          "name": "webgpu",
+          "round": 0,
+          "first": 478.4,
+          "load": 162.7,
+          "parse": 55.8,
+          "full": 130.8,
+          "draw": 184.9,
+          "install": 18.7,
+          "firstSubmit": 1.6,
+          "firstRead": 58.1,
+          "init": 399.9,
+          "repeat": 95.8,
+          "submit": [
+            0.5, 0.5, 0.6, 0.5, 0.6, 0.5, 0.7, 0.4, 0.5, 0.6, 0.7, 0.4, 0.8, 0.4, 0.5, 0.6, 0.4, 0.7, 0.6, 0.7, 0.8,
+            0.7, 0.4, 0.5, 0.7, 1, 0.6, 0.5, 0.4, 0.6, 0.5
+          ],
+          "angles": [
+            9.9, 10.2, 10.7, 5.9, 5.4, 5.7, 5.3, 5.4, 6, 6.1, 6.1, 6.1, 5.7, 5.6, 5.6, 5.3, 5.8, 5.6, 6.6, 6.3, 6.3,
+            6.1, 5.3, 5.5, 5.5, 6.4, 7.2, 5.9, 6.1, 5.9, 8.5
+          ],
+          "edits": [27.4, 21.5, 17.2, 17.8, 24, 15.7, 15.3, 26.1, 16.8],
+          "lod": [29.5, 12.9, 11.4]
+        },
+        {
+          "name": "baseline",
+          "round": 0,
+          "first": 483.2,
+          "load": 158.6,
+          "parse": 58.8,
+          "full": 178.1,
+          "draw": 146.5,
+          "install": 18.3,
+          "firstSubmit": 1.9,
+          "firstRead": 67.4,
+          "init": 395.5,
+          "repeat": 95.9,
+          "submit": [
+            0.6, 0.7, 0.6, 0.6, 0.8, 0.6, 0.7, 0.6, 0.6, 0.6, 0.4, 0.7, 0.4, 0.4, 0.4, 0.5, 0.4, 0.4, 0.5, 0.5, 0.4,
+            0.7, 0.5, 0.5, 0.8, 0.5, 0.8, 0.5, 0.3, 1, 0.6
+          ],
+          "angles": [
+            10.5, 10.6, 10.6, 9.6, 9.1, 9.4, 9.5, 9.4, 9.3, 10.1, 10.9, 10.4, 9.4, 8.5, 9.1, 8.4, 8.7, 9.7, 10.2, 9.8,
+            10, 9.8, 9, 8.6, 9.1, 9, 11, 10.1, 9.9, 15.5, 10.1
+          ],
+          "edits": [24.7, 24.3, 21.4, 25.1, 24.7, 20.1, 18.5, 27.2, 18.5],
+          "lod": [22.4, 13.6, 10.9]
+        },
+        {
+          "name": "baseline",
+          "round": 1,
+          "first": 522.9,
+          "load": 176.9,
+          "parse": 53,
+          "full": 154,
+          "draw": 192,
+          "install": 14.5,
+          "firstSubmit": 1.7,
+          "firstRead": 59.3,
+          "init": 447.3,
+          "repeat": 95,
+          "submit": [
+            1, 0.7, 0.9, 0.6, 0.6, 0.5, 0.5, 0.6, 0.8, 0.3, 0.5, 0.5, 0.5, 0.6, 0.4, 1.6, 0.5, 0.3, 0.7, 0.3, 0.6, 0.6,
+            0.8, 0.3, 0.8, 0.4, 0.3, 0.4, 0.4, 0.4, 0.4
+          ],
+          "angles": [
+            12.6, 10.6, 10.3, 10.5, 8.9, 9.7, 8.8, 9, 9.6, 9.9, 10.2, 9.8, 9.6, 9.6, 8.4, 9.8, 8.8, 9.4, 10.1, 9.8,
+            10.4, 9.7, 8.7, 9.2, 8.6, 8.9, 9.1, 9.9, 10.2, 9.7, 9.4
+          ],
+          "edits": [30.3, 24.8, 19.5, 23.1, 23.4, 17.8, 18.3, 21.4, 19.6],
+          "lod": [25.5, 14, 11.9]
+        },
+        {
+          "name": "webgpu",
+          "round": 1,
+          "first": 538.7,
+          "load": 192.1,
+          "parse": 58.1,
+          "full": 140.1,
+          "draw": 206.5,
+          "install": 16.1,
+          "firstSubmit": 1.4,
+          "firstRead": 81.4,
+          "init": 439.7,
+          "repeat": 101.2,
+          "submit": [
+            0.6, 0.5, 1.5, 1.1, 0.5, 0.7, 0.5, 0.6, 0.9, 0.6, 0.5, 0.3, 0.7, 0.5, 0.9, 0.4, 1.6, 0.6, 0.7, 0.4, 0.6,
+            0.5, 0.4, 0.3, 0.8, 0.6, 0.3, 0.4, 0.4, 0.7, 0.5
+          ],
+          "angles": [
+            11.6, 11.4, 11, 10.3, 10.1, 9.6, 9.2, 9.5, 10.2, 10.9, 10.6, 10.7, 9.2, 9.5, 9.6, 8.9, 10.6, 10, 10.7, 10.3,
+            10.9, 10.4, 8.7, 9, 9.7, 9.3, 9.8, 9.7, 10.7, 10.4, 9.3
+          ],
+          "edits": [29.7, 20.1, 25.3, 26.2, 25.9, 18.7, 22.4, 22.6, 22.8],
+          "lod": [25.5, 14.1, 11.9]
+        },
+        {
+          "name": "webgpu",
+          "round": 2,
+          "first": 492.3,
+          "load": 175.1,
+          "parse": 53.2,
+          "full": 157.2,
+          "draw": 160,
+          "install": 15,
+          "firstSubmit": 1.6,
+          "firstRead": 54.5,
+          "init": 421.2,
+          "repeat": 118.9,
+          "submit": [
+            1.1, 0.6, 1, 0.7, 0.5, 0.6, 0.9, 0.7, 0.6, 0.4, 0.5, 0.7, 0.6, 0.6, 0.5, 0.6, 1.6, 0.6, 1, 0.5, 0.7, 0.8,
+            0.5, 0.8, 1, 0.6, 0.4, 0.7, 0.5, 0.5, 0.4
+          ],
+          "angles": [
+            11.9, 11.1, 10.4, 9.9, 9.2, 9.2, 9.3, 9, 10, 10, 10.7, 10.5, 10.2, 9.7, 9.4, 8.6, 10, 11.9, 11, 10.7, 12.4,
+            11.3, 10.8, 11.2, 10.8, 10.1, 9.6, 11.1, 11.2, 10.8, 10.6
+          ],
+          "edits": [31.8, 26.5, 27.7, 23.3, 29.4, 22.9, 22.7, 25.7, 21.9],
+          "lod": [34.3, 18.5, 19]
+        },
+        {
+          "name": "baseline",
+          "round": 2,
+          "first": 512.2,
+          "load": 172.2,
+          "parse": 57.7,
+          "full": 157.8,
+          "draw": 182.2,
+          "install": 16.3,
+          "firstSubmit": 1.6,
+          "firstRead": 72.7,
+          "init": 421.6,
+          "repeat": 127.9,
+          "submit": [
+            0.9, 0.6, 1.2, 0.7, 0.6, 0.5, 0.6, 0.8, 0.5, 0.6, 0.4, 0.6, 0.5, 0.9, 0.4, 1.5, 0.4, 0.5, 0.9, 0.4, 0.4,
+            0.4, 0.3, 0.4, 0.9, 0.6, 0.4, 0.5, 0.4, 0.8, 0.6
+          ],
+          "angles": [
+            12.1, 11.7, 11.8, 10.4, 9, 9.3, 8.6, 9.6, 9.7, 10.6, 10.9, 11.4, 10.1, 9.2, 9.2, 9.4, 9.5, 9.9, 11.2, 10.8,
+            10.5, 9.5, 9.6, 9.2, 9.6, 9.9, 9.4, 10.7, 10.1, 11.5, 9.7
+          ],
+          "edits": [34, 26, 26.7, 27, 29.4, 20.6, 22.2, 26.7, 25.6],
+          "lod": [31.4, 18.1, 13.9]
+        },
+        {
+          "name": "baseline",
+          "round": 3,
+          "first": 561.3,
+          "load": 212.9,
+          "parse": 60.5,
+          "full": 158.5,
+          "draw": 189.9,
+          "install": 17.1,
+          "firstSubmit": 2.5,
+          "firstRead": 69.9,
+          "init": 471.7,
+          "repeat": 98.5,
+          "submit": [
+            0.7, 0.5, 1.4, 0.8, 0.4, 0.7, 0.5, 0.8, 0.9, 0.5, 0.5, 0.4, 0.5, 0.5, 0.5, 1.6, 0.4, 0.3, 0.7, 0.4, 0.3,
+            0.4, 0.5, 0.4, 0.6, 0.4, 0.4, 0.4, 0.4, 0.8, 0.5
+          ],
+          "angles": [
+            11.5, 11.7, 10.8, 9.8, 9.7, 8.8, 9.3, 9.4, 9.5, 10.4, 10.4, 9.8, 9.3, 8.6, 8.7, 9.8, 9.4, 10, 9.9, 10.6,
+            9.6, 9.8, 9.2, 8.9, 8.7, 9, 10, 10.2, 10.6, 10.4, 10.7
+          ],
+          "edits": [29.5, 25.3, 19.9, 26.3, 22.4, 21.2, 21.5, 20.8, 19.9],
+          "lod": [25, 18.7, 10.5]
+        },
+        {
+          "name": "webgpu",
+          "round": 3,
+          "first": 502.8,
+          "load": 175.7,
+          "parse": 52.6,
+          "full": 133.3,
+          "draw": 193.8,
+          "install": 16.4,
+          "firstSubmit": 1.6,
+          "firstRead": 76.6,
+          "init": 408.1,
+          "repeat": 99.6,
+          "submit": [
+            0.6, 0.6, 1, 0.6, 0.6, 0.8, 0.5, 0.5, 0.7, 0.7, 0.4, 0.5, 0.5, 0.6, 0.7, 0.7, 1.7, 0.5, 0.6, 0.5, 0.6, 0.5,
+            0.6, 0.6, 0.5, 0.7, 0.4, 0.7, 0.6, 0.7, 0.7
+          ],
+          "angles": [
+            12, 10.8, 12.1, 12, 9.2, 9.9, 9.2, 9.6, 10.4, 11.5, 10.3, 10.8, 9.3, 9.4, 9.2, 9, 10.4, 10.3, 10.5, 10.5,
+            10.5, 10, 10, 9.1, 9.2, 8.8, 5.8, 6.2, 6.3, 6.1, 5.9
+          ],
+          "edits": [25.4, 15.7, 15.9, 16.4, 20.4, 17.4, 14.3, 23.3, 19.8],
+          "lod": [22.5, 15.5, 10.7]
+        },
+        {
+          "name": "webgpu",
+          "round": 4,
+          "first": 504.9,
+          "load": 175.5,
+          "parse": 59.9,
+          "full": 141.1,
+          "draw": 188.3,
+          "install": 17.4,
+          "firstSubmit": 1.7,
+          "firstRead": 58.7,
+          "init": 427.1,
+          "repeat": 100.3,
+          "submit": [
+            0.9, 1.1, 1, 0.7, 0.6, 0.7, 0.5, 0.6, 0.7, 0.5, 0.4, 0.5, 0.8, 0.6, 0.5, 0.5, 1.7, 0.6, 0.8, 0.4, 0.6, 0.5,
+            0.5, 0.4, 1.2, 0.4, 0.5, 0.6, 0.6, 0.7, 0.7
+          ],
+          "angles": [
+            11.9, 12.8, 11.4, 10.8, 9.4, 9.5, 9.2, 9.3, 9.8, 11, 10.8, 10.8, 9.4, 8.8, 9.5, 8.8, 10.6, 9.8, 11.1, 10.2,
+            9.6, 10.1, 9, 8.8, 9.7, 9.1, 9.9, 10.2, 10.5, 10.2, 9.5
+          ],
+          "edits": [30.8, 25.2, 24.8, 20.3, 26.5, 18.8, 21.2, 22.8, 21.9],
+          "lod": [23.8, 13.9, 10.5]
+        },
+        {
+          "name": "baseline",
+          "round": 4,
+          "first": 480.1,
+          "load": 175.7,
+          "parse": 52.3,
+          "full": 162.7,
+          "draw": 141.7,
+          "install": 15.5,
+          "firstSubmit": 1.9,
+          "firstRead": 60.6,
+          "init": 402.1,
+          "repeat": 135.8,
+          "submit": [
+            0.9, 1.2, 1, 0.6, 0.7, 0.4, 0.7, 0.6, 0.5, 0.6, 0.5, 0.5, 0.5, 0.5, 0.4, 1.4, 0.3, 0.5, 0.7, 0.4, 0.5, 0.6,
+            0.4, 0.3, 0.6, 0.6, 0.4, 0.5, 0.5, 0.4, 0.6
+          ],
+          "angles": [
+            11.4, 12, 10.9, 11.1, 8.9, 8.8, 8.6, 9, 9.6, 11, 10.9, 10.4, 9.9, 8.9, 8.7, 10, 9.6, 10.5, 10.5, 10, 10.9,
+            9.6, 9.2, 9.2, 9.2, 8.9, 8.8, 10.1, 9.7, 9.7, 10
+          ],
+          "edits": [31.8, 20.5, 24.4, 19.7, 23.4, 17.5, 22, 27.3, 20.6],
+          "lod": [28.4, 13.8, 10.4]
+        },
+        {
+          "name": "baseline",
+          "round": 5,
+          "first": 558.8,
+          "load": 200.6,
+          "parse": 58.7,
+          "full": 157,
+          "draw": 201.2,
+          "install": 17.7,
+          "firstSubmit": 1.8,
+          "firstRead": 63,
+          "init": 476.2,
+          "repeat": 108.8,
+          "submit": [
+            0.6, 0.6, 1, 0.8, 0.4, 0.5, 0.7, 0.7, 0.8, 0.7, 0.4, 0.7, 0.5, 0.5, 0.7, 1.5, 0.5, 0.5, 0.6, 0.4, 0.4, 0.3,
+            0.6, 0.5, 0.6, 0.3, 0.3, 0.4, 0.3, 0.4, 0.3
+          ],
+          "angles": [
+            10.8, 11.2, 11.2, 9.5, 9.4, 9, 8.7, 9.1, 9.5, 10.1, 12, 10.1, 10.3, 9.4, 9.9, 10.1, 8.8, 9.5, 10, 10.2, 9.8,
+            9.6, 8.6, 8.6, 8.5, 8.8, 9.2, 10.4, 9.9, 9.6, 9.2
+          ],
+          "edits": [28.3, 18.8, 20, 26, 22.5, 17.3, 21.1, 20.9, 22.5],
+          "lod": [32.9, 21.5, 17.4]
+        },
+        {
+          "name": "webgpu",
+          "round": 5,
+          "first": 500.2,
+          "load": 193,
+          "parse": 50.8,
+          "full": 146.9,
+          "draw": 160.3,
+          "install": 13.8,
+          "firstSubmit": 1.5,
+          "firstRead": 54.1,
+          "init": 430.8,
+          "repeat": 95.2,
+          "submit": [
+            0.7, 0.5, 1.2, 0.6, 0.5, 0.4, 0.7, 0.5, 0.8, 0.7, 0.4, 0.5, 0.6, 0.4, 0.6, 0.5, 1.3, 0.4, 0.7, 0.4, 0.4,
+            0.4, 0.5, 0.8, 0.6, 0.5, 0.4, 0.6, 0.6, 0.4, 0.4
+          ],
+          "angles": [
+            11.2, 10.4, 11.5, 10.5, 9.8, 9.6, 9.2, 9.8, 9.8, 10.6, 10.6, 9.8, 10.1, 8.7, 9.2, 8.8, 10.4, 9.5, 10.3, 11,
+            9.7, 9.8, 10.1, 9, 8.9, 8.6, 9.4, 10.1, 10.2, 10.2, 9.8
+          ],
+          "edits": [28.3, 19.3, 20.1, 21.4, 22.3, 18.3, 18, 21.2, 19.6],
+          "lod": [25.5, 14, 12.9]
+        },
+        {
+          "name": "webgpu",
+          "round": 6,
+          "first": 555.4,
+          "load": 218.8,
+          "parse": 54,
+          "full": 159.9,
+          "draw": 176.7,
+          "install": 16.8,
+          "firstSubmit": 2.3,
+          "firstRead": 64.6,
+          "init": 471.7,
+          "repeat": 96.3,
+          "submit": [
+            1, 0.6, 1.1, 0.6, 0.8, 0.4, 0.7, 0.8, 0.6, 0.9, 0.5, 0.8, 0.5, 0.5, 0.4, 0.5, 1.5, 0.3, 0.8, 0.5, 0.6, 0.4,
+            0.4, 0.4, 0.7, 0.6, 0.3, 0.4, 0.3, 0.4, 0.5
+          ],
+          "angles": [
+            11.2, 10.6, 10.7, 9.7, 8.8, 9.6, 9.6, 9.2, 9.6, 10.4, 10.1, 10.2, 9.5, 8.7, 8.5, 8.6, 9.9, 9.5, 10.1, 10.4,
+            9.6, 9.7, 8.6, 8.7, 8.7, 9.1, 9.2, 9.6, 9.8, 9.9, 9.5
+          ],
+          "edits": [28.4, 18.8, 19.7, 21.9, 22.3, 19.1, 21.3, 21.7, 23.9],
+          "lod": [23.8, 21.2, 12.1]
+        },
+        {
+          "name": "baseline",
+          "round": 6,
+          "first": 542.2,
+          "load": 185.2,
+          "parse": 55.1,
+          "full": 118.5,
+          "draw": 238.5,
+          "install": 20.7,
+          "firstSubmit": 2.6,
+          "firstRead": 67.3,
+          "init": 451.5,
+          "repeat": 98.4,
+          "submit": [
+            0.6, 0.5, 1.6, 0.7, 0.5, 0.4, 0.5, 1, 0.6, 0.5, 0.5, 0.6, 0.8, 0.5, 0.4, 1.6, 0.3, 0.4, 0.7, 0.4, 0.4, 0.4,
+            0.5, 0.6, 0.8, 0.4, 0.6, 0.5, 0.4, 0.4, 0.4
+          ],
+          "angles": [
+            10.9, 10.3, 11.3, 10.5, 8.6, 8.4, 9, 9.8, 10, 10.5, 10.8, 10.5, 9.7, 9.6, 9, 9.7, 8.6, 9, 10.4, 10.8, 10.2,
+            9.6, 10.3, 8.9, 9.2, 8.6, 9.8, 10.2, 9.6, 9.6, 9.3
+          ],
+          "edits": [32, 23.9, 19.6, 21, 21.4, 17.8, 21, 22.4, 19],
+          "lod": [25.2, 16, 14.9]
+        }
+      ]
+    },
+    "nvidia": {
+      "chrome": "159.0.8154.113",
+      "coldBrowser": true,
+      "baselineWorker": true,
+      "variants": {
+        "webgpu": {
+          "entry": "/webgpu/bench.js",
+          "displayWasm": "/webgpu/assets/display_bg-dsvxK9fZ.wasm",
+          "worker": "/assets/meshWorker-C7ptPBb8.js"
+        },
+        "baseline": {
+          "entry": "/baseline/bench.js",
+          "displayWasm": "/baseline/assets/display_bg-CQSURT6t.wasm",
+          "worker": "/assets/meshWorker-D1Cl3GDw.js"
+        }
+      },
+      "mipmaps": true,
+      "origin": [-96, 48, 48],
+      "size": [64, 64, 64],
+      "device": "WebGPU nvidia ampere",
+      "checks": {
+        "full": "3f6242d6ea73ed6ed9e460408856a8d62a5165d195df6196e06e536ea08b830c",
+        "lod1": "ad33fa01b440269cc782b9c22e23b70d77a48fc73b2008df61e21ed46748a98f",
+        "lod2": "b5aea13749c0d113e8aab71f9eb42faed94c90139414b81b06f0768a0a06a2fc",
+        "lod4": "42d3ee79ad99cc71cc061b05d0a17a2c1fdbd5acf2c43d46580adade130fd6c9",
+        "lod8": "9c9c5a343ea0886cbcec73eae764f26c6eceea48c429ce7c50a9337213f34f4f"
+      },
+      "meshBytes": 16522672,
+      "differences": [
+        {
+          "different": 0,
+          "large": 0,
+          "maxDelta": 0,
+          "mae": 0
+        },
+        {
+          "different": 0,
+          "large": 0,
+          "maxDelta": 0,
+          "mae": 0
+        },
+        {
+          "different": 0,
+          "large": 0,
+          "maxDelta": 0,
+          "mae": 0
+        },
+        {
+          "different": 0,
+          "large": 0,
+          "maxDelta": 0,
+          "mae": 0
+        }
+      ],
+      "samples": [
+        {
+          "name": "webgpu",
+          "round": 0,
+          "first": 985.8,
+          "load": 320,
+          "parse": 60.1,
+          "full": 147.8,
+          "draw": 518,
+          "install": 17.1,
+          "firstSubmit": 1.5,
+          "firstRead": 69.6,
+          "init": 897.6,
+          "repeat": 109.3,
+          "submit": [
+            0.4, 0.4, 0.4, 0.4, 0.7, 0.5, 0.6, 0.5, 0.4, 0.3, 0.3, 0.4, 0.7, 0.3, 0.4, 0.4, 0.4, 0.4, 0.5, 0.4, 0.5,
+            0.4, 0.2, 0.5, 0.5, 9.4, 0.5, 0.6, 0.3, 0.5, 0.2
+          ],
+          "angles": [
+            4.7, 3.4, 4.6, 3.6, 3.7, 3.7, 3.8, 3.3, 3.2, 3.1, 3.1, 3.6, 3.7, 3.4, 3.9, 3.8, 3.2, 3.2, 3.6, 3.4, 3.6,
+            3.4, 3.3, 3.6, 3.6, 13.3, 3.3, 3.4, 3.3, 3.4, 3
+          ],
+          "edits": [21.4, 14.7, 13.6, 14.9, 16, 10.7, 12.8, 14.5, 12.4],
+          "lod": [25.5, 14, 11.8]
+        },
+        {
+          "name": "baseline",
+          "round": 0,
+          "first": 1014,
+          "load": 316.4,
+          "parse": 56.8,
+          "full": 154.4,
+          "draw": 543.2,
+          "install": 21.5,
+          "firstSubmit": 2.4,
+          "firstRead": 93.4,
+          "init": 896.6,
+          "repeat": 94.5,
+          "submit": [
+            0.5, 0.4, 0.3, 0.5, 0.5, 0.3, 0.5, 0.2, 0.5, 0.6, 0.3, 0.7, 0.3, 0.4, 0.3, 0.3, 0.4, 0.2, 0.2, 0.4, 0.2,
+            0.4, 0.5, 0.3, 0.6, 0.5, 0.2, 0.2, 0.3, 0.3, 0.6
+          ],
+          "angles": [
+            4.1, 5, 4, 3.7, 3.7, 3.5, 3.6, 3.2, 3.8, 4.1, 4.1, 4.6, 3.8, 3.3, 3.6, 3.2, 3.2, 3.3, 3.9, 3.4, 3.4, 3.7,
+            3.8, 3.3, 3.3, 3.1, 2.9, 3.2, 3.3, 7.4, 4.2
+          ],
+          "edits": [21.4, 14.2, 14.9, 15.7, 21.8, 11.7, 14.3, 15, 12],
+          "lod": [27.5, 13.9, 13]
+        },
+        {
+          "name": "baseline",
+          "round": 1,
+          "first": 915.6,
+          "load": 304,
+          "parse": 53.1,
+          "full": 168.9,
+          "draw": 442.7,
+          "install": 15.6,
+          "firstSubmit": 2.5,
+          "firstRead": 68.8,
+          "init": 828.6,
+          "repeat": 96.3,
+          "submit": [
+            0.7, 0.5, 1, 0.7, 0.3, 0.4, 0.6, 0.5, 0.9, 0.5, 0.5, 0.4, 0.8, 0.6, 0.5, 1.5, 0.5, 0.2, 0.6, 0.3, 0.4, 0.4,
+            0.2, 0.3, 0.5, 0.3, 0.3, 0.2, 0.4, 0.6, 0.4
+          ],
+          "angles": [
+            5.1, 4.2, 4.2, 4, 3.9, 4.2, 4, 4.2, 4.4, 4.3, 3.8, 3.5, 3.7, 3.5, 3.6, 4.9, 3.4, 3.7, 4.1, 3.6, 3.7, 3.6,
+            3.4, 3.4, 3.5, 3.6, 3.3, 3.1, 3.9, 3.9, 3.3
+          ],
+          "edits": [22.4, 18.9, 14.9, 19.2, 16.4, 15.9, 13.9, 16.7, 13.8],
+          "lod": [24, 13.7, 11.4]
+        },
+        {
+          "name": "webgpu",
+          "round": 1,
+          "first": 998.2,
+          "load": 319.9,
+          "parse": 56.8,
+          "full": 153.8,
+          "draw": 524.5,
+          "install": 16.4,
+          "firstSubmit": 1.6,
+          "firstRead": 82.2,
+          "init": 897.9,
+          "repeat": 99.6,
+          "submit": [
+            0.8, 0.9, 1.1, 0.6, 0.3, 0.8, 0.4, 0.4, 0.6, 0.6, 0.7, 0.6, 0.6, 0.6, 0.7, 0.5, 1.1, 0.4, 0.8, 0.5, 0.6,
+            0.2, 0.6, 0.3, 0.6, 0.5, 0.3, 0.7, 0.3, 0.6, 0.4
+          ],
+          "angles": [
+            6.2, 5.4, 5, 5, 4.4, 3.9, 3.6, 3.4, 4.4, 3.9, 4.8, 4.2, 4, 3.8, 3.8, 3.8, 4.4, 4.2, 4.5, 4.5, 3.8, 3.5, 4,
+            3.8, 4.1, 3.4, 4, 4.8, 3.7, 3.5, 3.1
+          ],
+          "edits": [26.4, 13.5, 13.7, 13.8, 15.3, 11.4, 12.4, 15.7, 13.6],
+          "lod": [32.4, 21.1, 12.1]
+        },
+        {
+          "name": "webgpu",
+          "round": 2,
+          "first": 999.6,
+          "load": 308.8,
+          "parse": 51.4,
+          "full": 161.8,
+          "draw": 529,
+          "install": 17.9,
+          "firstSubmit": 2.3,
+          "firstRead": 89.4,
+          "init": 890,
+          "repeat": 93.8,
+          "submit": [
+            0.9, 0.6, 1, 0.4, 0.5, 0.4, 0.6, 0.8, 0.7, 0.3, 0.5, 0.4, 0.4, 0.4, 0.2, 0.4, 1.3, 0.3, 0.7, 0.2, 0.2, 0.2,
+            0.4, 0.5, 0.6, 0.6, 0.6, 0.3, 0.5, 0.7, 0.6
+          ],
+          "angles": [
+            5.7, 5.1, 4.3, 4.5, 3.8, 3.6, 4.3, 3.8, 3.8, 3.4, 3.4, 3.1, 3.2, 3.4, 3.1, 3.5, 4.3, 3.8, 3.6, 3, 3.1, 3.1,
+            3.5, 3.5, 4.5, 4.8, 4.4, 4.1, 6, 5.1, 5.1
+          ],
+          "edits": [26.2, 18.8, 15.8, 19.8, 18.3, 15.2, 12.4, 15.6, 13.2],
+          "lod": [25.4, 13.5, 11.6]
+        },
+        {
+          "name": "baseline",
+          "round": 2,
+          "first": 979,
+          "load": 323.6,
+          "parse": 52.2,
+          "full": 127.6,
+          "draw": 527.8,
+          "install": 16,
+          "firstSubmit": 1.6,
+          "firstRead": 87.8,
+          "init": 873.6,
+          "repeat": 99.3,
+          "submit": [
+            0.6, 0.5, 0.9, 0.4, 0.3, 0.3, 0.4, 0.3, 0.5, 0.6, 0.2, 0.5, 0.4, 0.6, 0.5, 1.6, 0.5, 0.7, 0.7, 0.4, 0.4,
+            0.1, 0.2, 0.2, 0.5, 0.3, 0.2, 0.3, 0.2, 0.2, 0.3
+          ],
+          "angles": [
+            5.3, 3.6, 3.6, 4.3, 3.2, 3.1, 3.1, 3.1, 3.5, 3.4, 3.2, 3.5, 4.2, 4.4, 4, 4.9, 4.6, 4.7, 4.7, 4.2, 3.4, 3.1,
+            3, 3.2, 3.5, 3.2, 3.3, 3.3, 3.3, 2.9, 3.1
+          ],
+          "edits": [21.5, 17.1, 14.1, 14.1, 16.3, 12.5, 11.6, 15.2, 12.5],
+          "lod": [24.5, 13.5, 11.3]
+        },
+        {
+          "name": "baseline",
+          "round": 3,
+          "first": 1027.1,
+          "load": 341.1,
+          "parse": 56,
+          "full": 154.2,
+          "draw": 531.8,
+          "install": 22.6,
+          "firstSubmit": 2.9,
+          "firstRead": 79,
+          "init": 922.5,
+          "repeat": 97.8,
+          "submit": [
+            0.7, 0.7, 1.5, 0.6, 0.4, 0.6, 0.5, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 1.3, 0.3, 0.4, 0.8, 0.5, 0.4,
+            0.3, 0.3, 0.2, 0.5, 0.3, 0.4, 0.2, 0.3, 0.4, 0.3
+          ],
+          "angles": [
+            5.1, 5.1, 5.7, 4.7, 4.4, 4, 3.6, 4.4, 3.9, 4.1, 3.9, 3.2, 3.3, 3.3, 3.2, 4.3, 3.8, 4.1, 4.2, 3.7, 3.5, 3.3,
+            3.1, 3.1, 3.3, 3.3, 3.9, 3.1, 3.6, 3.4, 3.6
+          ],
+          "edits": [19.2, 14, 13.3, 14.5, 20.3, 11.9, 11.2, 20.9, 17.1],
+          "lod": [32.8, 21.3, 11.5]
+        },
+        {
+          "name": "webgpu",
+          "round": 3,
+          "first": 1003.6,
+          "load": 322.5,
+          "parse": 52.3,
+          "full": 138.6,
+          "draw": 542.5,
+          "install": 16.9,
+          "firstSubmit": 2.6,
+          "firstRead": 67.5,
+          "init": 916.5,
+          "repeat": 98.6,
+          "submit": [
+            0.7, 1.2, 0.9, 0.4, 0.3, 0.5, 0.7, 0.4, 0.4, 0.3, 0.4, 0.5, 0.2, 0.3, 0.3, 0.3, 1.3, 0.2, 0.7, 0.3, 0.3,
+            0.3, 0.2, 0.4, 0.6, 0.3, 0.1, 0.3, 0.2, 0.5, 0.4
+          ],
+          "angles": [
+            5, 4.4, 4, 3.5, 3, 3.7, 3.6, 3.3, 2.9, 2.9, 3.5, 3.7, 3.4, 2.9, 3.4, 2.8, 4.2, 3.4, 4.1, 3.6, 3.4, 3.2, 3.1,
+            3.6, 4, 3, 3, 2.9, 3.2, 3.2, 4.1
+          ],
+          "edits": [25.8, 18.6, 18.5, 16.8, 17.9, 14.5, 13.8, 18.8, 14.4],
+          "lod": [24.8, 14.3, 11.5]
+        },
+        {
+          "name": "webgpu",
+          "round": 4,
+          "first": 965.1,
+          "load": 324.2,
+          "parse": 50.3,
+          "full": 153.9,
+          "draw": 487,
+          "install": 17.9,
+          "firstSubmit": 1.6,
+          "firstRead": 76.2,
+          "init": 869.3,
+          "repeat": 96.5,
+          "submit": [
+            0.8, 0.8, 1.6, 0.7, 0.8, 0.8, 0.7, 0.8, 0.9, 0.6, 0.4, 0.7, 0.5, 0.4, 0.4, 0.5, 1.3, 0.4, 0.7, 0.6, 0.3,
+            0.5, 0.4, 0.3, 0.7, 0.3, 0.3, 0.7, 0.4, 0.4, 0.5
+          ],
+          "angles": [
+            5.7, 4.9, 5.7, 5.9, 5.4, 5, 4.9, 4.5, 4.7, 4.5, 4.5, 5.2, 4.3, 4.1, 3.8, 3.8, 5, 3.8, 4.5, 4.1, 3.2, 3.2,
+            3.7, 3.2, 3.4, 3.5, 3.3, 4, 3.6, 3.4, 3.2
+          ],
+          "edits": [25.3, 17.3, 16.8, 17.3, 21.2, 15.1, 16.1, 18.7, 15.9],
+          "lod": [31.8, 17.8, 12.9]
+        },
+        {
+          "name": "baseline",
+          "round": 4,
+          "first": 937.1,
+          "load": 327,
+          "parse": 52.1,
+          "full": 137.6,
+          "draw": 472.5,
+          "install": 16,
+          "firstSubmit": 1.7,
+          "firstRead": 68.3,
+          "init": 851.1,
+          "repeat": 95.4,
+          "submit": [
+            0.7, 0.5, 0.8, 0.7, 0.3, 0.2, 0.4, 0.3, 0.5, 0.4, 0.5, 0.4, 0.4, 0.4, 0.4, 1.2, 0.5, 0.3, 0.6, 0.2, 0.1,
+            0.3, 0.3, 0.2, 0.4, 0.2, 0.2, 0.4, 0.3, 0.3, 0.2
+          ],
+          "angles": [
+            4.7, 3.6, 3.9, 3.9, 3.3, 3.5, 3.5, 3.5, 4.2, 3.6, 3.2, 3.7, 3.4, 3.1, 3.2, 4.5, 3.4, 3.3, 3.3, 2.8, 2.8,
+            3.1, 2.7, 2.7, 3, 2.9, 3.5, 3.2, 2.9, 3.1, 2.8
+          ],
+          "edits": [20.9, 19.6, 13.7, 14.4, 18.3, 12.8, 11.6, 14.8, 12.8],
+          "lod": [23.8, 13.5, 11.5]
+        },
+        {
+          "name": "baseline",
+          "round": 5,
+          "first": 951,
+          "load": 322.6,
+          "parse": 54.6,
+          "full": 141.2,
+          "draw": 487.2,
+          "install": 16.2,
+          "firstSubmit": 1.7,
+          "firstRead": 83.4,
+          "init": 849.7,
+          "repeat": 96.7,
+          "submit": [
+            0.7, 0.5, 1.3, 0.5, 0.6, 0.6, 0.3, 0.3, 0.3, 0.3, 0.2, 0.2, 0.2, 0.3, 0.3, 1.4, 0.2, 0.4, 0.7, 0.2, 0.3,
+            0.2, 0.3, 0.1, 0.3, 0.2, 0.2, 0.4, 0.3, 0.2, 0.2
+          ],
+          "angles": [
+            4.8, 4.1, 4.5, 4, 4.1, 3.5, 3, 3.1, 3, 3.2, 2.9, 3, 2.9, 3, 3, 4.2, 3.1, 3.1, 3.3, 3.2, 3.1, 3, 3, 2.9, 2.9,
+            3.2, 3.2, 3, 3, 2.8, 3.3
+          ],
+          "edits": [27, 14.6, 19.4, 14.7, 20.6, 10.9, 14.3, 20.5, 13.1],
+          "lod": [28.7, 13.8, 11.8]
+        },
+        {
+          "name": "webgpu",
+          "round": 5,
+          "first": 958.1,
+          "load": 323.1,
+          "parse": 52.2,
+          "full": 152.3,
+          "draw": 482.7,
+          "install": 20.7,
+          "firstSubmit": 2.4,
+          "firstRead": 71,
+          "init": 864,
+          "repeat": 98.1,
+          "submit": [
+            0.7, 0.6, 1.4, 0.8, 0.7, 0.3, 0.4, 0.6, 0.7, 0.6, 0.6, 0.6, 0.4, 0.2, 0.2, 0.3, 1.4, 0.5, 0.7, 0.4, 0.4,
+            0.4, 0.3, 0.2, 0.5, 0.5, 0.3, 0.5, 0.3, 0.3, 0.4
+          ],
+          "angles": [
+            4.7, 4.3, 5, 4.8, 3.5, 3.6, 3.4, 3.5, 4.6, 4, 4, 3.3, 3.2, 3, 2.9, 3.7, 5.1, 3.4, 3.6, 3.6, 3.5, 3.5, 3.2,
+            3, 3.7, 3.5, 3.4, 3.4, 4, 3.7, 3.3
+          ],
+          "edits": [24.8, 18.6, 15.9, 15.2, 21.4, 11.5, 15.4, 20.1, 13.3],
+          "lod": [30.5, 13.4, 11.3]
+        },
+        {
+          "name": "webgpu",
+          "round": 6,
+          "first": 983.5,
+          "load": 315.3,
+          "parse": 62.5,
+          "full": 167.2,
+          "draw": 501,
+          "install": 18.1,
+          "firstSubmit": 1.7,
+          "firstRead": 76,
+          "init": 887.6,
+          "repeat": 112.7,
+          "submit": [
+            0.7, 0.5, 0.9, 0.5, 0.4, 0.3, 0.4, 0.6, 0.7, 0.4, 0.3, 0.6, 0.5, 0.3, 0.3, 0.5, 2.1, 0.5, 0.7, 0.5, 0.5,
+            0.5, 0.4, 0.6, 0.9, 0.4, 0.6, 0.4, 0.4, 0.5, 0.4
+          ],
+          "angles": [
+            4.9, 3.6, 4.4, 4, 3.4, 3.1, 3.4, 4.1, 3.8, 3.5, 3.3, 4.2, 3.6, 3.4, 3.8, 4.6, 5.9, 4.3, 4.6, 4.3, 4.5, 4.2,
+            4.4, 5.2, 5.1, 4.6, 4.1, 4.2, 3.6, 4.4, 3.7
+          ],
+          "edits": [25, 19.1, 18.1, 19.5, 20, 16.1, 16.6, 16.6, 12.6],
+          "lod": [28.2, 15.7, 15.1]
+        },
+        {
+          "name": "baseline",
+          "round": 6,
+          "first": 944.8,
+          "load": 344.9,
+          "parse": 59,
+          "full": 152.4,
+          "draw": 447.5,
+          "install": 20.1,
+          "firstSubmit": 2.6,
+          "firstRead": 66.2,
+          "init": 855.8,
+          "repeat": 103.5,
+          "submit": [
+            1, 0.4, 1.2, 0.3, 0.5, 0.2, 0.6, 0.5, 0.5, 0.3, 0.4, 0.4, 0.2, 0.3, 0.4, 1.7, 0.3, 0.2, 0.4, 0.2, 0.5, 0.4,
+            0.1, 0.2, 0.5, 0.3, 0.3, 0.2, 0.1, 0.3, 0.2
+          ],
+          "angles": [
+            5, 3.7, 4.4, 3.6, 3.1, 3.3, 4, 3.2, 3.3, 3, 3.5, 3.2, 3, 3.7, 3.3, 4.8, 3.3, 3.3, 3.2, 3.6, 3.3, 3, 3, 3.3,
+            4, 3.4, 3, 3.1, 3.2, 2.9, 3.1
+          ],
+          "edits": [23, 18.1, 18.8, 13.8, 22.3, 11.2, 11.5, 20.6, 13.7],
+          "lod": [21.4, 13.6, 10.7]
+        }
+      ]
+    }
+  },
+  "nvidiaRepeat": {
+    "samples": [
+      {
+        "name": "webgpu",
+        "round": 0,
+        "first": 914.9,
+        "load": 300.9,
+        "parse": 52.4,
+        "full": 150.8,
+        "draw": 463.2,
+        "install": 16.4,
+        "firstSubmit": 1.6,
+        "firstRead": 67.1,
+        "init": 829.8,
+        "repeat": 99.2,
+        "submit": [
+          0.7, 0.3, 0.8, 0.4, 0.6, 0.4, 0.3, 0.5, 0.4, 0.3, 0.4, 0.4, 0.7, 0.4, 0.3, 0.4, 0.4, 0.3, 0.5, 0.4, 0.5, 0.4,
+          0.4, 0.4, 0.5, 0.5, 0.3, 0.4, 0.4, 0.4, 0.5
+        ],
+        "angles": [
+          4.2, 4.8, 4.7, 3.6, 4.6, 3.8, 3.7, 3.1, 3, 3.2, 3.3, 4, 3.9, 3.5, 3.4, 3.4, 3.2, 3, 3.2, 3.2, 3.4, 3.1, 3,
+          3.2, 3.4, 2.9, 2.9, 3, 3.1, 3.2, 6.1
+        ],
+        "edits": [24.9, 17.2, 19.4, 13.7, 19.4, 15, 11.3, 16, 13.9],
+        "lod": [25.1, 14, 11.9]
+      },
+      {
+        "name": "baseline",
+        "round": 0,
+        "first": 1030.7,
+        "load": 327.3,
+        "parse": 47,
+        "full": 155.7,
+        "draw": 547.7,
+        "install": 20.5,
+        "firstSubmit": 2.7,
+        "firstRead": 99.9,
+        "init": 907.6,
+        "repeat": 116.7,
+        "submit": [
+          0.7, 0.6, 0.7, 0.5, 0.8, 0.3, 0.5, 0.4, 0.5, 0.6, 0.5, 0.6, 0.4, 0.4, 0.3, 0.3, 0.3, 0.4, 0.4, 0.5, 0.5, 0.4,
+          0.4, 0.4, 0.6, 0.5, 0.5, 0.6, 0.5, 0.4, 4.5
+        ],
+        "angles": [
+          5, 4.2, 4, 3.9, 4.1, 3.9, 4, 3.9, 4.5, 3.9, 4.3, 4, 3.3, 3.2, 3.3, 3.4, 3.4, 3.8, 4, 3.6, 3.7, 3.7, 3.6, 4, 4,
+          4, 4.3, 4.4, 4.2, 7.4, 8.3
+        ],
+        "edits": [18.7, 16.1, 17.5, 18.4, 15.6, 15, 14.8, 20.8, 13.8],
+        "lod": [23.4, 15.1, 13.7]
+      },
+      {
+        "name": "baseline",
+        "round": 1,
+        "first": 916.7,
+        "load": 284.5,
+        "parse": 50.1,
+        "full": 139.8,
+        "draw": 492.4,
+        "install": 13.2,
+        "firstSubmit": 1.7,
+        "firstRead": 66.8,
+        "init": 834.9,
+        "repeat": 94.3,
+        "submit": [
+          0.9, 0.7, 0.9, 0.4, 0.4, 0.4, 0.5, 0.4, 0.7, 0.6, 0.5, 0.5, 0.6, 0.7, 0.5, 1.4, 0.3, 0.2, 0.7, 0.5, 0.3, 0.2,
+          0.3, 0.5, 0.7, 0.3, 0.2, 0.2, 0.5, 0.5, 0.4
+        ],
+        "angles": [
+          5.3, 3.8, 4.2, 4.8, 3.8, 3.7, 3.6, 4, 3.7, 3.7, 4.1, 3.7, 4.4, 5.1, 4.1, 5.2, 3.2, 3.7, 3.8, 3.8, 3.4, 3, 3.4,
+          3.9, 3.6, 3.3, 3, 3.2, 3.4, 3.4, 3
+        ],
+        "edits": [19.2, 14.2, 13.3, 14.6, 15.5, 10.8, 11.2, 14.9, 13.1],
+        "lod": [33, 20.5, 12]
+      },
+      {
+        "name": "webgpu",
+        "round": 1,
+        "first": 916.4,
+        "load": 299,
+        "parse": 54.7,
+        "full": 163,
+        "draw": 454.4,
+        "install": 16.5,
+        "firstSubmit": 1.4,
+        "firstRead": 70.1,
+        "init": 828.4,
+        "repeat": 99.3,
+        "submit": [
+          0.9, 0.7, 1.3, 0.6, 0.4, 0.5, 0.5, 0.3, 0.5, 0.2, 0.4, 0.6, 0.4, 0.3, 0.3, 0.4, 1.5, 0.3, 0.6, 0.2, 0.2, 0.3,
+          0.2, 0.2, 0.4, 0.9, 0.3, 0.3, 0.2, 0.2, 0.3
+        ],
+        "angles": [
+          5.3, 3.7, 5.1, 3.6, 3.8, 3.3, 3.5, 3.7, 3.4, 3.1, 3.2, 3.8, 3.5, 2.9, 2.9, 3.6, 4.5, 3.3, 3.3, 3.1, 3, 3, 3.1,
+          2.8, 3.5, 4, 2.9, 2.9, 3, 3.2, 3
+        ],
+        "edits": [21.2, 13.7, 13.3, 18.3, 18.9, 11, 11.1, 16.2, 12.4],
+        "lod": [25.3, 14.2, 12]
+      },
+      {
+        "name": "webgpu",
+        "round": 2,
+        "first": 1008.4,
+        "load": 300.8,
+        "parse": 58.7,
+        "full": 167,
+        "draw": 540.6,
+        "install": 16.7,
+        "firstSubmit": 1.5,
+        "firstRead": 91.2,
+        "init": 898.9,
+        "repeat": 125.7,
+        "submit": [
+          0.8, 0.7, 0.8, 0.6, 0.4, 0.3, 0.7, 0.5, 0.6, 0.5, 0.4, 0.4, 0.2, 0.2, 0.3, 0.4, 1.4, 0.4, 0.6, 0.4, 0.4, 0.3,
+          0.2, 0.4, 1.1, 0.4, 0.5, 0.4, 0.4, 0.4, 0.4
+        ],
+        "angles": [
+          5.2, 3.9, 3.8, 3.7, 3.4, 3.5, 3.8, 3.3, 3.4, 4.4, 3.3, 3.3, 3.1, 3.4, 3.5, 3.6, 4.6, 3.6, 3.8, 3.2, 3.1, 3,
+          2.9, 3, 4.4, 3.1, 3.1, 3.1, 3.3, 3.2, 3
+        ],
+        "edits": [23.2, 12.7, 14.9, 18.7, 16.2, 14.2, 10.8, 19.9, 13.7],
+        "lod": [23.4, 13.8, 15.2]
+      },
+      {
+        "name": "baseline",
+        "round": 2,
+        "first": 1006.5,
+        "load": 303.4,
+        "parse": 60.6,
+        "full": 159.9,
+        "draw": 543.2,
+        "install": 14.5,
+        "firstSubmit": 2.1,
+        "firstRead": 80,
+        "init": 909.9,
+        "repeat": 118.4,
+        "submit": [
+          0.8, 0.5, 1.1, 0.7, 0.5, 0.4, 0.5, 0.4, 0.4, 0.3, 0.2, 0.4, 0.4, 0.4, 0.2, 1.2, 0.2, 0.1, 0.5, 0.3, 0.1, 0.3,
+          0.2, 0.2, 0.4, 0.2, 0.4, 0.3, 0.4, 0.3, 0.5
+        ],
+        "angles": [
+          4.7, 3.5, 4.3, 3.7, 3.7, 3.3, 4.2, 3.1, 3, 3.3, 3.5, 3.3, 3.3, 3, 3.1, 4, 3.2, 3.4, 3.5, 3.4, 3.6, 3.1, 3.1,
+          3.1, 3.7, 3.7, 3, 3.1, 2.9, 3.5, 3.5
+        ],
+        "edits": [21, 15.4, 17.8, 13.8, 15, 14, 13.7, 17.9, 16.3],
+        "lod": [28.6, 15.1, 11.6]
+      },
+      {
+        "name": "baseline",
+        "round": 3,
+        "first": 956.8,
+        "load": 284.3,
+        "parse": 58.7,
+        "full": 168.4,
+        "draw": 504.1,
+        "install": 20.3,
+        "firstSubmit": 2.4,
+        "firstRead": 90.8,
+        "init": 843.3,
+        "repeat": 99.5,
+        "submit": [
+          0.8, 0.3, 0.9, 0.7, 0.4, 0.5, 0.5, 0.5, 0.5, 0.2, 0.4, 0.3, 0.4, 0.4, 0.3, 1.7, 0.4, 0.4, 0.6, 0.3, 0.4, 0.4,
+          0.3, 0.3, 0.5, 0.4, 0.3, 0.3, 0.3, 0.3, 0.4
+        ],
+        "angles": [
+          4.8, 4, 3.7, 3.9, 3.3, 3.7, 3.3, 3.5, 3.3, 3, 3.3, 3.4, 3.6, 3.1, 3.4, 4.8, 3.1, 3.4, 3.3, 3.2, 3, 3.1, 3,
+          2.9, 4, 3.2, 3, 3.1, 2.9, 3.1, 3.1
+        ],
+        "edits": [20.9, 13.8, 13.4, 12.9, 16.3, 14.1, 14.6, 20.3, 13.4],
+        "lod": [33, 16.2, 11.6]
+      },
+      {
+        "name": "webgpu",
+        "round": 3,
+        "first": 961.4,
+        "load": 325.8,
+        "parse": 52.9,
+        "full": 158.6,
+        "draw": 477,
+        "install": 14.8,
+        "firstSubmit": 1.6,
+        "firstRead": 92.6,
+        "init": 852.4,
+        "repeat": 102,
+        "submit": [
+          0.7, 0.9, 1.4, 0.4, 0.5, 0.5, 0.7, 0.7, 0.8, 0.3, 0.4, 0.6, 0.6, 0.7, 0.9, 0.6, 1.4, 0.3, 0.7, 0.5, 0.5, 0.4,
+          0.3, 0.2, 0.5, 0.4, 0.3, 0.3, 0.3, 0.6, 0.4
+        ],
+        "angles": [
+          5.3, 4.5, 4.3, 3.7, 3.3, 3.7, 4.2, 3.8, 3.8, 3.7, 3.8, 4.3, 4.3, 5, 5.3, 4.6, 4.6, 4.1, 4.3, 3.9, 3.6, 3.6,
+          3.3, 3.3, 3.6, 3.4, 3.5, 3.3, 3.2, 3.5, 3.1
+        ],
+        "edits": [25.1, 14.2, 13.9, 14.3, 17, 14.9, 16, 16.4, 17.1],
+        "lod": [32.8, 20.9, 12.5]
+      },
+      {
+        "name": "webgpu",
+        "round": 4,
+        "first": 910.2,
+        "load": 324.3,
+        "parse": 54.5,
+        "full": 146.6,
+        "draw": 439.3,
+        "install": 15.8,
+        "firstSubmit": 1.4,
+        "firstRead": 69.6,
+        "init": 823.4,
+        "repeat": 96.7,
+        "submit": [
+          0.7, 0.5, 0.9, 0.6, 0.4, 0.3, 0.3, 0.3, 0.5, 0.5, 0.4, 0.5, 0.2, 0.2, 0.3, 0.2, 1.2, 0.3, 0.5, 0.3, 0.5, 0.3,
+          0.3, 0.4, 0.5, 0.2, 0.2, 0.3, 0.4, 0.4, 0.5
+        ],
+        "angles": [
+          4.6, 3.7, 4.2, 4.2, 3.7, 3.4, 3.5, 3, 3.7, 3.9, 3.9, 3.3, 3.2, 3.1, 3.1, 3.5, 4.2, 3.1, 3.3, 3.5, 3.5, 3.2,
+          3.3, 3.3, 3.8, 2.9, 2.8, 2.9, 2.9, 3.1, 3.4
+        ],
+        "edits": [23.2, 14.1, 12.5, 12.8, 16.3, 10.9, 11, 18.7, 17.1],
+        "lod": [23.4, 16.6, 11.2]
+      },
+      {
+        "name": "baseline",
+        "round": 4,
+        "first": 944,
+        "load": 319.1,
+        "parse": 55.6,
+        "full": 124.2,
+        "draw": 500.7,
+        "install": 19,
+        "firstSubmit": 2.3,
+        "firstRead": 91,
+        "init": 831.7,
+        "repeat": 132.8,
+        "submit": [
+          0.8, 0.7, 1, 0.6, 0.3, 0.4, 0.5, 0.4, 0.5, 0.4, 0.4, 0.3, 0.4, 0.6, 0.2, 1.4, 0.4, 0.4, 0.6, 0.3, 0.3, 0.4,
+          0.4, 0.5, 0.5, 0.4, 0.5, 0.5, 0.3, 0.4, 0.3
+        ],
+        "angles": [
+          4.9, 3.9, 4.1, 4.7, 3.6, 4.2, 3.8, 3.6, 3.4, 3.9, 3.6, 3.5, 3.1, 3.2, 3.6, 4.3, 3.3, 4.2, 3.8, 3.1, 3.4, 3.6,
+          3.6, 3.8, 3.9, 3.6, 3.6, 3.8, 3.4, 3.4, 3.1
+        ],
+        "edits": [23.1, 18.8, 17.3, 17, 19.2, 15.8, 14.7, 20.2, 16.8],
+        "lod": [33.7, 22.3, 19.6]
+      },
+      {
+        "name": "baseline",
+        "round": 5,
+        "first": 898.3,
+        "load": 287.1,
+        "parse": 50.8,
+        "full": 143.3,
+        "draw": 467.9,
+        "install": 16.3,
+        "firstSubmit": 2,
+        "firstRead": 67.5,
+        "init": 812.4,
+        "repeat": 99,
+        "submit": [
+          0.7, 0.5, 0.9, 0.3, 0.4, 0.5, 0.3, 0.4, 0.6, 0.3, 0.2, 0.5, 0.3, 0.4, 0.2, 1.4, 0.2, 0.2, 0.8, 0.1, 0.2, 0.3,
+          0.3, 0.4, 0.5, 0.3, 0.3, 0.1, 0.2, 0.3, 0.2
+        ],
+        "angles": [
+          4.8, 3.9, 4, 3.5, 3.5, 3.3, 3.3, 3.3, 3, 3.1, 3.7, 3.2, 3.1, 3.1, 3.5, 4.3, 3.2, 3, 3.6, 3.3, 3.2, 3.1, 2.9,
+          2.8, 3.7, 3.1, 3.3, 3, 3.4, 3, 3.1
+        ],
+        "edits": [22, 15.6, 12.9, 14.1, 15.3, 11.4, 11.8, 16, 13.2],
+        "lod": [24.9, 12.9, 12.1]
+      },
+      {
+        "name": "webgpu",
+        "round": 5,
+        "first": 1037.4,
+        "load": 353.7,
+        "parse": 61.4,
+        "full": 161,
+        "draw": 522.7,
+        "install": 19.8,
+        "firstSubmit": 2.3,
+        "firstRead": 69.8,
+        "init": 945.5,
+        "repeat": 117.9,
+        "submit": [
+          0.7, 0.7, 1.1, 0.7, 0.7, 0.5, 0.7, 0.7, 0.8, 0.7, 0.5, 0.7, 0.4, 0.6, 0.5, 0.4, 1.6, 0.5, 0.7, 0.4, 0.5, 0.5,
+          0.4, 0.5, 0.8, 0.4, 0.6, 0.7, 0.3, 0.5, 0.4
+        ],
+        "angles": [
+          5.7, 4.3, 4.7, 6.4, 5.3, 4.7, 3.6, 4.3, 5, 5, 4.2, 4.1, 4.1, 3.8, 3.8, 3.9, 5.2, 4.9, 5.1, 4.3, 3.8, 4, 3.6,
+          3.5, 4.6, 4.9, 4.5, 4, 4.3, 4, 3.8
+        ],
+        "edits": [27.6, 16.2, 18.7, 14, 16.6, 11.2, 10.5, 20.4, 14.3],
+        "lod": [29, 14.6, 17.3]
+      },
+      {
+        "name": "webgpu",
+        "round": 6,
+        "first": 1023.9,
+        "load": 402.2,
+        "parse": 70.2,
+        "full": 150.2,
+        "draw": 471.5,
+        "install": 25.6,
+        "firstSubmit": 6.3,
+        "firstRead": 94.1,
+        "init": 897.8,
+        "repeat": 106.5,
+        "submit": [
+          0.6, 0.7, 1.5, 0.5, 0.7, 0.5, 0.5, 0.5, 1, 0.3, 0.3, 1, 1, 0.6, 0.5, 0.4, 1.5, 0.5, 0.8, 0.6, 0.5, 0.6, 0.4,
+          0.4, 0.8, 0.8, 0.3, 0.7, 0.4, 0.4, 0.4
+        ],
+        "angles": [
+          5.7, 5.2, 7.3, 4.5, 4.4, 3.8, 4.4, 4.1, 4.5, 4.2, 3.8, 6.8, 4.9, 3.9, 4.3, 3.7, 4.8, 4.6, 5.4, 5.4, 4.2, 3.8,
+          3.8, 3.6, 4.2, 5.1, 4, 4.2, 3.9, 4.6, 3.9
+        ],
+        "edits": [33.1, 14.5, 15, 15.7, 16.3, 11.8, 13.4, 15.5, 14.9],
+        "lod": [31.6, 16.2, 11.9]
+      },
+      {
+        "name": "baseline",
+        "round": 6,
+        "first": 816,
+        "load": 299.5,
+        "parse": 48.4,
+        "full": 115.3,
+        "draw": 401.2,
+        "install": 16,
+        "firstSubmit": 2,
+        "firstRead": 66.9,
+        "init": 731.1,
+        "repeat": 143.7,
+        "submit": [
+          0.6, 0.7, 0.8, 0.3, 0.4, 0.4, 0.5, 0.3, 0.5, 0.4, 0.5, 0.3, 0.3, 0.4, 0.3, 1.2, 0.2, 0.6, 0.5, 0.3, 0.3, 0.2,
+          0.3, 0.4, 0.4, 0.3, 0.2, 0.4, 0.3, 0.4, 0.3
+        ],
+        "angles": [
+          4.6, 3.6, 3.8, 3.3, 3.3, 3.3, 3.2, 3.6, 4.3, 3.4, 3.2, 3.1, 3.1, 3.3, 3.1, 4.3, 3.9, 4.7, 3.6, 3, 3, 3, 2.8,
+          2.8, 3, 3.1, 3.2, 4.2, 3.6, 3.5, 2.8
+        ],
+        "edits": [21, 13.1, 13.5, 14.2, 14.8, 11.7, 11.7, 14.5, 13.4],
+        "lod": [22.2, 15, 12.1]
+      },
+      {
+        "name": "baseline",
+        "round": 7,
+        "first": 769.9,
+        "load": 248.5,
+        "parse": 43.1,
+        "full": 121.8,
+        "draw": 399.6,
+        "install": 15,
+        "firstSubmit": 2,
+        "firstRead": 69.3,
+        "init": 683.6,
+        "repeat": 113.4,
+        "submit": [
+          0.5, 0.6, 1.4, 0.5, 0.6, 0.4, 0.4, 0.6, 0.5, 0.5, 0.5, 0.5, 0.4, 0.7, 0.2, 1.3, 0.5, 0.6, 0.5, 0.3, 0.3, 0.5,
+          0.5, 0.4, 0.5, 0.6, 0.4, 0.4, 0.7, 0.5, 0.4
+        ],
+        "angles": [
+          5.1, 4.5, 5.4, 4.8, 3.9, 3.7, 4.4, 3.8, 5.3, 4.9, 3.8, 3.7, 3.7, 4.1, 3.3, 4.4, 4.7, 4.4, 3.5, 3.2, 3.6, 4.5,
+          4.2, 4.6, 5.3, 4, 3.4, 6.9, 5.7, 4.9, 4
+        ],
+        "edits": [23.2, 14.8, 15.5, 17.8, 17.5, 16.2, 16, 19.9, 15.9],
+        "lod": [27.6, 18, 12]
+      },
+      {
+        "name": "webgpu",
+        "round": 7,
+        "first": 753.7,
+        "load": 242.5,
+        "parse": 38.9,
+        "full": 123.8,
+        "draw": 387.4,
+        "install": 13.9,
+        "firstSubmit": 1.8,
+        "firstRead": 67.8,
+        "init": 670.2,
+        "repeat": 94.3,
+        "submit": [
+          0.7, 0.5, 1, 0.5, 0.4, 0.5, 0.3, 0.5, 0.6, 0.5, 0.4, 0.3, 0.4, 0.5, 0.4, 0.4, 1.2, 0.3, 0.4, 0.2, 0.5, 0.3,
+          0.3, 0.3, 0.5, 0.5, 0.3, 0.4, 0.3, 0.4, 0.2
+        ],
+        "angles": [
+          5.5, 4.6, 4.1, 3.5, 3.5, 3.2, 3.6, 4.6, 4, 3.5, 3.2, 3.1, 3.1, 3.7, 4.2, 3.7, 4, 3.4, 3, 3.6, 4.1, 3.7, 3.2,
+          3.2, 3.3, 3.4, 3.3, 3.5, 3.7, 3.3, 2.9
+        ],
+        "edits": [21.3, 13, 14.6, 13.7, 14.9, 12.3, 11.5, 16, 12.5],
+        "lod": [27, 13.5, 12]
+      },
+      {
+        "name": "webgpu",
+        "round": 8,
+        "first": 858.1,
+        "load": 250.3,
+        "parse": 44.9,
+        "full": 121.1,
+        "draw": 486.7,
+        "install": 23.7,
+        "firstSubmit": 2.6,
+        "firstRead": 119.5,
+        "init": 712.1,
+        "repeat": 160,
+        "submit": [
+          1.9, 1.2, 1.6, 1.3, 1.2, 0.9, 0.8, 0.7, 0.6, 0.8, 0.6, 0.6, 0.6, 1.3, 0.7, 0.6, 2.1, 0.6, 0.8, 1, 0.5, 0.5,
+          0.7, 0.7, 0.8, 0.7, 0.5, 0.5, 0.7, 0.4, 0.8
+        ],
+        "angles": [
+          10.3, 9.8, 7, 8, 6.6, 6, 6.5, 5, 5.2, 5.7, 8.7, 6.8, 8.1, 7.3, 6.7, 5.9, 8.9, 5.2, 6.3, 6, 5.1, 5.9, 5.6, 4.7,
+          5.2, 4.8, 5, 6.2, 4.7, 4.8, 5.9
+        ],
+        "edits": [31.2, 18.8, 19.6, 21.3, 21.3, 14.2, 14.1, 21.4, 15.9],
+        "lod": [33.3, 22.7, 19.6]
+      },
+      {
+        "name": "baseline",
+        "round": 8,
+        "first": 987.5,
+        "load": 354.5,
+        "parse": 64.7,
+        "full": 158.1,
+        "draw": 474.9,
+        "install": 17.2,
+        "firstSubmit": 2.3,
+        "firstRead": 77.5,
+        "init": 890.3,
+        "repeat": 117,
+        "submit": [
+          0.9, 0.9, 1.6, 0.5, 0.6, 0.4, 0.3, 0.5, 0.7, 0.4, 0.5, 0.3, 0.4, 0.5, 0.6, 1.5, 0.5, 0.3, 0.7, 0.4, 0.4, 0.4,
+          0.3, 0.4, 0.5, 0.4, 0.5, 0.6, 0.5, 0.4, 0.6
+        ],
+        "angles": [
+          5.3, 4.6, 5.7, 3.9, 3.9, 3.3, 3.7, 3.5, 5.5, 5, 3.8, 3.3, 3.1, 3.3, 3.9, 5.2, 3.8, 4.8, 4.6, 3.9, 3.3, 3.5,
+          3.3, 2.9, 3.7, 4.3, 4, 4.1, 3.5, 3.7, 3.7
+        ],
+        "edits": [26, 13.1, 19.3, 19.9, 19.9, 12, 13.5, 18.1, 15.4],
+        "lod": [30.6, 20.4, 15.3]
+      },
+      {
+        "name": "baseline",
+        "round": 9,
+        "first": 966.6,
+        "load": 329,
+        "parse": 60.6,
+        "full": 152,
+        "draw": 485.6,
+        "install": 21.6,
+        "firstSubmit": 2.1,
+        "firstRead": 95.3,
+        "init": 847.5,
+        "repeat": 134.8,
+        "submit": [
+          0.8, 0.9, 1.4, 1, 0.8, 0.5, 0.5, 0.5, 0.4, 0.4, 0.9, 0.4, 0.7, 0.6, 0.6, 1.3, 0.6, 0.5, 0.9, 0.5, 0.6, 0.5,
+          0.4, 0.4, 4.9, 0.5, 0.3, 0.5, 0.4, 0.6, 0.4
+        ],
+        "angles": [
+          6.3, 5.4, 5.7, 6.4, 4.6, 3.8, 3.9, 3.6, 3.9, 5.6, 5.2, 4.8, 4.8, 4.8, 3.7, 4.8, 4.7, 5, 5.4, 4.9, 4.4, 3.8,
+          4.7, 5.4, 15.3, 4.6, 4.1, 4.9, 4.7, 6.2, 5.7
+        ],
+        "edits": [21.3, 17.4, 20.1, 19, 22.2, 15.4, 15.9, 18.4, 15.9],
+        "lod": [33.4, 17.9, 16.8]
+      },
+      {
+        "name": "webgpu",
+        "round": 9,
+        "first": 846.9,
+        "load": 401,
+        "parse": 60.5,
+        "full": 139.2,
+        "draw": 306.7,
+        "install": 18.9,
+        "firstSubmit": 1.7,
+        "firstRead": 96,
+        "init": 730.2,
+        "repeat": 129.6,
+        "submit": [
+          0.8, 0.4, 0.8, 0.3, 0.6, 0.5, 0.4, 0.6, 0.8, 0.5, 0.4, 0.3, 0.5, 0.5, 0.4, 0.7, 1.6, 0.4, 0.6, 0.6, 0.5, 0.3,
+          0.4, 0.3, 0.8, 0.4, 0.3, 0.4, 0.5, 0.5, 0.5
+        ],
+        "angles": [
+          5, 3.8, 4.2, 4, 3.5, 4, 4.6, 6.1, 3.8, 4, 3.2, 3.5, 3.3, 4.1, 4.2, 4.4, 4.6, 3.6, 3.7, 3.6, 3.3, 3.1, 3.3, 4,
+          4.7, 3.3, 3.2, 3.4, 3.5, 3.7, 3.4
+        ],
+        "edits": [25.7, 14.5, 14.7, 16.8, 18.5, 12.6, 13.8, 20.3, 18.8],
+        "lod": [30.8, 22, 17.5]
+      },
+      {
+        "name": "webgpu",
+        "round": 10,
+        "first": 953,
+        "load": 352.5,
+        "parse": 63.4,
+        "full": 154.6,
+        "draw": 445.9,
+        "install": 20.4,
+        "firstSubmit": 2,
+        "firstRead": 83.3,
+        "init": 847.3,
+        "repeat": 130,
+        "submit": [
+          0.8, 0.5, 1.4, 0.7, 0.4, 0.4, 0.5, 0.5, 0.7, 0.6, 0.6, 0.5, 0.3, 0.5, 0.5, 0.5, 1.8, 0.5, 0.8, 0.7, 0.6, 0.4,
+          0.5, 0.6, 0.6, 0.4, 0.3, 0.3, 0.3, 0.4, 0.6
+        ],
+        "angles": [
+          5.3, 3.9, 4.7, 3.8, 3.9, 4.7, 4.8, 3.4, 4.3, 3.9, 3.6, 3.5, 3.6, 4.6, 4.3, 4.7, 6.5, 4.7, 5, 4.5, 4.7, 4.7,
+          4.1, 3.9, 4, 3.7, 3.2, 3.4, 3.7, 4.5, 5.7
+        ],
+        "edits": [24.6, 14.4, 20.5, 20, 21.3, 15.7, 17.4, 21.8, 18.6],
+        "lod": [33.6, 25.9, 16]
+      },
+      {
+        "name": "baseline",
+        "round": 10,
+        "first": 921.5,
+        "load": 273.1,
+        "parse": 63.1,
+        "full": 136.1,
+        "draw": 512.3,
+        "install": 17.3,
+        "firstSubmit": 1.7,
+        "firstRead": 92.3,
+        "init": 810.1,
+        "repeat": 143.4,
+        "submit": [
+          1, 0.5, 0.8, 0.9, 0.5, 0.6, 0.4, 0.5, 0.5, 0.5, 0.4, 0.4, 0.7, 0.8, 0.5, 1.6, 0.5, 0.4, 0.7, 0.6, 0.6, 0.4,
+          0.7, 0.6, 0.8, 0.5, 0.6, 0.5, 0.4, 0.5, 0.3
+        ],
+        "angles": [
+          5.2, 3.4, 5.2, 5.7, 3.9, 4.5, 3.3, 4, 3.6, 3.6, 3.7, 5.1, 4.8, 4.6, 4, 5.2, 4.9, 5.4, 5.8, 4.8, 5.1, 5.6, 5,
+          5.9, 5.9, 5.6, 4.1, 3.6, 3.7, 3.4, 4.2
+        ],
+        "edits": [23.4, 18.3, 21.3, 23.6, 24.8, 15.7, 18.3, 23.7, 18.7],
+        "lod": [34.4, 23.2, 16.9]
+      },
+      {
+        "name": "baseline",
+        "round": 11,
+        "first": 1018.4,
+        "load": 327.7,
+        "parse": 58.3,
+        "full": 158.4,
+        "draw": 532.3,
+        "install": 24.7,
+        "firstSubmit": 2.9,
+        "firstRead": 101,
+        "init": 889.7,
+        "repeat": 124.7,
+        "submit": [
+          0.9, 0.9, 1.5, 0.7, 0.5, 0.8, 0.6, 0.9, 1.3, 0.8, 0.9, 0.5, 0.8, 0.6, 0.5, 1.5, 0.5, 0.5, 0.8, 0.6, 0.4, 0.5,
+          0.4, 0.9, 1.1, 0.5, 0.6, 0.5, 0.4, 0.5, 1
+        ],
+        "angles": [
+          5.8, 5.3, 6.3, 5, 5.7, 5.2, 4.2, 5.1, 6.4, 6, 5.2, 5.6, 5.5, 5.4, 5.1, 6.3, 4.6, 5.2, 4.7, 5.1, 5.2, 4.8, 5.5,
+          6, 5.6, 4.4, 5.2, 5, 4.6, 4.4, 6
+        ],
+        "edits": [22.6, 16.4, 20.1, 17.8, 17.6, 12.1, 13.9, 19.1, 15],
+        "lod": [26.7, 15.1, 17.5]
+      },
+      {
+        "name": "webgpu",
+        "round": 11,
+        "first": 969.5,
+        "load": 305.4,
+        "parse": 60.2,
+        "full": 161.6,
+        "draw": 502.5,
+        "install": 18.3,
+        "firstSubmit": 1.8,
+        "firstRead": 93.2,
+        "init": 856.2,
+        "repeat": 115.2,
+        "submit": [
+          1, 0.4, 1.3, 0.6, 0.5, 0.3, 0.8, 0.7, 0.7, 0.4, 0.3, 0.2, 0.4, 0.4, 0.4, 0.6, 1.8, 0.3, 0.6, 0.4, 0.3, 0.2,
+          0.4, 0.5, 1.1, 0.5, 0.4, 0.4, 0.3, 0.5, 0.4
+        ],
+        "angles": [
+          5.1, 3.5, 4.6, 4.1, 3.5, 4.1, 5.2, 3.8, 4.1, 3.7, 3.7, 3.1, 3.2, 3.1, 3.9, 4.8, 5.4, 4, 3.8, 3.4, 3.3, 3.3,
+          4.8, 5, 4.5, 3.4, 3.3, 3.2, 3, 3.4, 3.2
+        ],
+        "edits": [23.4, 15, 15.5, 18.9, 16.8, 12, 13.2, 21.1, 14.5],
+        "lod": [29.2, 16.8, 11.6]
+      },
+      {
+        "name": "webgpu",
+        "round": 12,
+        "first": 965.6,
+        "load": 334.1,
+        "parse": 60.4,
+        "full": 167.9,
+        "draw": 463.6,
+        "install": 21.2,
+        "firstSubmit": 2.4,
+        "firstRead": 89.7,
+        "init": 852.3,
+        "repeat": 115,
+        "submit": [
+          1.1, 0.4, 1.4, 0.5, 0.7, 0.6, 0.5, 0.5, 0.5, 0.3, 0.3, 0.6, 0.6, 0.6, 0.5, 0.4, 1.2, 0.4, 0.4, 0.3, 0.3, 0.4,
+          0.6, 0.6, 0.7, 0.4, 0.4, 0.5, 0.5, 0.5, 0.8
+        ],
+        "angles": [
+          5.2, 3.8, 4.3, 4, 4.7, 4.6, 4.6, 3.6, 4, 3.7, 3.2, 4.4, 4.2, 4.4, 3.9, 3.2, 4.1, 3.4, 3.5, 3.5, 3.4, 3.9, 4.8,
+          4.3, 4.5, 4.2, 5.5, 5.6, 5.3, 5.1, 4.3
+        ],
+        "edits": [24.2, 14.6, 15.5, 15.6, 15.9, 12.6, 12.2, 16.4, 13.4],
+        "lod": [27.5, 22.3, 20.1]
+      },
+      {
+        "name": "baseline",
+        "round": 12,
+        "first": 1017.7,
+        "load": 353.5,
+        "parse": 61.8,
+        "full": 156.2,
+        "draw": 508,
+        "install": 14.6,
+        "firstSubmit": 2,
+        "firstRead": 88.4,
+        "init": 912.6,
+        "repeat": 120.5,
+        "submit": [
+          0.6, 0.8, 1.2, 0.6, 0.5, 0.5, 0.7, 0.8, 0.4, 0.5, 0.4, 0.5, 0.5, 0.6, 0.6, 1.6, 0.5, 0.5, 0.5, 0.3, 0.6, 0.4,
+          0.6, 0.4, 0.6, 0.4, 0.5, 0.3, 0.4, 1.6, 1
+        ],
+        "angles": [
+          5.7, 4.6, 4.9, 5, 4.6, 4.6, 4.2, 5, 3.5, 3.5, 3.2, 3.6, 3.8, 5.2, 4.9, 5.1, 3.9, 4.3, 3.9, 4, 5.3, 4.4, 4.6,
+          3.8, 4.3, 4.1, 4, 4, 5, 9.1, 7.9
+        ],
+        "edits": [31.5, 23.6, 23, 24.4, 22.1, 22.3, 19.6, 24.8, 18],
+        "lod": [36.5, 15.9, 12.9]
+      },
+      {
+        "name": "baseline",
+        "round": 13,
+        "first": 1015.2,
+        "load": 361.1,
+        "parse": 55.3,
+        "full": 157.7,
+        "draw": 496.4,
+        "install": 19.5,
+        "firstSubmit": 2.6,
+        "firstRead": 76.4,
+        "init": 916.6,
+        "repeat": 135.5,
+        "submit": [
+          0.6, 0.9, 2, 0.7, 0.3, 0.2, 0.4, 0.5, 0.7, 0.4, 0.8, 0.6, 0.5, 0.4, 0.4, 1.4, 0.4, 0.7, 0.6, 0.4, 0.3, 0.5,
+          0.4, 0.5, 0.7, 0.5, 0.6, 0.6, 0.5, 0.6, 0.7
+        ],
+        "angles": [
+          5.1, 5.2, 5.8, 4.1, 3.7, 3.5, 3.8, 4, 3.7, 4.3, 4.8, 4.1, 3.9, 4.1, 4, 4.8, 4.1, 5.4, 4.6, 3.9, 3.6, 3.6, 4,
+          3.9, 4.5, 4.5, 4.8, 6.9, 4.8, 5, 6
+        ],
+        "edits": [23.3, 19.2, 16, 19.1, 20.9, 13.2, 13, 18.1, 13.5],
+        "lod": [26.4, 20.1, 12.7]
+      },
+      {
+        "name": "webgpu",
+        "round": 13,
+        "first": 752.4,
+        "load": 238.6,
+        "parse": 42.6,
+        "full": 125.3,
+        "draw": 388.5,
+        "install": 15.1,
+        "firstSubmit": 1.8,
+        "firstRead": 68.1,
+        "init": 667.4,
+        "repeat": 102.9,
+        "submit": [
+          0.6, 0.5, 0.9, 0.4, 0.5, 0.4, 0.5, 0.6, 0.6, 0.5, 0.5, 0.4, 0.5, 0.6, 0.3, 0.4, 1.4, 0.4, 0.7, 0.3, 0.5, 0.3,
+          0.3, 0.3, 0.5, 0.4, 0.4, 0.3, 0.3, 0.4, 0.5
+        ],
+        "angles": [
+          4.5, 3.1, 3.7, 3.4, 3.7, 3.8, 4.4, 4.1, 4.2, 3.8, 3.7, 4.3, 4.2, 4.1, 3.6, 3.4, 5, 4.1, 4.2, 3.7, 3.6, 3.4, 3,
+          3.3, 4.1, 3.7, 3.4, 3, 2.9, 3.8, 3.6
+        ],
+        "edits": [22.2, 13.4, 14, 14.4, 17.4, 11.7, 12.3, 15.8, 13.4],
+        "lod": [22.8, 14.5, 12.4]
+      }
+    ],
+    "differences": [
+      {
+        "different": 0,
+        "large": 0,
+        "maxDelta": 0,
+        "mae": 0
+      },
+      {
+        "different": 0,
+        "large": 0,
+        "maxDelta": 0,
+        "mae": 0
+      },
+      {
+        "different": 0,
+        "large": 0,
+        "maxDelta": 0,
+        "mae": 0
+      },
+      {
+        "different": 0,
+        "large": 0,
+        "maxDelta": 0,
+        "mae": 0
+      }
+    ]
+  }
+}

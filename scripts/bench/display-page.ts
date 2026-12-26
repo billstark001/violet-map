@@ -127,7 +127,29 @@ const servers = sites.map(({ name, root }) => {
   return { name, server: serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch }) };
 });
 
-type Probe = { canvasMs?: number; firstFullMs?: number; readyMs?: number; presentedMs?: number; adapter?: string };
+type Probe = {
+  canvasMs?: number;
+  firstFullMs?: number;
+  readyMs?: number;
+  presentedMs?: number;
+  wasmStartMs?: number;
+  wasmMs?: number;
+  adapter?: string;
+  adapterStartMs?: number;
+  adapterMs?: number;
+  deviceStartMs?: number;
+  deviceMs?: number;
+  pipelineCount?: number;
+  pipelineSyncMs?: number;
+  validationStartMs?: number;
+  validationMs?: number;
+  firstSubmitMs?: number;
+  firstTerrainSubmitMs?: number;
+  firstTerrainDoneMs?: number;
+  settledMs?: number;
+  workerInitMs?: number;
+  firstMeshMs?: number;
+};
 
 declare global {
   interface Window {
@@ -137,14 +159,108 @@ declare global {
 
 function observe() {
   const state: Probe = (window.terrainProbe = {});
+  let waitForTerrain: (() => Promise<void>) | undefined;
+  function settle() {
+    if (!waitForTerrain || !state.presentedMs) return;
+    void waitForTerrain().then(() => {
+      state.settledMs = performance.now();
+    });
+  }
+  const post = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (data, ...args) {
+    if (data?.type === 'init') {
+      state.workerInitMs ??= performance.now();
+      const received = ({ data }: MessageEvent) => {
+        if (data?.type !== 'meshResult' && data?.type !== 'lodResult') return;
+        state.firstMeshMs ??= performance.now();
+        this.removeEventListener('message', received);
+      };
+      this.addEventListener('message', received);
+    }
+    Reflect.apply(post, this, [data, ...args]);
+  };
+  // This runs in the page, not in its mesh workers. The streaming call may
+  // overlap the response body download. Keep the resource timings separately.
+  const instantiate = WebAssembly.instantiateStreaming;
+  if (instantiate) {
+    WebAssembly.instantiateStreaming = async (...args) => {
+      const start = (state.wasmStartMs = performance.now());
+      const result = await instantiate(...args);
+      state.wasmMs = performance.now() - start;
+      return result;
+    };
+  }
   // Record the actual adapter without creating a separate GPU context.
   if (navigator.gpu) {
     const request = navigator.gpu.requestAdapter.bind(navigator.gpu);
     navigator.gpu.requestAdapter = async (options) => {
-      const adapter = await request(options),
-        i = adapter?.info;
+      const start = (state.adapterStartMs = performance.now());
+      const adapter = await request(options);
+      state.adapterMs = performance.now() - start;
+      const i = adapter?.info;
       if (i) state.adapter = [i.vendor, i.architecture, i.device, i.description].join(' ').trim();
       return adapter;
+    };
+    const { requestDevice } = GPUAdapter.prototype;
+    GPUAdapter.prototype.requestDevice = async function (options) {
+      const start = (state.deviceStartMs = performance.now());
+      const device = await requestDevice.call(this, options);
+      state.deviceMs = performance.now() - start;
+      return device;
+    };
+
+    // createRenderPipeline returns before validation in the GPU process.
+    // MapGpu opens a single validation scope around the initial pipelines.
+    const { createRenderPipeline, popErrorScope } = GPUDevice.prototype;
+    const terrain = new WeakSet<GPURenderPipeline>();
+    GPUDevice.prototype.createRenderPipeline = function (descriptor) {
+      const start = performance.now();
+      const pipeline = createRenderPipeline.call(this, descriptor);
+      state.pipelineSyncMs = (state.pipelineSyncMs ?? 0) + (performance.now() - start);
+      state.pipelineCount = (state.pipelineCount ?? 0) + 1;
+      // The top-map shares the vertex shader but has a non-zero depth bias.
+      if (descriptor.vertex.entryPoint === 'vs_scene' && !descriptor.depthStencil?.depthBias) terrain.add(pipeline);
+      return pipeline;
+    };
+    GPUDevice.prototype.popErrorScope = async function () {
+      GPUDevice.prototype.popErrorScope = popErrorScope;
+      const start = (state.validationStartMs = performance.now());
+      const error = await popErrorScope.call(this);
+      state.validationMs = performance.now() - start;
+      return error;
+    };
+
+    // MapGpu encodes and submits one frame synchronously. Skip atlas mipmaps,
+    // sky-only frames and overlays. Stop intercepting draws after the first hit.
+    const pass = GPURenderPassEncoder.prototype;
+    const { setPipeline, drawIndexed } = pass;
+    const { submit } = GPUQueue.prototype;
+    let terrainPass: GPURenderPassEncoder | undefined;
+    let drewTerrain = false;
+    pass.setPipeline = function (pipeline) {
+      setPipeline.call(this, pipeline);
+      terrainPass = terrain.has(pipeline) ? this : undefined;
+    };
+    pass.drawIndexed = function (...args) {
+      drawIndexed.call(this, ...args);
+      if (this === terrainPass && args[0] && args[1] !== 0) {
+        drewTerrain = true;
+        pass.setPipeline = setPipeline;
+        pass.drawIndexed = drawIndexed;
+      }
+    };
+    GPUQueue.prototype.submit = function (buffers) {
+      submit.call(this, buffers);
+      state.firstSubmitMs ??= performance.now();
+      if (drewTerrain) {
+        waitForTerrain = () => this.onSubmittedWorkDone();
+        state.firstTerrainSubmitMs = performance.now();
+        void waitForTerrain().then(() => {
+          state.firstTerrainDoneMs = performance.now();
+        });
+        GPUQueue.prototype.submit = submit;
+        settle();
+      }
     };
   }
   const complete = () => {
@@ -170,6 +286,7 @@ function observe() {
         pending = false;
         if (!complete()) return;
         state.presentedMs = performance.now();
+        settle();
         observer.disconnect();
       }),
     );
@@ -198,12 +315,26 @@ async function measure({ name, server }: (typeof servers)[number], round: number
     await page.goto((await serverOrigin(server)) + url, { waitUntil: 'commit' });
     await page
       .waitForFunction(
-        () => window.terrainProbe.presentedMs || document.querySelector('[role=alert]')?.textContent,
+        () => {
+          const probe = window.terrainProbe;
+          return (
+            (probe.presentedMs && (probe.deviceMs === undefined || (probe.firstTerrainDoneMs && probe.settledMs))) ||
+            document.querySelector('[role=alert]')?.textContent
+          );
+        },
         null,
         { timeout: 90000 },
       )
       .catch((e) => errors.push(String(e)));
-    const probe = await page.evaluate(() => ({ ...window.terrainProbe, ui: document.body.innerText }));
+    const probe = await page.evaluate(() => {
+      const wasm = performance.getEntriesByType('resource').find((entry) => entry.name.endsWith('.wasm'));
+      return {
+        ...window.terrainProbe,
+        wasmFetchStartMs: wasm?.startTime,
+        wasmResponseEndMs: wasm && wasm.startTime + wasm.duration,
+        ui: document.body.innerText,
+      };
+    });
     const cdp = await browser.newBrowserCDPSession();
     const { gpu: info } = await cdp.send('SystemInfo.getInfo');
     const glRenderer = (info.auxAttributes as { glRenderer?: string })?.glRenderer;
@@ -233,6 +364,8 @@ try {
   for (let round = 1 - warmups; round <= runs; round++) {
     for (const site of round % 2 ? servers : [...servers].reverse()) await measure(site, round);
   }
+  const adapters = new Set(samples.map((s) => s.adapter).filter(Boolean));
+  assert(adapters.size <= 1, 'WebGPU adapter changed between runs');
 } finally {
   await Promise.all(servers.map(({ server }) => closeServer(server)));
   await services.close();
@@ -254,7 +387,23 @@ try {
     mca,
     jarHash,
     timing:
-      'Navigation to Full 16/16, queue, active, retries and errors zero, then two RAF callbacks. UI reports throttled. No GPU fence. Warmups have round <= 0.',
+      'presentedMs measures navigation to Full 16/16, queue, active, retries and errors zero, then two RAF callbacks. UI reports throttled. Warmups have round <= 0.',
+    stages: {
+      clock: 'Milliseconds since navigation. Durations below overlap and must not be added.',
+      wasmMs: 'Main-thread instantiateStreaming duration, including any remaining response transfer.',
+      adapterMs: 'requestAdapter duration.',
+      deviceMs: 'requestDevice duration.',
+      pipelineSyncMs: 'Sum of synchronous createRenderPipeline calls through page readiness, excluding deferred work.',
+      validationMs: 'First popErrorScope duration, including queued GPU-process work.',
+      firstSubmitMs: 'First queue.submit return, including non-terrain work.',
+      firstTerrainSubmitMs:
+        'First queue.submit return after an indexed terrain draw, including LOD, excluding top-map.',
+      firstTerrainDoneMs: 'First terrain submission onSubmittedWorkDone callback, before or after the UI report.',
+      settledMs:
+        'GPU queue completion callback for work submitted through presentedMs or first terrain, whichever is later.',
+      workerInitMs: 'First init message to a terrain worker, before structured cloning.',
+      firstMeshMs: 'First full or LOD mesh response delivered to the page.',
+    },
     summary,
     samples,
   };

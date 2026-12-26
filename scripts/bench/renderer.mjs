@@ -17,6 +17,7 @@ const { values } = parseArgs({
     fixture: { type: 'string' },
     region: { type: 'string' },
     baseline: { type: 'string' },
+    'baseline-worker': { type: 'boolean' },
     vendor: { type: 'string' },
     cold: { type: 'boolean' },
     high: { type: 'boolean' },
@@ -31,6 +32,8 @@ const { dimension, fixture, out } = values;
 
 assert(dimension && fixture, 'provide --dimension <directory containing region/> --fixture <native --prepare output>');
 
+assert(!values['baseline-worker'] || values.baseline, '--baseline-worker requires --baseline <checkout>');
+
 const runs = Number(values.runs);
 const turns = Number(values.turns);
 
@@ -43,21 +46,6 @@ await fs.mkdir(out, { recursive: true });
 const web = path.resolve('packages/web');
 const vite = createRequire(path.join(web, 'package.json')).resolve('vite');
 const { build } = await import(pathToFileURL(vite));
-const bundle = await build({
-  root: web,
-  configFile: false,
-  logLevel: 'error',
-  build: {
-    target: 'esnext',
-    write: false,
-    assetsInlineLimit: 0,
-    rolldownOptions: {
-      input: path.join(web, 'test/renderer-bench.js'),
-      preserveEntrySignatures: 'strict',
-      output: { entryFileNames: 'bench.js' },
-    },
-  },
-});
 const files = new Map();
 
 const serve = (key, type, body) => files.set(key, { type, body });
@@ -66,43 +54,64 @@ serve('/favicon.ico', 'image/x-icon', '');
 
 serve('/', 'text/html', '<!doctype html><title>Renderer benchmark</title>');
 
-for (const file of [bundle].flat()[0].output) {
-  if (file.type === 'chunk') serve('/' + file.fileName, 'text/javascript', file.code);
-  else if (file.fileName.endsWith('.wasm')) serve('/' + file.fileName, 'application/wasm', file.source);
+// Production worker URLs are content-hashed, with absolute /assets/ WASM
+// references. Never silently replace another checkout's bytes at the same URL.
+async function productionWorker(root) {
+  const assets = path.join(root, 'dist/assets');
+  const names = await fs.readdir(assets);
+  const worker = names.find((n) => /^meshWorker-.*\.js$/.test(n));
+  assert(worker, 'build @violet-map/web before benchmarking ' + root);
+  for (const name of names.filter((n) => n === worker || n.endsWith('.wasm'))) {
+    const url = '/assets/' + name;
+    const body = await fs.readFile(path.join(assets, name));
+    if (files.has(url)) assert(files.get(url).body.equals(body), 'conflicting worker asset: ' + url);
+    else serve(url, name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript', body);
+  }
+  return '/assets/' + worker;
 }
 
-// An optional external checkout supplies only the display benchmark. Both
-// versions use this checkout's production Worker and the same input blobs.
-const variants = { webgpu: '/bench.js' };
-
-if (values.baseline) {
-  const root = path.resolve(values.baseline, 'packages/web');
-  const old = await build({
+// Both entries use the same app build. Vite library mode would inline the
+// baseline WASM, moving its transfer outside the measured interval.
+async function variant(root, base, sharedWorker) {
+  const bundle = await build({
     root,
+    base,
     configFile: false,
     logLevel: 'error',
     build: {
       target: 'esnext',
       write: false,
-      lib: { entry: 'test/renderer-bench.js', formats: ['es'], fileName: () => 'baseline.js' },
+      assetsInlineLimit: 0,
+      rolldownOptions: {
+        input: path.join(root, 'test/renderer-bench.js'),
+        preserveEntrySignatures: 'strict',
+        output: { entryFileNames: 'bench.js' },
+      },
     },
   });
-  const js = [old].flat()[0].output.find((f) => f.isEntry);
-  serve('/baseline.js', 'text/javascript', js.code);
-  variants.baseline = '/baseline.js';
+  let displayWasm;
+  for (const file of [bundle].flat()[0].output) {
+    const url = base + file.fileName;
+    if (file.type === 'chunk') serve(url, 'text/javascript', file.code);
+    else if (file.fileName.endsWith('.wasm')) {
+      const production = await fs.readFile(path.join(root, 'dist', file.fileName));
+      assert(production.equals(file.source), 'display WASM differs from production: ' + root);
+      serve(url, 'application/wasm', file.source);
+      displayWasm = url;
+    }
+  }
+  return { entry: base + 'bench.js', displayWasm, worker: sharedWorker ?? (await productionWorker(root)) };
 }
 
-const assets = path.join(web, 'dist/assets');
-const names = await fs.readdir(assets);
-const worker = names.find((n) => /^meshWorker-.*\.js$/.test(n));
+const variants = { webgpu: await variant(web, '/webgpu/') };
 
-assert(worker, 'build @violet-map/web before benchmarking');
+assert(variants.webgpu.displayWasm, 'missing WebGPU display WASM');
 
-for (const name of names.filter((n) => n === worker || n.endsWith('.wasm')))
-  serve(
-    '/assets/' + name,
-    name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript',
-    await fs.readFile(path.join(assets, name)),
+if (values.baseline)
+  variants.baseline = await variant(
+    path.resolve(values.baseline, 'packages/web'),
+    '/baseline/',
+    values['baseline-worker'] ? undefined : variants.webgpu.worker,
   );
 
 const doc = JSON.parse(await fs.readFile(path.join(fixture, 'scene.json'), 'utf8'));
@@ -230,6 +239,7 @@ try {
     const order = Object.keys(variants);
     if (i % 2) order.reverse();
     for (const name of order) {
+      const { worker, entry, displayWasm } = variants[name];
       if (values.cold && results.length) {
         await browser.close();
         browser = await launch();
@@ -240,7 +250,7 @@ try {
         console.error(e.message);
         errors.push(e.message);
       });
-      if (name === 'webgpu')
+      if (displayWasm)
         await page.addInitScript(() => {
           const original = GPUAdapter.prototype.requestDevice;
           GPUAdapter.prototype.requestDevice = async function (...args) {
@@ -270,14 +280,19 @@ try {
             new Promise((_, reject) => setTimeout(() => reject(Error('renderer timeout')), 30000)),
           ]);
         },
-        ['/assets/' + worker, i === 0, turns, !!values.high, !!values.atomic, !!values.mipmaps, variants[name]],
+        [worker, i === 0, turns, !!values.high, !!values.atomic, !!values.mipmaps, entry],
       );
+      if (i === 0) assert.equal(screenshots.length, 4, 'missing comparison frames');
       for (const [index, png] of screenshots.entries())
         await fs.writeFile(path.join(out, name + index + '.png'), Buffer.from(png, 'base64'));
       data.adapter = await page.evaluate(() => window.actualAdapter);
       await page.close();
       assert.deepEqual(errors, [], 'GPU or page failure');
-      if (name === 'webgpu') assert.ok(data.status.triangles > 0, 'empty frame');
+      if (displayWasm) {
+        assert.ok(data.adapter, 'missing WebGPU adapter for ' + name);
+        if (results.length) assert.deepEqual(data.adapter, results[0].adapter, 'WebGPU adapter changed');
+        assert.ok(data.status.triangles > 0, 'empty frame for ' + name);
+      }
       if (values.vendor)
         assert.ok(
           (data.adapter?.vendor || data.gpu).toLowerCase().includes(values.vendor.toLowerCase()),
@@ -307,17 +322,25 @@ try {
           .map((name) => path.join(out, name + i + '.png'))
           .map((file) => sharp(file).removeAlpha().raw().toBuffer()),
       );
+      assert.equal(a.length, b.length, 'comparison frame sizes differ');
+      for (const frame of [a, b])
+        assert(
+          frame.some((v, j) => v !== frame[j % 3]),
+          'uniform comparison frame ' + i,
+        );
       let sum = 0,
         different = 0,
+        maxDelta = 0,
         large = 0;
       for (let j = 0; j < a.length; j += 3) {
         const diffs = [0, 1, 2].map((c) => Math.abs(a[j + c] - b[j + c]));
         const max = Math.max(...diffs);
+        maxDelta = Math.max(maxDelta, max);
         sum += diffs[0] + diffs[1] + diffs[2];
         if (max) different++;
         if (max > 8) large++;
       }
-      differences.push({ different, large, mae: sum / a.length });
+      differences.push({ different, large, maxDelta, mae: sum / a.length });
     }
   console.log(differences);
 
@@ -327,6 +350,8 @@ try {
       {
         chrome: browser.version(),
         coldBrowser: !!values.cold,
+        baselineWorker: !!values['baseline-worker'],
+        variants,
         mipmaps: !!values.mipmaps,
         origin,
         size,
@@ -338,6 +363,8 @@ try {
     ) + '\n',
   );
   if (values.baseline) {
+    for (const key of ['full', 'lod1', 'lod2', 'lod4', 'lod8'])
+      assert.match(results[0].checks[key], /^[0-9a-f]{64}$/, 'missing mesh digest: ' + key);
     assert.deepEqual(results[0].checks, results[1].checks, 'full-detail or LOD mesh changed');
     console.log('Verified full mesh and LOD equivalence');
   }
