@@ -1,4 +1,4 @@
-//! The five offscreen passes. Only bind resources read by the current pass:
+//! The five rendering passes. Only bind resources read by the current pass:
 //! in particular a depth/bin attachment cannot also be sampled while writing it.
 use violet_core::world::Vertex;
 use wgpu::*;
@@ -9,23 +9,28 @@ pub enum Stage {
     Bounds,
     Bins,
     Color,
-    Composite,
+    // Only the final pass has a per-frame destination (e.g. a canvas).
+    Composite(TextureFormat),
 }
 
 impl Stage {
+    pub fn fullscreen(self) -> bool {
+        matches!(self, Self::Composite(_))
+    }
+
     fn entry(self) -> &'static str {
         match self {
             Self::Opaque => "fs_opaque",
             Self::Bounds => "fs_bounds",
             Self::Bins => "fs_bins",
             Self::Color => "fs_color",
-            Self::Composite => "fs_composite",
+            Self::Composite(_) => "fs_composite",
         }
     }
 
     fn blending(self) -> Option<BlendState> {
         let operation = match self {
-            Self::Opaque | Self::Composite => return None,
+            Self::Opaque | Self::Composite(_) => return None,
             Self::Bounds => BlendOperation::Max,
             Self::Bins | Self::Color => BlendOperation::Add,
         };
@@ -78,7 +83,7 @@ impl Pass {
         depth: Option<TextureView>,
     ) -> Self {
         let label = Some(stage.entry());
-        let fullscreen = stage == Stage::Composite;
+        let fullscreen = stage.fullscreen();
         let mut layout_entries = Vec::new();
         if !fullscreen {
             layout_entries.push(BindGroupLayoutEntry {
@@ -129,11 +134,17 @@ impl Pass {
             bind_group_layouts: &[Some(&group_layout)],
             ..Default::default()
         });
+        let destination = match stage {
+            Stage::Composite(format) => Some(format),
+            _ => None,
+        };
         let formats = outputs
             .iter()
-            .map(|target| {
+            .map(|target| target.texture().format())
+            .chain(destination)
+            .map(|format| {
                 Some(ColorTargetState {
-                    format: target.texture().format(),
+                    format,
                     blend: stage.blending(),
                     write_mask: ColorWrites::ALL,
                 })
@@ -207,7 +218,7 @@ impl Pass {
         atlas: &TextureView,
     ) -> BindGroup {
         let mut entries = Vec::with_capacity(self.inputs.len() + 3);
-        if self.stage != Stage::Composite {
+        if !self.stage.fullscreen() {
             entries.extend([
                 BindGroupEntry {
                     binding: 0,
@@ -234,9 +245,18 @@ impl Pass {
         })
     }
 
-    pub fn begin<'a>(&self, encoder: &'a mut CommandEncoder, group: &BindGroup) -> RenderPass<'a> {
-        let colors = self
-            .targets
+    pub fn begin<'a>(
+        &self,
+        encoder: &'a mut CommandEncoder,
+        group: &BindGroup,
+        destination: &TextureView,
+    ) -> RenderPass<'a> {
+        let targets = if self.stage.fullscreen() {
+            std::slice::from_ref(destination)
+        } else {
+            &self.targets
+        };
+        let colors = targets
             .iter()
             .map(|view| {
                 Some(RenderPassColorAttachment {

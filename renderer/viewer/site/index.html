@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#10131c" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./style.css" />
+    <title>Violet · 建筑工作台</title>
+  </head>
+  <body data-state="loading">
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="cube" viewBox="0 0 24 24">
+        <path d="M12 2 3 7v10l9 5 9-5V7L12 2Zm0 10L3 7m9 5 9-5m-9 5v10" />
+      </symbol>
+      <symbol id="folder" viewBox="0 0 24 24">
+        <path
+          d="M3 18V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v1M3 19l2.4-8H22l-2.2 7.6a2 2 0 0 1-2 1.4H5a2 2 0 0 1-2-1Z"
+        />
+      </symbol>
+      <symbol id="camera" viewBox="0 0 24 24">
+        <path d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z" />
+        <circle cx="12" cy="13" r="4" />
+      </symbol>
+      <symbol id="restore" viewBox="0 0 24 24">
+        <path d="M3 4v6h6M3 10a9 9 0 1 1 1 7" />
+      </symbol>
+      <symbol id="sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4.5" />
+        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" />
+      </symbol>
+      <symbol id="terminal" viewBox="0 0 24 24">
+        <path d="m4 6 6 6-6 6m9 0h7" />
+      </symbol>
+      <symbol id="back" viewBox="0 0 24 24">
+        <path d="m9 4-6 6 6 6m-6-6h11a7 7 0 0 1 7 7v2" />
+      </symbol>
+      <symbol id="sphere-icon" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <ellipse cx="12" cy="12" rx="4.3" ry="9" />
+        <path d="M3 12c4 3 14 3 18 0" />
+      </symbol>
+      <symbol id="palette-icon" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="7" height="7" rx="1" />
+        <rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" />
+        <rect x="14" y="14" width="7" height="7" rx="1" />
+      </symbol>
+      <symbol id="play-icon" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor" /></symbol>
+      <symbol id="pause-icon" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4" /></symbol>
+      <symbol id="orbit" viewBox="0 0 24 24">
+        <path d="m10 5 2-2 2 2M12 3v18m-2-2 2 2 2-2M4 9a9 4 0 1 0 16 0M3 7v4h4" />
+      </symbol>
+      <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="lock" viewBox="0 0 24 24">
+        <rect x="5" y="10" width="14" height="11" rx="2" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="brand">
+        <svg width="32" height="34" viewBox="0 0 32 34" aria-hidden="true">
+          <path d="m2 7 7 4v8l7 4 7-4v-8l7-4v16l-14 8-14-8Z" fill="#ad96ff" />
+          <path d="m16 23 7-4v-8l7-4v16l-14 8Z" fill="#8166dd" />
+          <path d="m16 2 7 4-7 4-7-4Z" fill="#ede5ff" />
+          <path d="m9 6 7 4v8l-7-4Z" fill="#c8b6ff" />
+          <path d="m16 10 7-4v8l-7 4Z" fill="#9b81f5" />
+        </svg>
+        <strong>Violet</strong>
+        <span>建筑工作台</span>
+      </div>
+      <div class="actions">
+        <button id="sample" class="quiet" hidden>内置模型</button>
+        <input id="files" type="file" accept=".json,.bin,.png" multiple hidden />
+        <button id="open" disabled title="同时选择 scene.json、cells.bin 和 atlas.png">
+          <svg><use href="#folder" /></svg>打开快照
+        </button>
+        <button id="capture" class="primary" disabled>
+          <svg><use href="#camera" /></svg>导出 PNG
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="studio" aria-label="三维预览">
+        <div class="toolbar">
+          <h1>
+            <svg><use href="#cube" /></svg><span id="scene-title">内置模型</span>
+          </h1>
+          <span id="size" class="mono"></span>
+          <button id="reset" class="quiet" disabled title="恢复初始角度和缩放">
+            <svg><use href="#restore" /></svg>重置视角
+          </button>
+        </div>
+        <div class="viewport">
+          <div class="frame">
+            <canvas
+              id="canvas"
+              width="960"
+              height="720"
+              tabindex="0"
+              aria-label="建筑预览。拖动或使用方向键旋转，滚轮或加减键缩放，Home 键重置视角。"
+            ></canvas>
+          </div>
+          <div id="overlay" role="status">
+            <span class="spinner"></span>
+            <strong id="loading-title">正在启动 WebGPU</strong>
+            <span id="loading-detail"></span>
+          </div>
+        </div>
+        <div class="tools">
+          <span class="hint"
+            ><svg><use href="#orbit" /></svg>拖动旋转<span class="separator"></span>滚轮缩放</span
+          >
+          <div class="zoom">
+            <button id="zoom-out" class="icon" disabled title="缩小" aria-label="缩小">
+              <svg><use href="#minus" /></svg>
+            </button>
+            <output id="zoom">100%</output>
+            <button id="zoom-in" class="icon" disabled title="放大" aria-label="放大">
+              <svg><use href="#plus" /></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <aside aria-label="场景控制">
+        <section class="lighting">
+          <div class="heading">
+            <h2>
+              <svg><use href="#sun" /></svg>光照与时间
+            </h2>
+            <button class="icon" id="reset-light" disabled title="重置光照和时间" aria-label="重置光照和时间">
+              <svg><use href="#restore" /></svg>
+            </button>
+          </div>
+          <label class="control"
+            >环境亮度
+            <output id="ambient-value" for="ambient">8%</output>
+            <input id="ambient" type="range" min="0" max="1" step="0.01" value="0.08" disabled />
+          </label>
+          <label class="control"
+            >天光强度
+            <output id="sky-value" for="sky">100%</output>
+            <input id="sky" type="range" min="0" max="1" step="0.01" value="1" disabled />
+          </label>
+          <div class="timeline">
+            <label class="control"
+              >纹理动画
+              <output id="tick-value" for="tick">0 tick</output>
+              <input id="tick" type="range" min="0" max="240" step="1" value="0" disabled />
+            </label>
+            <button id="play" class="icon" disabled title="播放动画" aria-label="播放动画">
+              <svg><use href="#play-icon" /></svg>
+            </button>
+          </div>
+        </section>
+
+        <section class="editor">
+          <div class="heading">
+            <h2>
+              <svg><use href="#terminal" /></svg>编辑命令
+            </h2>
+            <div>
+              <button id="undo" class="icon" title="撤销" aria-label="撤销" disabled>
+                <svg><use href="#back" /></svg>
+              </button>
+              <button id="redo" class="icon" title="重做" aria-label="重做" disabled>
+                <svg><use href="#back" /></svg>
+              </button>
+            </div>
+          </div>
+          <div class="presets" aria-label="命令模板">
+            <button id="fill" disabled title="插入长方体填充模板">
+              <svg><use href="#cube" /></svg>填充
+            </button>
+            <button id="sphere" disabled title="插入球体模板">
+              <svg><use href="#sphere-icon" /></svg>球体
+            </button>
+            <button id="palette" disabled>
+              <svg><use href="#palette-icon" /></svg>方块表
+            </button>
+          </div>
+          <label id="bounds" for="command" class="mono">坐标范围</label>
+          <textarea
+            id="command"
+            aria-label="JSON 编辑命令"
+            rows="6"
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+            disabled
+          ></textarea>
+          <button id="run" class="primary" disabled>
+            <svg><use href="#play-icon" /></svg>执行命令<kbd>Ctrl ↵</kbd>
+          </button>
+          <div id="result" role="status" aria-live="polite"></div>
+        </section>
+      </aside>
+    </main>
+
+    <footer>
+      <span id="engine"><i></i>WebGPU</span>
+      <span id="stats" class="mono"></span>
+      <span class="local"
+        ><svg><use href="#lock" /></svg>快照仅在本机处理</span
+      >
+    </footer>
+
+    <dialog id="palette-dialog" aria-labelledby="palette-title">
+      <div class="heading">
+        <h2 id="palette-title">
+          <svg><use href="#palette-icon" /></svg>方块表
+        </h2>
+        <button id="close-palette" class="icon" title="关闭" aria-label="关闭">
+          <svg><use href="#close" /></svg>
+        </button>
+      </div>
+      <input id="filter" type="search" placeholder="搜索方块名称或编号" aria-label="搜索方块名称或编号" />
+      <p>选择方块，将编号写入命令的 <code>state</code> 字段。</p>
+      <div id="states"></div>
+    </dialog>
+    <script type="module" src="./viewer.js"></script>
+  </body>
+</html>

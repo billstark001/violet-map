@@ -1,8 +1,21 @@
 # Violet Renderer
 
-Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直接出 PNG，也可以常驻，按 JSON 命令切换建筑、编辑和换机位。构建和运行都无需 Node、npm、浏览器、Java 运行时或地图服务。源码构建使用本仓库的声明式配置，运行时可单独分发可执行文件。
+Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直接出 PNG，也可以常驻，按 JSON 命令切换建筑、编辑和换机位。原生程序的构建和运行都无需 Node、npm、浏览器、Java 运行时或地图服务。源码构建使用本仓库的声明式配置，运行时可单独分发可执行文件。
 
-[Vulkan 启动与常驻切换实测](bench/resident.md) · [直接读档耗时、剔除与兼容性](bench/native.md) · [原 JS 和 Rust 画面对照](bench/real-world.md) · [基准方法](bench/README.md)
+[工作区拆分与浏览器实测](bench/workspace.md) · [Vulkan 启动与常驻切换实测](bench/resident.md) · [直接读档耗时、剔除与兼容性](bench/native.md) · [原 JS 和 Rust 画面对照](bench/real-world.md) · [基准方法](bench/README.md)
+
+## 组件
+
+此目录是可单独复制、构建和测试的 Cargo workspace。Cargo 默认构建核心、GPU 和原生 CLI。
+
+| 目录         | 作用                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| `core`       | 原生和 WASM 共用区块、资源、光照、模型、网格、LOD、顶面采样与画笔，无图形依赖                     |
+| `data`       | 方块、群系、维度、注册模型与网格契约。原生程序构建时内嵌数据，地图从 `@violet-renderer/data` 读取 |
+| `gpu`        | 原生离屏和浏览器画布共用 wgpu 管线与 WGSL                                                         |
+| `cli`        | 进程协议、设备选择、常驻缓存、PNG 和性能驱动                                                      |
+| `web`、`npm` | 面向 Worker 和 Node 的 CPU 绑定，包名 `@violet-renderer/wasm`，不包含 GPU 后端                    |
+| `viewer`     | 可独立部署的 WebGPU 查看器和命令面板                                                              |
 
 ## 从存档出图
 
@@ -29,6 +42,22 @@ $raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.
 
 Windows x64 上用 `--gpu intel` 或 `--gpu nvidia` 显式选卡时，CLI 默认尝试限制 Vulkan 驱动发现范围，Intel 路径还会排除 NVIDIA 的 Optimus 与 Present 隐式层。已有 `VK_*` 环境配置、自动选卡、按名称片段选择或指定 `--system-vulkan` 时保留系统发现流程。适配器或设备打开失败也会恢复系统流程并重试。只调整本进程初始化阶段，不修改系统注册表或驱动。详见[适用条件](bench/resident.md)。
 
+## 查看与编辑
+
+在本目录执行以下命令构建独立网页。第一次需要安装 Rust 的 WASM 目标和匹配版本的绑定工具。也可以在地图根目录使用 `pnpm build:viewer` 完成编译与绑定。
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
+cargo build --locked --profile wasm -p violet-viewer --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir viewer/site/generated --out-name viewer target/wasm32-unknown-unknown/wasm/violet_viewer.wasm
+python -m http.server 9036 --bind 127.0.0.1 --directory viewer/site
+```
+
+打开 <http://127.0.0.1:9036/>，可直接试用内置模型，也可多选同一个 `--prepare` 快照的 `scene.json`、`cells.bin`、`atlas.png`。文件在本机读取。拖动旋转，滚轮缩放，通过[画笔命令](cli/brushes.md)填充、挖球、批量操作或撤销，PNG 可直接下载。命令只使用当前场景调色板。编辑留在内存，切换模型会清空历史。原生 CLI 能同时保留多个场景及其编辑。
+
+画布固定 960 × 720，须在 HTTPS 或 localhost 的 WebGPU 浏览器上使用，设备须支持 `float32-blendable`、四个颜色附件和每采样至少 32 字节的颜色输出。初始化失败会直接报告原因。地图的流式 WebGL 显示不要求 WebGPU。
+
 ## 在常驻进程中切换建筑
 
 运行 `& $exe @raw --gpu intel` 后，读取一行包含首图的 JSON，启动场景名是 `initial`。按下列顺序每行发送一个请求并读取一行响应。`load` 新建并激活场景，`switch` 回到常驻场景，两者均绘制新帧。`list` 和 `unload` 只返回场景清单。
@@ -49,9 +78,9 @@ Windows x64 上用 `--gpu intel` 或 `--gpu nvidia` 显式选卡时，CLI 默认
 
 ## 数据与资源
 
-- [MCA 读取](src/mca.rs) 支持现代 Java 版 sections 和调色板，按需读取主世界 `dimensions/minecraft/overworld/region` 或旧布局 `region`，同时读取可选的 entities 文件。支持内置区块、外置 .mcc、gzip、zlib 和未压缩数据。缺地形列、LZ4 或旧式数值 ID 存档会报错。跨版本不会执行游戏的数据迁移。
-- [资源](src/pack.rs) 从客户端和项目内置声明出发，按需解压可达依赖。`--pack DIR_OR_ZIP` 可重复传入，后者优先。目录可以是包根或 assets。支持 blockstates、models、纹理、png.mcmeta 和 violet_map/renderers.json。只读 ZIP/JAR，不会把归档内容提取到磁盘。限制包括所有输入归档合计 256 MiB 和 131072 个条目。未实现完整的游戏资源包版本、过滤器及覆盖目录规则。
-- [元数据](src/resources.rs) 使用 [26.1 方块表](data/README.md)、项目覆盖、群系定义与颜色图，按需补默认状态。目标客户端 26.1.2，版本、未注册方块见 `stats.source`。模型和实体支持范围仍由项目注册表决定。`--tower --jar` 直接为回归楼加载砖和浅蓝色染色玻璃。`--synthetic` 是独立的两色测试。无输入时优先找 results/fixtures/tower，否则提示并使用两色样本。
+- [MCA 读取](core/src/mca.rs) 支持现代 Java 版 sections 和调色板，按需读取主世界 `dimensions/minecraft/overworld/region` 或旧布局 `region`，同时读取可选的 entities 文件。支持内置区块、外置 .mcc、gzip、zlib 和未压缩数据。缺地形列、LZ4 或旧式数值 ID 存档会报错。跨版本不会执行游戏的数据迁移。
+- [资源](core/src/pack.rs) 从客户端和项目内置声明出发，按需解压可达依赖。`--pack DIR_OR_ZIP` 可重复传入，后者优先。目录可以是包根或 assets。支持 blockstates、models、纹理、png.mcmeta 和 violet_map/renderers.json。只读 ZIP/JAR，不会把归档内容提取到磁盘。限制包括所有输入归档合计 256 MiB 和 131072 个条目。未实现完整的游戏资源包版本、过滤器及覆盖目录规则。
+- [元数据](core/src/resources.rs) 使用 [26.1 方块表](data/README.md)、项目覆盖、群系定义与颜色图，按需补默认状态。目标客户端 26.1.2，版本、未注册方块见 `stats.source`。模型和实体支持范围仍由项目注册表决定。`--tower --jar` 直接为回归楼加载砖和浅蓝色染色玻璃。`--synthetic` 是独立的两色测试。必须明确选择输入源。输出位置应在存档、快照和输入资源包目录之外。已有 PNG 允许替换，其他文件不会被覆盖。
 - **场景快照** 含 scene.json、atlas.png 和 cells.bin。前两者保存模型、注册信息、调色板、群系、机位和 RGBA8 图集。只读取渲染所需的实体字段，不含背包等完整 NBT。cells.bin 每格四字节，小端 u16 状态索引、u8 群系索引、天空光高四位和方块光低四位。顺序为 `x + sizeX * (z + sizeZ * y)`，索引 0 为空气。
 
 ## 光照和可见性
@@ -72,12 +101,12 @@ Windows x64 上用 `--gpu intel` 或 `--gpu nvidia` 显式选卡时，CLI 默认
 {"mode":"full","toggle":false}
 ```
 
-每条命令独立指定相机、亮度和动画帧，世界编辑会保留。angle 以弧度计，0.6 对应场景初始视角。可直接给出 eye、target、可选 up 和垂直 fov（默认 45 度），或用 orthoHeight 取代 fov。近远裁剪面为 0.1 和 500。tick 为非负整数，20 tick 为一秒。skyDarken 和 ambient 均在 0 到 1 之间，默认 1 和 0.18。
+每条命令独立指定相机、亮度和动画帧，世界编辑会保留。angle 以弧度计，0.6 对应场景初始视角。可直接给出 eye、target、可选 up 和垂直 fov（默认 45 度），或用 orthoHeight 取代 fov。近裁剪面为 0.1，远裁剪面取 500 与目标距离两倍中的较大值。tick 为非负整数，20 tick 为一秒。skyDarken 和 ambient 均在 0 到 1 之间，默认 1 和 0.18。
 
 set 使用绝对坐标 [x,y,z,paletteIndex]。整批验证后应用，重复位置取最后一次。patch、column、brush 在预设目标和场景初值之间切换。full 默认只重建，指定 toggle 为 true 时同时切换 patch。encode 为 false 会执行 GPU 回读，跳过 PNG 和像素传输。
 
 ## 职责划分
 
-- [pack](src/pack.rs)、[atlas](src/atlas.rs)、[model](src/model.rs) 和 [instances](src/instances.rs) 解析目录与归档叠加、纹理动画、模型继承、变体权重、multipart、旋转、uvlock 与注册模型。
-- [scene](src/scene.rs)、[light](src/light.rs)、[world](src/world.rs) 和 [mesher](src/mesher.rs) 处理状态与群系染色、跨列光照、邻域采样、AO、面覆盖、含水与流体、贪心合并和可见性。多个脏区段通过 Rayon 并行生成，摄像机变化不重建网格。
-- [gpu](src/gpu.rs) 使用 24 字节顶点、共享索引和常驻区段缓冲。[WGSL](src/oit.wgsl) 解包位置、选动画帧、平铺采样、裁剪透明像素、合成天空与方块光，再执行[项目的 16 桶透明合成](../../docs/transparency.md)。每帧仍会绘制并回读全图。
+- [pack](core/src/pack.rs)、[atlas](core/src/atlas.rs)、[model](core/src/model.rs) 和 [instances](core/src/instances.rs) 解析目录与归档叠加、纹理动画、模型继承、变体权重、multipart、旋转、uvlock 与注册模型。
+- [scene](core/src/scene.rs)、[light](core/src/light.rs)、[world](core/src/world.rs) 和 [mesher](core/src/mesher.rs) 处理状态与群系染色、跨列光照、邻域采样、AO、面覆盖、含水与流体、贪心合并和可见性。多个脏区段通过 Rayon 并行生成，摄像机变化不重建网格。
+- [gpu](gpu/src/gpu.rs) 使用 24 字节顶点、共享索引和常驻区段缓冲。[WGSL](gpu/src/oit.wgsl) 解包位置、选动画帧、平铺采样、裁剪透明像素、合成天空与方块光，再执行 16 桶透明合成。原生版回读全图，浏览器直接提交画布。

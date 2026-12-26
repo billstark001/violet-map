@@ -1,11 +1,18 @@
+#[cfg(not(target_arch = "wasm32"))]
 mod audit;
+#[cfg(target_arch = "wasm32")]
+mod browser;
 use crate::{
     culling::{Bounds, Cull, DrawStats, Frustum},
     pipeline::{Pass, Stage},
 };
 use anyhow::{Context, Result, ensure};
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc as SharedPtr;
+use std::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
-    sync::{Arc, Mutex, MutexGuard, mpsc},
+    sync::{Arc as SharedPtr, MutexGuard, mpsc},
     time::{Duration, Instant},
 };
 use violet_core::{
@@ -21,32 +28,39 @@ const SIZE: Extent3d = Extent3d {
     height: HEIGHT,
     depth_or_array_layers: 1,
 };
+#[cfg(not(target_arch = "wasm32"))]
 const STRIDE: u32 = WIDTH * 4;
+#[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(STRIDE.is_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT));
 
 pub struct Gpu {
     pub info: AdapterInfo,
     pub init: Init,
-    shared: Arc<Shared>,
+    shared: SharedPtr<Shared>,
     groups: [BindGroup; 5],
     atlas_bytes: u64,
     sections: Vec<ResidentSection>,
     origins: Buffer,
 }
 
-/// One offscreen renderer for every scene in a session. No references back
+/// One renderer for every scene in a session. No references back
 /// to a scene: evicting any one cache entry releases its atlas and meshes.
 struct Shared {
     device: Device,
     queue: Queue,
     camera: Buffer,
     passes: [Pass; 5],
-    output: Texture,
+    #[cfg(target_arch = "wasm32")]
+    surface: Surface<'static>,
+    #[cfg(not(target_arch = "wasm32"))]
+    output: TextureView,
+    #[cfg(not(target_arch = "wasm32"))]
     readback: Mutex<Buffer>,
     indices: Mutex<Option<Buffer>>,
 }
 
 /// Keep the shared frame targets reserved until the caller reads the image.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Submitted<'a> {
     index: SubmissionIndex,
     device: &'a Device,
@@ -136,7 +150,7 @@ fn texture(
     })
 }
 
-fn make_passes(device: &Device, output: &Texture) -> [Pass; 5] {
+fn make_passes(device: &Device, format: TextureFormat) -> [Pass; 5] {
     use TextureFormat::{Depth32Float, Rgba8Unorm, Rgba16Float, Rgba32Float};
     let shader = device.create_shader_module(include_wgsl!("oit.wgsl"));
     let target = |label: &str, format| {
@@ -154,7 +168,6 @@ fn make_passes(device: &Device, output: &Texture) -> [Pass; 5] {
     let bounds = target("glass bounds", Rgba32Float);
     let bins = [0; 4].map(|_| target("optical thickness", Rgba16Float));
     let accumulation = target("glass color sum", Rgba16Float);
-    let view = output.create_view(&Default::default());
     let inputs = [
         (2, &depth),
         (3, &bounds),
@@ -187,15 +200,17 @@ fn make_passes(device: &Device, output: &Texture) -> [Pass; 5] {
             None,
         ),
         pass(
-            Stage::Composite,
+            Stage::Composite(format),
             &[(7, &bins[3]), (8, &accumulation), (9, &opaque)],
-            &[view],
+            &[],
             None,
         ),
     ]
 }
 
 pub struct ContextGpu {
+    #[cfg(target_arch = "wasm32")]
+    surface: Surface<'static>,
     info: AdapterInfo,
     device: Device,
     queue: Queue,
@@ -203,6 +218,7 @@ pub struct ContextGpu {
 }
 
 impl ContextGpu {
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn open(name: &str, backends: Backends) -> Result<Self> {
         let start = Instant::now();
         let instance = Instance::new(InstanceDescriptor {
@@ -233,6 +249,27 @@ impl ContextGpu {
                 )
             })?;
         let info = adapter.get_info();
+        let descriptor = Self::device_descriptor(adapter, &info)?;
+        let selected = Instant::now();
+        let (device, queue) = adapter.request_device(&descriptor).await?;
+        let ready = Instant::now();
+        Ok(Self {
+            info,
+            device,
+            queue,
+            init: Init {
+                instance_ms: violet_core::ms(start, created),
+                adapter_ms: violet_core::ms(created, selected),
+                device_ms: violet_core::ms(selected, ready),
+                pipeline_ms: 0.,
+            },
+        })
+    }
+
+    fn device_descriptor(
+        adapter: &Adapter,
+        info: &AdapterInfo,
+    ) -> Result<DeviceDescriptor<'static>> {
         // The four bin targets use 4 * 8 bytes/sample. A compatibility
         // adapter can also lack vertex-stage storage for the animation table.
         let limits = adapter.limits();
@@ -260,74 +297,85 @@ impl ContextGpu {
         } else {
             Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
         };
-        let selected = Instant::now();
-        let (device, queue) = adapter
-            .request_device(&DeviceDescriptor {
-                label: Some("Violet offscreen"),
-                required_features,
-                required_limits: Limits {
-                    max_color_attachments: 4,
-                    max_storage_buffers_in_vertex_stage: 1,
-                    max_sampled_textures_per_shader_stage: 7,
-                    ..Default::default()
-                },
+        Ok(DeviceDescriptor {
+            label: Some("Violet renderer"),
+            required_features,
+            required_limits: Limits {
+                max_color_attachments: 4,
+                max_storage_buffers_in_vertex_stage: 1,
+                max_sampled_textures_per_shader_stage: 7,
                 ..Default::default()
-            })
-            .await?;
-        let ready = Instant::now();
-        Ok(Self {
-            info,
-            device,
-            queue,
-            init: Init {
-                instance_ms: violet_core::ms(start, created),
-                adapter_ms: violet_core::ms(created, selected),
-                device_ms: violet_core::ms(selected, ready),
-                pipeline_ms: 0.,
             },
+            ..Default::default()
         })
     }
 }
 impl Gpu {
     pub fn new(context: ContextGpu, scene: &Scene) -> Result<Self> {
         let ContextGpu {
+            #[cfg(target_arch = "wasm32")]
+            surface,
             info,
             device,
             queue,
             init,
         } = context;
+        #[cfg(not(target_arch = "wasm32"))]
         let ready = Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        let ready = browser::now();
         let camera = device.create_buffer(&BufferDescriptor {
             label: Some("camera"),
             size: 144,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        #[cfg(target_arch = "wasm32")]
+        let format = surface
+            .get_configuration()
+            .context("WebGPU surface not configured")?
+            .format;
+        #[cfg(not(target_arch = "wasm32"))]
+        let format = TextureFormat::Rgba8Unorm;
+        #[cfg(not(target_arch = "wasm32"))]
         let output = texture(
             &device,
             "composited image",
-            TextureFormat::Rgba8Unorm,
+            format,
             SIZE,
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-        );
+        )
+        .create_view(&Default::default());
+        #[cfg(not(target_arch = "wasm32"))]
         let readback = device.create_buffer(&BufferDescriptor {
             label: Some("RGBA readback"),
             size: u64::from(STRIDE * HEIGHT),
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let passes = make_passes(&device, &output);
-        let shared = Arc::new(Shared {
+        let passes = make_passes(&device, format);
+        let shared = SharedPtr::new(Shared {
             device,
             queue,
             camera,
             passes,
+            #[cfg(target_arch = "wasm32")]
+            surface,
+            #[cfg(not(target_arch = "wasm32"))]
             output,
+            #[cfg(not(target_arch = "wasm32"))]
             readback: Mutex::new(readback),
             indices: Mutex::new(None),
         });
         let mut gpu = Self::bind_scene(shared, info, init, scene)?;
-        gpu.init.pipeline_ms = violet_core::ms(ready, Instant::now());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            gpu.init.pipeline_ms = violet_core::ms(ready, Instant::now());
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            gpu.init.pipeline_ms = browser::now() - ready;
+        }
         Ok(gpu)
     }
 
@@ -343,7 +391,7 @@ impl Gpu {
     }
 
     fn bind_scene(
-        shared: Arc<Shared>,
+        shared: SharedPtr<Shared>,
         info: AdapterInfo,
         init: Init,
         scene: &Scene,
@@ -492,16 +540,15 @@ impl Gpu {
         (triangles, glass, visibility)
     }
 
-    pub fn submit(
+    /// Encode exactly the same geometry and OIT passes for a canvas or an image.
+    fn encode(
         &self,
         matrices: &[[f32; 16]; 2],
         lighting: [f32; 4],
         cull: Cull,
-    ) -> Result<(Submitted<'_>, DrawStats)> {
+        destination: &TextureView,
+    ) -> (CommandEncoder, DrawStats) {
         let shared = &self.shared;
-        let readback = shared.readback.try_lock().map_err(|_| {
-            anyhow::anyhow!("read the previous frame before submitting another scene")
-        })?;
         let frustum = Frustum::new(&matrices[0]);
         let mut stats = DrawStats::default();
         let mut draws = [Vec::new(), Vec::new()];
@@ -526,12 +573,12 @@ impl Gpu {
         let mut encoder = shared
             .device
             .create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("offscreen frame"),
+                label: Some("Violet frame"),
             });
         let indices = shared.indices.lock().unwrap().clone();
         for (step, group) in shared.passes.iter().zip(&self.groups) {
-            let mut pass = step.begin(&mut encoder, group);
-            if step.stage == Stage::Composite {
+            let mut pass = step.begin(&mut encoder, group, destination);
+            if step.stage.fullscreen() {
                 pass.draw(0..3, 0..1);
             } else {
                 let Some(indices) = &indices else {
@@ -544,8 +591,23 @@ impl Gpu {
                 }
             }
         }
+        (encoder, stats)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn submit(
+        &self,
+        matrices: &[[f32; 16]; 2],
+        lighting: [f32; 4],
+        cull: Cull,
+    ) -> Result<(Submitted<'_>, DrawStats)> {
+        let shared = &self.shared;
+        let readback = shared.readback.try_lock().map_err(|_| {
+            anyhow::anyhow!("read the previous frame before submitting another scene")
+        })?;
+        let (mut encoder, stats) = self.encode(matrices, lighting, cull, &shared.output);
         encoder.copy_texture_to_buffer(
-            shared.output.as_image_copy(),
+            shared.output.texture().as_image_copy(),
             TexelCopyBufferInfo {
                 buffer: &readback,
                 layout: TexelCopyBufferLayout {
@@ -571,6 +633,7 @@ impl Gpu {
     }
 
     // Wait for the submitted image, including the device->host copy, before timing PNG encoding.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn pixels(&self, frame: Submitted<'_>) -> Result<Vec<u8>> {
         let Submitted {
             index,
