@@ -8,7 +8,7 @@
 
 原来的 `stats.init.instanceMs` 包住整个 `wgpu::Instance::new`，包括 Vulkan 加载器准备、扩展和图层发现、实例创建等。此时还没有用 wgpu 的适配器列表选择显卡。Windows 本机的加载器调试日志同时出现了 Intel、NVIDIA 两套驱动清单，且启用了 NVIDIA Optimus、Present 以及 OBS 图层。
 
-[原生 Vulkan 探针](../examples/vk-startup.rs) 使用 ash，按照 wgpu-hal 31.0.1 在 Windows release 下所用的四个可用实例扩展构造实例。分别测量获取扩展数量和填充数组。第二组在已知本机支持这些扩展的条件下，将实例创建提前。每种配置 5 个新进程，轮换起始顺序。表中为中位数，单位 ms。
+[原生 Vulkan 探针](../cli/examples/vk-startup.rs) 使用 ash，按照 wgpu-hal 31.0.1 在 Windows release 下所用的四个可用实例扩展构造实例。分别测量获取扩展数量和填充数组。第二组在已知本机支持这些扩展的条件下，将实例创建提前。每种配置 5 个新进程，轮换起始顺序。表中为中位数，单位 ms。
 
 | 项目                   |   常规顺序 | 先创建后查询 |
 | ---------------------- | ---------: | -----------: |
@@ -32,7 +32,7 @@
 
 **判断**。主要耗时可以定位到首次驱动发现和初始化，尤其是 NVIDIA 驱动参与时。只限制 Intel 驱动仍会让 NVIDIA 的两个隐式层加载同一个驱动库，所以分别测了两项干预。未进一步拆分驱动内部的文件访问、设备唤醒等成本。调换枚举顺序或关闭所有隐式层都没有显示收益。生产代码保留 wgpu 的标准实例创建和能力协商，ash 仅供测试。
 
-**实际改动**。[CLI 初始化逻辑](../src/discovery.rs) 只在 Windows x64、Vulkan、显式 `--gpu intel` 或 `--gpu nvidia`、无已有 `VK_*` 环境设置时尝试按驱动清单文件名筛选。Intel 选择 igvk64.json，同时排除 VK_LAYER_NV_optimus、VK_LAYER_NV_present。NVIDIA 选择 nv-vk64.json，保留图层。未禁用其他捕获工具。过滤仅作用于命令行进程，在上下文打开后恢复。打开失败时恢复系统发现并重试同一选卡条件。`--system-vulkan` 可显式关闭，默认的 `--gpu auto` 也保留系统策略。
+**实际改动**。[CLI 初始化逻辑](../cli/src/discovery.rs) 只在 Windows x64、Vulkan、显式 `--gpu intel` 或 `--gpu nvidia`、无已有 `VK_*` 环境设置时尝试按驱动清单文件名筛选。Intel 选择 igvk64.json，同时排除 VK_LAYER_NV_optimus、VK_LAYER_NV_present。NVIDIA 选择 nv-vk64.json，保留图层。未禁用其他捕获工具。过滤仅作用于命令行进程，在上下文打开后恢复。打开失败时恢复系统发现并重试同一选卡条件。`--system-vulkan` 可显式关闭，默认的 `--gpu auto` 也保留系统策略。
 
 筛选依赖加载器版本和清单命名。Khronos 的驱动筛选要求加载器构建时使用 1.3.234 或更新的 Vulkan 头文件，旧加载器可能忽略设置。`stats.discovery` 为 system、vendor 或 fallback，vendor 表示应用请求了筛选，并不证明加载器采纳。`contextMs` 包含可能的重试，`init.instanceMs` 仅统计成功打开的那次。可参看 [Khronos 驱动筛选](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderDriverInterface.md#driver-filtering) 和 [图层筛选](https://github.com/KhronosGroup/Vulkan-Loader/blob/main/docs/LoaderLayerInterface.md#layer-filtering)。
 
