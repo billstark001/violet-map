@@ -1,43 +1,54 @@
 # Violet Renderer
 
-独立的 Rust + wgpu 离屏建筑预览原型。可执行文件直接枚举显卡，生成区段网格，渲染到 GPU 纹理，读回并编码为 PNG。单次出图和常驻会话都无需 Node、浏览器、窗口或地图服务。只有与原版 JS 对照的脚本需要仓库的前端依赖。
+Rust + wgpu 离屏建筑预览原型。一次性从本地存档和客户端生成场景后，可执行文件可独立加载场景、解析资源、编辑、换相机和返回 PNG。运行时无需浏览器、Node、窗口或地图服务。
 
-本原型针对同一栋建筑验证从编辑到出图的完整路径。世界大小为 64 × 48 × 64（X/Y/Z），初始包含 41,079 个方块。支持空气、不透明砖和玻璃，天空光固定为 15，方块光固定为 0。动态光传播、通用资源包、MCA 存取和其他方块模型仍由后续工作处理。
+[真实存档测量与画面对照](bench/real-world.md) · [基准方法](bench/README.md) · [旧版纯色基准](bench/measurements.md)
 
-- [world.rs](src/world.rs) 在进程内创建场景。按 16³ 区段计算面剔除、环境光遮蔽、贪心合并及可见性掩码。逐批校验所有改动，按最后写入去重，对实际变化的方块额外采样一格邻域。
-- [gpu.rs](src/gpu.rs) 复用设备、各区段的顶点和索引缓冲、渲染目标及回读缓冲。换视角无需重新生成网格，编辑后只更新受影响的区段。仍然绘制和回读完整的画面。
-- [pipeline.rs](src/pipeline.rs) 和 [oit.wgsl](src/oit.wgsl) 按照 [Violet Map 的透明渲染设计](../../docs/transparency.md) 执行不透明、深度范围、16 桶光学厚度、颜色累积和合成五步。依赖 RGBA32F 混合能力。缺少能力时报告错误，避免静默切换渲染策略。
+## 构建和出图
 
-## 构建和单次出图
-
-在本目录执行。已在 Windows 上验证 rustup 的 stable-x86_64-pc-windows-gnu 工具链、MinGW-w64、Vulkan 和 D3D12。Cargo.lock 锁定依赖。非 Windows 平台未验证。
+在本目录使用 PowerShell 7 运行。已验证 Windows、rustup 的 stable-x86_64-pc-windows-gnu、MinGW-w64 和 Vulkan。依赖由 Cargo.lock 锁定。
 
 ```powershell
 cargo build --release --locked
 cargo test --release --locked
 $exe = '.\target\release\violet-renderer.exe'
-& $exe --gpu intel --output building.png
-& $exe --gpu nvidia --backend vulkan --angle 0.78 --output rotated.png
-& $exe --gpu intel --camera '{"eye":[32,120,32],"target":[32,22,32],"orthoHeight":80}' --output top.png
+# 只给 --jar 可单独生成有真实材质的 tower，--save 用于指定本次测量的 Surv#Vanilla 存档。
+node --conditions=development --import tsx bench/prepare.ts --jar $clientJar --save $saveDirectory
+& $exe --scene results/fixtures/real --gpu intel --output building.png
+& $exe --scene results/fixtures/real --gpu nvidia --angle 0.78 --tick 13 --output rotated.png
+& $exe --scene results/fixtures/tower --camera '{"eye":[32,120,32],"target":[32,22,32],"orthoHeight":80}' --output top.png
+& $exe --scene results/fixtures/real --relight --sky-darken 0.08 --ambient 0.08 --output night.png
 ```
 
-在仅有 MinGW 链接器的 Windows 主机上，可用 `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy` 安装，再在本目录执行 `rustup override set stable-x86_64-pc-windows-gnu`。上面的 JSON 参数示例使用 PowerShell 7。
+上面的两个路径变量分别指向 Minecraft 26.1.2 客户端 JAR 和存档根目录。提取器使用仓库的工作区依赖，只读源文件，输出写到被 Git 忽略的 results/fixtures。真实样本的版本、坐标、取景和编辑在 [prepare.ts](bench/prepare.ts) 定义。该脚本用于重现实验，其他建筑可以直接提供下述场景数据。仅有 MinGW 链接器时，可用 `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy` 和本目录的 `rustup override set stable-x86_64-pc-windows-gnu`。
 
-默认在 Windows 选择 Vulkan，`--backend dx12` 启用另一个后端。默认选取首个非 CPU 设备。可传入 intel、nvidia 或设备名片段显式筛选。输出的 stats 会记录实际设备。固定输出 960 × 720，无 MSAA。相机角度单位为弧度，自定义相机用 eye 和 target 指定位置及朝向，up 可选，垂直视场角 fov 的单位为度，默认 45。orthoHeight 表示正交画面的垂直跨度，不能和 fov 同时指定。近远裁剪面为 0.1 和 500。
+未指定场景时查找当前目录下的 results/fixtures/tower。没有准备材质时，打印提示并使用内置的两色回归样本。可用 `--synthetic` 显式选择它。Windows 默认 Vulkan，支持 `--backend dx12`，本轮只对 Vulkan 做了性能验证。GPU 选择支持 auto、intel、nvidia 或显卡名片段。透明合成需要 RGBA32F 混合。
+
+## 数据与资源
+
+- **scene.json** 使用项目的原始 AssetBundle、blockInfo、atlas、textureHasAlpha，另含 palette（索引 0 为空气）、biomes（已解析的群系颜色）、对齐 16 的 XYZ origin 与 size、camera。blockEntities 和 entities 可附 id、position、yaw、data。离线提取器只导出定位与注册所需的基础字段，不导出背包等 NBT 内容。场景可省略测试专用的 patch 和 brush。
+- **cells.bin** 每格四字节，顺序为小端 u16 调色板索引、u8 群系索引、天空光高四位与方块光低四位。局部坐标按 `x + sizeX * (z + sizeZ * y)` 排列。裁剪框外按空气和满天空光处理。
+- **atlas.png** 为 RGBA8 图集。资源目录通过 `--pack DIR` 在 Rust 中覆盖，支持包根目录或 assets 目录，可重复传入，后者优先。支持 blockstates、models、纹理、png.mcmeta 和 violet_map/renderers.json。按可达依赖加载，复用未替换的图块。目录模式不直接读 ZIP 或 JAR。方块元数据与群系颜色来自场景。
+- **光照** 默认保留存档光照，missingLight 用 [cx,cz,缺天空光,缺方块光] 指定要补算的通道。默认编辑只更新几何和顶点采样。开启 `--relight` 后，初始重算全部列，编辑后重算受影响的列并对亮度逐格差分。传播范围与项目 computeColumnLight 一致，止于区块边缘，裁剪与列边界可能产生亮度差。
 
 ## 连续预览
 
-省略 `--output` 后程序向标准输出写入一行包含 first 与 stats 的 JSON，再从标准输入逐行读取请求。每条合法命令返回 mode、dirty、times 和 output。dirty 是此次重建的区段数。output 为完整的 PNG data URL。关闭标准输入即可结束进程。解析错误或无效坐标返回一行 error，保留既有编辑。GPU 或 I/O 故障会令进程退出。
+省略 `--output` 后首行 JSON 包含 first 和 stats，后续从标准输入逐行读取命令。返回 mode、dirty、times 和 output。dirty 是重建区段数，output 是 PNG data URL。请求错误返回 error 并保留已有编辑。关闭标准输入退出。
 
 ```jsonl
 {"mode":"view","angle":0.78}
-{"mode":"set","changes":[[42,28,60,0],[32,16,60,2]]}
-{"mode":"view","camera":{"eye":[74,35,90],"target":[32,22,32],"fov":58}}
+{"mode":"set","changes":[[-51,92,93,0]]}
+{"mode":"view","tick":13,"skyDarken":0.08,"ambient":0.08}
+{"mode":"view","camera":{"eye":[-22,114,159],"target":[-66,81,75],"fov":43}}
 {"mode":"full","toggle":false}
 ```
 
-每个请求独立指定相机，省略时使用初始角度 0.6。世界修改延续到下一条命令。set 的每项为 [x,y,z,id]，下标从零开始，id 为 0 空气、1 砖或 2 玻璃。整批通过校验后才应用。相同坐标最后一项生效。无变化时不重建。
+每条命令独立指定相机、亮度和动画帧，世界编辑会保留。angle 以弧度计，0.6 对应场景初始视角。可直接给出 eye、target、可选 up 和垂直 fov（默认 45 度），或用 orthoHeight 取代 fov。近远裁剪面为 0.1 和 500。tick 为非负整数，20 tick 为一秒。skyDarken 和 ambient 均在 0 到 1 之间，默认 1 和 0.18。
 
-patch、column、brush 是基准测试动作，在开洞和还原测试建筑原始材质之间切换，无法撤销任意 set 操作。full 默认只重建全部网格，基准中指定 toggle 为 true 时还会切换单块。encode 为 false 时仍等待 GPU 回读，但跳过编码和像素传输。
+set 使用绝对坐标 [x,y,z,paletteIndex]。整批验证后应用，重复位置取最后一次。patch、column、brush 在预设目标和场景初值之间切换。full 默认只重建，指定 toggle 为 true 时同时切换 patch。encode 为 false 会执行 GPU 回读，跳过 PNG 和像素传输。
 
-[复现实验与误差检查](bench/README.md) · [本机测量结果](bench/measurements.md)
+## 职责划分
+
+- [pack](src/pack.rs)、[atlas](src/atlas.rs)、[model](src/model.rs) 和 [instances](src/instances.rs) 解析目录叠加、纹理动画、模型继承、变体权重、multipart、旋转、uvlock 与注册模型。
+- [scene](src/scene.rs)、[light](src/light.rs)、[world](src/world.rs) 和 [mesher](src/mesher.rs) 处理状态与群系染色、列光照、邻域采样、AO、面覆盖、含水与流体、贪心合并和可见性。多个脏区段通过 Rayon 并行生成，摄像机变化不重建网格。
+- [gpu](src/gpu.rs) 使用 24 字节顶点、共享索引和常驻区段缓冲。[WGSL](src/oit.wgsl) 解包位置、选动画帧、平铺采样、裁剪透明像素、合成天空与方块光，再执行[项目的 16 桶透明合成](../../docs/transparency.md)。每帧仍会绘制并回读全图。

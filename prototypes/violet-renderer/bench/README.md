@@ -34,13 +34,32 @@ node prototypes/violet-renderer/bench/repeat.mjs $exe intel vulkan
 
 每个命令可用 --out DIR 指定本次输出目录。默认目录按运行类型、指定的 GPU 和后端区分，同一配置再次运行会覆盖同名结果。原生参数也可用 VIOLET_RENDERER_EXE、VIOLET_GPU、VIOLET_BACKEND 传入，命令行优先。省略后端时由程序选择，默认目录名也不含后端。--timeout-ms 控制单次启动及单条请求的等待上限，默认 60000 毫秒。
 
+## 存档和原版材质
+
+先在仓库根目录准备测试输入。`$clientJar` 为 26.1.2 的客户端 JAR，`$saveDirectory` 为 Surv#Vanilla 根目录。省略 --save 可只准备 tower。脚本在 results/fixtures 下缓存提取的 assets，读取原始 MCA 时不启动游戏或地图服务。
+
+```powershell
+node --conditions=development --import tsx prototypes/violet-renderer/bench/prepare.ts --jar $clientJar --save $saveDirectory
+$scene = "$results/fixtures/real"
+$gpu = 'intel'
+$base = "$results/run-real-$gpu"
+node $bench js --gpu $gpu --scene $scene --out "$base-js"
+node $bench native --exe $exe --gpu $gpu --backend vulkan --scene $scene --out "$base-native"
+node $bench compare "$base-js" "$base-native" --out $base
+node prototypes/violet-renderer/bench/check-assets.mjs $exe $gpu
+```
+
+独显组用 nvidia。重算组在 js 和 native 两行均加 `--relight`，并改用新的输出目录。合成楼组使用 results/fixtures/tower。check-assets 对比预先构建的图集与 Rust 直接叠加同版本完整资源目录的首图，检查纯着色器操作无需重建区段。依赖真实样本和客户端提取缓存。
+
+compare 核对场景文件摘要、光照模式、区段数、三角形数、可见性汇总、实体模型数和各操作重建数量。比较结果包含 comparison.json 和独立的 compare.html。后者包含两端原图，可拖动滑杆、切换四帧或逐像素查看色差，文件应与存档图像一样只保留在本地。
+
 ## 测量口径
 
-合成建筑含 41,079 个方块，覆盖 48 个 16³ 区段，画面 960 × 720。只有不透明立方体和玻璃，天空光固定 15，方块光固定 0。JS 的 [scene.js](scene.js) 直接调用 Violet Map 的建模、区段网格、地形材质及透明渲染代码。该测试没有加载真实资源包、世界文件或地图服务，也不包含动态光传播。
+不传 --scene 时两端显式使用原始纯色对照。合成建筑含 41,079 个方块，覆盖 48 个 16³ 区段，画面 960 × 720。只有不透明立方体和玻璃，天空光固定 15，方块光固定 0。JS 的 [scene.js](scene.js) 直接调用 Violet Map 的建模、区段网格、地形材质及透明渲染代码。加上 --scene 后，两端分别读取同一份 scene.json、cells.bin 和 atlas.png。JS 通过本机回环接口取这三个文件，Rust 从文件系统读取。两端从原始模型定义生成各自网格。JAR 解包、存档裁剪和公共图集准备都在计时外。
 
 每个实现独立启动 7 个进程。冷启动 wall 从 Node 调用 Playwright 启动浏览器或创建原生子进程开始，至 Node 收到含完整 PNG 的首条结果。计时覆盖宿主启动、初始化、首次绘制、回读、编码和 base64 传输，排除父进程启动、Vite 内存打包、回环 HTTP 服务启动、Rust 编译、图像核对及文件写入。操作系统和驱动缓存会跨进程保留。先核对实际 GPU 和图形后端，换显卡所得差异不能单独归因于实现语言。
 
-在最后一个进程里，先执行单块和开窗的可逆性测试，随后按轮次轮换下列六项的起始顺序。每项先预热 6 次，再测 30 次。两端使用相同的角度序列。每轮的 PNG 命令共用角度，raw 额外偏移 1.25 弧度的正弦相位，保证换相机命令的视角发生变化。不能用 view 减 raw 精确推算编码时间。JS 使用预先指定的区段集合，原生端根据改动范围计算并检查数量。
+在最后一个进程里，先执行单块和开窗的可逆性测试，随后按轮次轮换下列六项的起始顺序。每项先预热 6 次，再测 30 次。两端使用相同的角度序列。每轮的 PNG 命令共用角度，raw 额外偏移 1.25 弧度的正弦相位，保证换相机命令的视角发生变化。不能用 view 减 raw 精确推算编码时间。真实场景下两端按每个编辑位置与光照变化的邻域计算脏区段。下表给出合成场景的工作量，真实坐标和统计见[实测报告](real-world.md)。
 
 | 操作   | 工作量                                       |
 | ------ | -------------------------------------------- |

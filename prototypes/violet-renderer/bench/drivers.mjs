@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -19,7 +20,7 @@ export async function deadline(task, ms, name) {
 }
 
 // Compile once, outside the cold timings. Resolve imports as in packages/web/test.
-export async function browserDriver(timeout, highPerformance) {
+export async function browserDriver(timeout, highPerformance, scene, relight) {
   const { build } = await import('../../../packages/web/node_modules/vite/dist/node/index.js');
   const { chromium } = await import('playwright');
   const root = fileURLToPath(new URL('../../../packages/web/', import.meta.url)).replaceAll('\\', '/');
@@ -46,7 +47,21 @@ export async function browserDriver(timeout, highPerformance) {
   const js = [result].flatMap((o) => o.output ?? o[0].output).find((o) => o.type === 'chunk' && o.isEntry).code;
   const server = createServer((req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    if (req.url === '/app.js') {
+    if (scene && ['/scene.json', '/cells.bin', '/atlas.png'].includes(req.url)) {
+      try {
+        res.setHeader(
+          'Content-Type',
+          req.url.endsWith('.png')
+            ? 'image/png'
+            : req.url.endsWith('.json')
+              ? 'application/json'
+              : 'application/octet-stream',
+        );
+        res.end(readFileSync(join(scene, req.url.slice(1))));
+      } catch {
+        res.writeHead(404).end();
+      }
+    } else if (req.url === '/app.js') {
       res.setHeader('Content-Type', 'application/javascript');
       res.end(js);
     } else {
@@ -58,7 +73,7 @@ export async function browserDriver(timeout, highPerformance) {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const url = 'http://127.0.0.1:' + server.address().port + '/';
+  const url = 'http://127.0.0.1:' + server.address().port + '/' + (scene ? '?scene' + (relight ? '&relight' : '') : '');
   const executablePath =
     process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
     (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : undefined);
@@ -90,7 +105,10 @@ export async function browserDriver(timeout, highPerformance) {
           const ready = performance.now();
           await page.goto(url, { timeout });
           if (fault) throw fault;
-          const data = await page.evaluate(() => ({ first: window.probe.first, stats: window.probe.stats }));
+          const data = await page.evaluate(async () => {
+            await window.ready;
+            return { first: window.probe.first, stats: window.probe.stats };
+          });
           const done = performance.now();
           data.stats.browser = browser.version();
           data.stats.launch = launched - started;
@@ -114,8 +132,12 @@ export async function browserDriver(timeout, highPerformance) {
   };
 }
 
-export function nativeDriver(exe, gpu, backend) {
+export function nativeDriver(exe, gpu, backend, scene, relight, packs = []) {
   const args = ['--gpu', gpu];
+  if (scene) args.push('--scene', scene);
+  else args.push('--synthetic');
+  for (const pack of packs) args.push('--pack', pack);
+  if (relight) args.push('--relight');
   if (backend) args.push('--backend', backend);
   return {
     metadata: { args },

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -10,6 +11,7 @@ const help = [
   'node prototypes/violet-renderer/bench/run.mjs js [--gpu intel|nvidia] [--smoke] [--out DIR]',
   'node prototypes/violet-renderer/bench/run.mjs native --exe PATH --gpu intel|nvidia [--backend vulkan|dx12] [--smoke] [--out DIR]',
   'node prototypes/violet-renderer/bench/run.mjs compare JS_DIR NATIVE_DIR [--out DIR]',
+  '--scene DIR selects shared inputs. Add --relight to recompute both channels on edits.',
   'Environment: PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, VIOLET_RENDERER_EXE, VIOLET_GPU, VIOLET_BACKEND',
   '--timeout-ms sets the deadline per launch or request (default 60000).',
 ].join('\n');
@@ -45,6 +47,7 @@ function summarize(report) {
       'launch',
       'page',
       'loadAndPng',
+      'loadMs',
     ]) {
       if (typeof list[0][key] !== 'number') continue;
       const sorted = list.map((item) => item[key]).sort((a, b) => a - b);
@@ -69,13 +72,18 @@ async function measure(session, report, last, captures, timeout) {
     assert.ok(stats.gpu.toLowerCase().includes(report.expectedGpu), 'Unexpected GPU: ' + stats.gpu);
   }
   if (report.cold.length) assert.equal(stats.gpu, report.cold[0].gpu, 'GPU changed during run');
-  assert.equal(stats.blocks, 41079);
-  assert.equal(stats.triangles, 66808);
+  assert.equal(first.dirty, stats.sections);
+  if (!report.fixture) {
+    assert.equal(stats.blocks, 41079);
+    assert.equal(stats.triangles, 66808);
+  } else {
+    assert.ok(stats.blocks > 0 && stats.triangles > 0);
+    if (report.cold.length) assert.equal(stats.triangles, report.cold[0].triangles);
+  }
   if (report.kind === 'js') assert.ok(stats.oit.transparentDraws > 0);
   else {
-    assert.equal(first.dirty, 48);
     assert.equal(stats.bins, 16);
-    assert.equal(stats.glassSections, 36);
+    assert.ok(stats.glassSections > 0);
   }
   report.cold.push({ ...stats, ...first.times, wall });
   console.log('cold', report.cold.length, stats.gpu, wall.toFixed(2), 'ms');
@@ -89,9 +97,12 @@ async function measure(session, report, last, captures, timeout) {
     const result = await deadline(session.run(command), timeout, name);
     const elapsed = performance.now() - t0;
     check(result, mode, encode);
-    if (report.kind === 'native') {
+    if (!report.fixture) {
       assert.equal(result.dirty, { view: 0, patch: 1, column: 3, brush: 4, full: 48 }[mode]);
     }
+    report.dirty[mode] ??= result.dirty;
+    assert.equal(result.dirty, report.dirty[mode]);
+    assert.ok(mode === 'view' ? result.dirty === 0 : result.dirty > 0 && result.dirty <= stats.sections);
     if (record) report.warm[name].push({ ...result.times, wall: elapsed });
     return result.output;
   };
@@ -132,15 +143,26 @@ async function benchmark(kind, opts) {
   }
   const smoke = Boolean(opts.smoke);
   const highPerformance = kind === 'js' && opts.gpu === 'nvidia';
+  const relight = Boolean(opts.relight);
   const label =
+    (opts.scene ? 'scene-' + (relight ? 'relit-' : '') : '') +
     (kind === 'js' ? (highPerformance ? 'js-nvidia' : 'js') : ['native', gpu, backend].filter(Boolean).join('-')) +
     (smoke ? '-smoke' : '');
   const dir = resolve(opts.out ?? join(defaults, label));
+  const scene = opts.scene && resolve(opts.scene);
+  assert.ok(!relight || scene, '--relight requires --scene');
+  const hash = createHash('sha256');
+  if (scene) for (const name of ['scene.json', 'cells.bin', 'atlas.png']) hash.update(readFileSync(join(scene, name)));
   const driver =
-    kind === 'js' ? await browserDriver(timeout, highPerformance) : nativeDriver(resolve(exe), gpu, backend);
+    kind === 'js'
+      ? await browserDriver(timeout, highPerformance, scene, relight)
+      : nativeDriver(resolve(exe), gpu, backend, scene, relight);
   const report = {
     kind,
     label,
+    fixture: scene ? hash.digest('hex') : null,
+    relight,
+    dirty: {},
     expectedGpu: kind === 'js' ? opts.gpu : gpu,
     smoke,
     node: process.version,
@@ -186,6 +208,11 @@ async function compare(left, right, out) {
   const load = (dir) => JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'));
   const a = load(left),
     b = load(right);
+  assert.equal(a.fixture, b.fixture, 'Scene inputs differ');
+  assert.equal(a.relight, b.relight, 'Lighting modes differ');
+  assert.deepEqual(a.dirty, b.dirty, 'Dirty sections differ');
+  for (const key of ['blocks', 'sections', 'objects', 'triangles', 'visibilitySum'])
+    assert.equal(a.cold[0][key], b.cold[0][key], key);
   assert.equal(a.smoke, b.smoke, 'Cannot compare a smoke check to a benchmark');
   assert.equal(a.measured, b.measured);
   assert.equal(a.cold.length, b.cold.length);
@@ -214,7 +241,10 @@ async function compare(left, right, out) {
     }
   }
   const diff = { left: describe(a), right: describe(b), timings, ...(await compareImages(left, right)) };
-  save(resolve(out ?? join(defaults, 'compare-' + a.label + '-' + b.label)), 'comparison.json', diff);
+  const folder = resolve(out ?? join(defaults, 'compare-' + a.label + '-' + b.label));
+  save(folder, 'comparison.json', diff);
+  const { writeViewer } = await import('./view.mjs');
+  await writeViewer(left, right, folder, diff);
   console.log(JSON.stringify(diff, null, 2));
   assert.ok(diff.left.verified && diff.right.verified, 'A renderer failed self-check');
 }
@@ -225,6 +255,8 @@ async function main() {
     options: {
       help: { type: 'boolean' },
       smoke: { type: 'boolean' },
+      scene: { type: 'string' },
+      relight: { type: 'boolean' },
       out: { type: 'string' },
       gpu: { type: 'string' },
       backend: { type: 'string' },
