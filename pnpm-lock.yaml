@@ -134,6 +134,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@violet-renderer/data':
+        specifier: workspace:*
+        version: link:../../renderer/data
       buffer:
         specifier: ^6.0.3
         version: 6.0.3
@@ -175,6 +178,9 @@ importers:
       '@violet-map/storage':
         specifier: workspace:*
         version: link:../storage
+      '@violet-renderer/data':
+        specifier: workspace:*
+        version: link:../../renderer/data
       minecraft-data:
         specifier: ^3.117.0
         version: 3.117.0
@@ -323,6 +329,17 @@ importers:
       vite:
         specifier: ^8.1.3
         version: 8.1.3(@types/node@26.1.0)(esbuild@0.28.1)(tsx@4.23.0)(yaml@2.9.1)
+
+  renderer/data: {}
+
+  renderer/npm:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.1.0
+        version: 26.1.0
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
 
 packages:
 

@@ -1,2 +1,5 @@
 /target/
 /results/
+/npm/generated/
+/npm/dist/
+/LOCAL*

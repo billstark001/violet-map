@@ -1,0 +1,12 @@
+{
+  "name": "@violet-renderer/data",
+  "version": "0.1.0",
+  "files": [
+    "assets",
+    "*.json",
+    "*.tsv"
+  ],
+  "exports": {
+    "./*": "./*"
+  }
+}

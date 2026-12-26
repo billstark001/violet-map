@@ -1,10 +1,18 @@
-[package]
-name = "violet-renderer"
-version = "0.1.0"
+[workspace]
+resolver = "3"
+members = ["core", "gpu", "cli", "web"]
+default-members = ["core", "gpu", "cli"]
+
+[workspace.package]
 edition = "2024"
+version = "0.1.0"
 publish = false
 
-[dependencies]
+[workspace.dependencies]
+violet-core = { path = "core" }
+violet-gpu = { path = "gpu" }
+wasm-bindgen = "=0.2.131"
+js-sys = "0.3"
 anyhow = "1"
 base64 = "0.22"
 bytemuck = { version = "1", features = ["derive"] }
@@ -18,5 +26,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 rayon = "1"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "dx12", "metal", "wgsl"] }
 
-[target.'cfg(windows)'.dev-dependencies]
-ash = "0.38"
+[profile.wasm]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

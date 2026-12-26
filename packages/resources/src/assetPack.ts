@@ -102,7 +102,7 @@ export function createAssetPack(config: AssetPackOptions) {
   const textureInflight = new Map<string, Promise<{ bytes: Uint8Array } | null>>();
   const MAX_ATLAS_TEXTURES = 2048;
   const MAX_TEXTURE_CACHE_BYTES = config.cache.textureBytes;
-  const BUNDLED_RENDERER_ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../data-defaults/assets');
+  const BUNDLED_RENDERER_ASSETS = path.join(path.dirname(fileURLToPath(import.meta.resolve('@violet-renderer/data/biomes.json'))), 'assets');
   let textureGeneration = 0;
 
   /** 扫描资源目录，合并所有命名空间的 blockstates 与 models（后加载的目录覆盖先前）。 */

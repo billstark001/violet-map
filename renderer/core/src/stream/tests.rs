@@ -1,0 +1,190 @@
+use super::*;
+use crate::mca::Section;
+use flate2::{
+    Compression,
+    write::{GzEncoder, ZlibEncoder},
+};
+use std::io::Write;
+
+const CENTER: &str = "world|overworld|-1,0";
+
+fn init() -> Value {
+    json!({
+        "blockInfo":{
+            "minecraft:stone":{"layer":"opaque","occludes":true,"filter":15},
+            "test:lamp":{"emit":11},
+            "test:grass":{"tint":"grass"}
+        },
+        "bundle":{
+            "models":{"test:marker":{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"test:blue"}}}]}},
+            "renderers":{"blockEntities":{"test:marker":{"model":"test:marker","variants":{"kind=2":{"texture":"test:red"}}}}}
+        },
+        "atlasIndex":{"__missing__":{},"test:blue":{},"test:red":{}},
+        "biomes":{"test:forest":{"temperature":1.0,"downfall":1.0,"effects":{"foliage_color":255,"water_color":65280}}}
+    })
+}
+
+fn col(name: &str) -> Column {
+    let mut out = Column::default();
+    out.sections.insert(
+        -1,
+        Section {
+            states: vec![json!({"name":name,"properties":{}})],
+            ..Default::default()
+        },
+    );
+    out
+}
+
+#[test]
+fn raw_gzip_zlib_and_optional_sidecar() -> Result<()> {
+    // Intentionally omit DataVersion, x/z, all light and biome tags.
+    let raw=b"\x0a\0\0\x09\0\x08sections\x0a\0\0\0\x01\x01\0\x01Y\xff\x0a\0\x0cblock_states\x09\0\x07palette\x0a\0\0\0\x01\x08\0\x04Name\0\x05stone\0\0\0\0";
+    let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+    gz.write_all(raw)?;
+    let mut zlib = ZlibEncoder::new(Vec::new(), Compression::fast());
+    zlib.write_all(raw)?;
+    let mut stream = Stream::new(init(), &[], &[])?;
+    for payload in [raw.to_vec(), gz.finish()?, zlib.finish()?] {
+        let report = stream.put(CENTER, -1, 0, true, &payload, b"invalid")?;
+        assert_eq!(report["surfaceY"], 0);
+        assert_eq!(report["biome"], "minecraft:plains");
+        assert_eq!(stream.len(), 1);
+        assert_eq!(stream.bounds(CENTER), Some((-1, 0, -1, -1, true)));
+        let scene = stream.prepare(CENTER)?.unwrap();
+        assert_eq!(scene.block([-16, -16, 0]), 1);
+        assert_eq!(scene.states.len(), 2);
+        assert!(!scene.section_has_sky(-1));
+        assert!(scene.section_nonempty(-1));
+    }
+    assert!(
+        stream
+            .put(CENTER, -1, 0, true, &raw[..raw.len() - 1], &[])
+            .is_err()
+    );
+    assert!(stream.put(CENTER, -1, 0, true, b"\x0a\0\0\0", &[]).is_err());
+    assert_eq!(stream.prepare(CENTER)?.unwrap().block([-16, -16, 0]), 1);
+    Ok(())
+}
+
+#[test]
+fn negative_coordinates_neighbors_replacements_and_drop() -> Result<()> {
+    let mut stream = Stream::new(init(), &[], &[])?;
+    stream.put_column(CENTER, -1, 0, true, col("minecraft:stone"), false)?;
+    let east = "world|overworld|0,0";
+    let other = "world|nether|0,0";
+    stream.put_column(other, 0, 0, false, col("minecraft:stone"), false)?;
+    let scene = stream.prepare(CENTER)?.unwrap();
+    assert_eq!(scene.origin, [-17, -17, -1]);
+    assert_eq!(scene.size, [18, 18, 18]);
+    assert_eq!(scene.block([0, -1, 0]), 0);
+    assert_eq!(scene.light([-16, -17, 0]), [0, 0]);
+    assert_eq!(scene.light([-16, 0, 0]), [15, 0]);
+    let initial = crate::mesher::mesh(scene, [-16, -16, 0])
+        .opaque
+        .vertices
+        .len();
+    stream.put_column(east, 0, 0, true, col("minecraft:stone"), false)?;
+    let scene = stream.prepare(CENTER)?.unwrap();
+    assert_eq!(scene.block([0, -1, 0]), 1);
+    assert!(
+        crate::mesher::mesh(scene, [-16, -16, 0])
+            .opaque
+            .vertices
+            .len()
+            < initial
+    );
+    stream.put_column(
+        "world|overworld|-2,-1",
+        -2,
+        -1,
+        true,
+        col("test:lamp"),
+        false,
+    )?;
+    assert_eq!(
+        stream.prepare(CENTER)?.unwrap().light([-17, -1, -1]),
+        [15, 11]
+    );
+    stream.drop_column(east);
+    let scene = stream.prepare(CENTER)?.unwrap();
+    assert_eq!(scene.block([0, -1, 0]), 0);
+    assert_eq!(scene.light([0, -1, 0]), [15, 0]);
+    stream.drop_column(CENTER);
+    assert!(stream.prepare(CENTER)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn biome_sampling_and_channel_separation() -> Result<()> {
+    let mut grass = vec![0; 256 * 256 * 4];
+    grass[..4].copy_from_slice(&[255, 0, 0, 255]);
+    let mut stream = Stream::new(init(), &grass, &[])?;
+    let mut c = col("test:grass");
+    let s = c.sections.get_mut(&-1).unwrap();
+    s.biomes = vec![json!("minecraft:plains"), json!("test:forest")];
+    s.biome_ids = vec![1u64 << 58];
+    s.block = vec![0x35; 2048];
+    let report = stream.put_column(CENTER, -1, 0, true, c, false)?;
+    assert_eq!(report["biome"], "test:forest");
+    let scene = stream.prepare(CENTER)?.unwrap();
+    let pos = [-8, -1, 8];
+    assert_eq!(scene.tint(1, pos), [1., 0., 0.]);
+    assert_eq!(scene.water_tint(pos), [0., 1., 0.]);
+    assert_eq!(scene.foliage_tint(pos), [0., 0., 1.]);
+    assert_eq!(scene.light(pos), [15, 5]);
+    assert_eq!(scene.light([-7, -1, 8]), [15, 3]);
+    assert_eq!(scene.biome_id([-8, -5, 8]), 0);
+    let mut replacement = col("test:lamp");
+    replacement.sections.get_mut(&-1).unwrap().sky = vec![0x66; 2048];
+    stream.put_column(CENTER, -1, 0, true, replacement, false)?;
+    let scene = stream.prepare(CENTER)?.unwrap();
+    assert_eq!(scene.light(pos), [6, 11]);
+    assert_eq!(scene.block(pos), 2);
+    Ok(())
+}
+
+#[test]
+fn outside_models_keep_scalar_nbt_and_use_current_atlas() -> Result<()> {
+    let mut stream = Stream::new(init(), &[], &[])?;
+    let bytes=b"\x0a\0\0\x09\0\x08sections\x0a\0\0\0\x01\x01\0\x01Y\0\0\x09\0\x0eblock_entities\x0a\0\0\0\x01\x08\0\x02id\0\x0btest:marker\x03\0\x01x\xff\xff\xff\xff\x03\0\x01y\0\0\0\x20\x03\0\x01z\0\0\0\0\x01\0\x04kind\x02\0\0";
+    stream.put(CENTER, -1, 0, false, bytes, &[])?;
+    assert_eq!(stream.bounds(CENTER), Some((-1, 0, 0, 2, false)));
+    let scene = stream.prepare(CENTER)?.unwrap();
+    assert!(!scene.section_nonempty(0));
+    assert!(scene.section_nonempty(2));
+    assert_eq!(scene.instances.len(), 1);
+    assert_eq!(scene.instances[0].quads[0].texture, 2);
+    assert_eq!(
+        crate::mesher::mesh(scene, [-16, 32, 0])
+            .opaque
+            .vertices
+            .len(),
+        4
+    );
+    stream.put_column(
+        "world|overworld|0,0",
+        0,
+        0,
+        true,
+        col("minecraft:air"),
+        false,
+    )?;
+    assert_eq!(stream.prepare(CENTER)?.unwrap().instances.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn broken_model_is_a_mesh_error_not_a_terrain_error() -> Result<()> {
+    let mut doc = init();
+    doc["bundle"]["blockstates"]["minecraft:stone"] =
+        json!({"variants":{"":{"model":"test:marker"}}});
+    doc["bundle"]["models"]["test:marker"]["elements"][0]["from"] = Value::Null;
+    let mut stream = Stream::new(doc, &[], &[])?;
+    stream.put_column(CENTER, -1, 0, true, col("minecraft:stone"), false)?;
+    assert_eq!(stream.len(), 1);
+    assert!(stream.prepare(CENTER).is_err());
+    stream.put_column(CENTER, -1, 0, true, col("minecraft:air"), false)?;
+    assert!(stream.prepare(CENTER)?.is_some());
+    Ok(())
+}

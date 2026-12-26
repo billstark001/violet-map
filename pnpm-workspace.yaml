@@ -1,4 +1,6 @@
 packages:
   - packages/*
+  - renderer/data
+  - renderer/npm
 allowBuilds:
   esbuild: true
