@@ -45,3 +45,9 @@ opt-level = 3
 
 [profile.wasm.package.violet-wasm]
 opt-level = 3
+
+[profile.wasm.package.serde_json]
+opt-level = 3
+
+[profile.wasm.package.flate2]
+opt-level = 3

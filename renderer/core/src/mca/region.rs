@@ -1,6 +1,6 @@
 //! Read the location table once per region, then only the requested sectors.
 use anyhow::{Context, Result, bail, ensure};
-use flate2::read::{GzDecoder, ZlibDecoder};
+use flate2::bufread::{GzDecoder, ZlibDecoder};
 use std::{
     collections::{HashMap, hash_map::Entry},
     fs::File,
