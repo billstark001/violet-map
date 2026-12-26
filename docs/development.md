@@ -46,7 +46,7 @@ pnpm test:overlays
 pnpm test:transparency
 ```
 
-These commands run on Windows, macOS and Linux without Unix shell environment assignments. Asset extraction reads JARs in Node and does not require `unzip`. Artifact and benchmark subprocesses reuse the active pnpm executable; run their checks through the documented pnpm scripts. Browser checks use installed Chrome on macOS when available, otherwise Playwright Chromium; `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` explicitly selects another executable.
+These commands run on Windows, macOS and Linux without Unix shell environment assignments. Asset extraction reads JARs in Node and does not require `unzip`. Artifact and benchmark subprocesses reuse the active pnpm executable. Run their checks through the documented pnpm scripts. Local browser checks prefer installed Chrome on macOS and Windows when available, then Playwright Chromium. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to explicitly select another executable. The rendering tests require a functioning WebGPU adapter.
 
 Git keeps text files as LF on every platform through `.gitattributes`, so `format:check` also works with Windows `core.autocrlf=true`.
 
@@ -64,7 +64,7 @@ For a coordinated release, run `pnpm version:set <version>` (for example, `pnpm 
 
 ## CI/CD
 
-`.github/workflows/ci.yml` checks Linux, Windows and macOS on pushes and pull requests. Source checks run before compilation. Each runner builds the workspace and standalone viewer, runs the Rust and Node tests, checks relocated artifacts and exercises the browser with Playwright Chromium and SwiftShader. The software adapter is for isolated CI fixtures only. Use ordinary browser defaults for hardware benchmarks.
+`.github/workflows/ci.yml` checks Linux, Windows and macOS on pushes and pull requests. Source checks run before compilation. Each runner builds the workspace and standalone viewer, runs the Rust and Node tests, checks relocated artifacts and drives the hosted runner’s stable Chrome with Playwright. WebGPU tests select SwiftShader. The software adapter is for isolated CI fixtures only. Use ordinary browser defaults for hardware benchmarks.
 
 All three platforms exercise PGlite. Linux also checks PostgreSQL 17, database migrations and prefixed web and admin sites. Windows and macOS run the resource smoke benchmark. A separate Linux job builds and tests the production containers from a fresh checkout. Relocated CLI tests run built JavaScript without server, TypeScript sources, tsx, or a native keyring, then exercise optional direct access after adding server.
 

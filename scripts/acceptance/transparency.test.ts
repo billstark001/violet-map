@@ -1,5 +1,5 @@
 import { execute, stopProcess, waitForProcessOutput } from '../helpers/process.mjs';
-import { chromiumExecutablePath, webGpuTestArgs } from '../helpers/browser.mjs';
+import { launchTestBrowser } from '../helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs/promises';
@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { chromium } from 'playwright';
 import type {} from '../../packages/web/test/transparency-browser';
 
 const project = fileURLToPath(new URL('../../', import.meta.url));
@@ -50,11 +49,7 @@ test(
     t.after(() => stopProcess(server));
     const marker = await waitForProcessOutput(server, /Static Violet Map on :(\d+)(?=\/|\s)/, 'transparency fixture');
     const url = `http://127.0.0.1:${marker[1]}/test/transparency-browser.html`;
-    const browser = await chromium.launch({
-      executablePath: chromiumExecutablePath(),
-      headless: true,
-      args: webGpuTestArgs(),
-    });
+    const browser = await launchTestBrowser({ webgpu: true });
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 960, height: 720 }, deviceScaleFactor: 1 });
     await page.addInitScript('globalThis.__name = fn => fn');

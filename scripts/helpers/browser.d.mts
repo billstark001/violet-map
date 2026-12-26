@@ -1,2 +1,5 @@
 export function chromiumExecutablePath(): string | undefined;
-export function webGpuTestArgs(): string[];
+export function launchTestBrowser(options?: {
+  webgpu?: boolean;
+  timeout?: number;
+}): Promise<import('playwright').Browser>;

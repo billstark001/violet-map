@@ -1,5 +1,5 @@
 import { execute, stopProcess, waitForProcessOutput } from '../helpers/process.mjs';
-import { chromiumExecutablePath, webGpuTestArgs } from '../helpers/browser.mjs';
+import { launchTestBrowser } from '../helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs/promises';
@@ -8,7 +8,6 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
 import sharp from 'sharp';
 import { createApp } from '../../packages/server/src/app.js';
 import { createServices } from '../../packages/server/src/services.js';
@@ -407,11 +406,7 @@ test(
     t.after(() => stopProcess(fixture));
     const fixtureMarker = await waitForProcessOutput(fixture, /Static Violet Map on :(\d+)(?=\/|\s)/, 'built fixture');
     const fixtureUrl = `http://127.0.0.1:${fixtureMarker[1]}`;
-    const browser = await chromium.launch({
-      executablePath: chromiumExecutablePath(),
-      headless: true,
-      args: webGpuTestArgs(),
-    });
+    const browser = await launchTestBrowser({ webgpu: true });
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     await page.addInitScript('globalThis.__name = fn => fn');

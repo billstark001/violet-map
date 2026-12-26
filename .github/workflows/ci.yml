@@ -85,6 +85,7 @@ jobs:
 
       # The workspace build produces the Worker and map WASM bindings once.
       - run: pnpm build
+        id: build
       - run: pnpm build:viewer
       - run: cargo test --workspace --locked
         working-directory: renderer
@@ -97,16 +98,21 @@ jobs:
       - run: pnpm bench:resources --smoke
         if: runner.os != 'Linux'
 
-      - run: pnpm exec playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      # Report independent browser failures together, even when an earlier suite failed.
       - run: pnpm test:viewer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: pnpm test:overlays
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: pnpm test:transparency
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - name: Build prefixed web and admin sites
-        if: runner.os == 'Linux'
+        id: prefixed
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         run: |
           VITE_BASE_PATH=/map/ pnpm --filter @violet-map/web build
           VITE_BASE_PATH=/console/ pnpm --filter @violet-map/admin build
       - run: pnpm test:frontend
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (runner.os != 'Linux' || steps.prefixed.outcome == 'success') }}
 
   containers:
     runs-on: ubuntu-latest

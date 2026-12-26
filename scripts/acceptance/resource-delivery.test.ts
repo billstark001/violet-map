@@ -1,4 +1,4 @@
-import { chromiumExecutablePath } from '../helpers/browser.mjs';
+import { launchTestBrowser } from '../helpers/browser.mjs';
 import { freePort, stopProcess, waitForProcessOutput } from '../helpers/process.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
 import type { ResourceRef, ResourceKind } from '../../packages/core/src/resources.js';
 
 test(
@@ -103,11 +102,7 @@ test(
     vite.stdout.on('data', (bytes) => diagnostics.push(String(bytes)));
     const [origin] = await waitForProcessOutput(vite, /http:\/\/127\.0\.0\.1:\d+(?=\/|\s)/, 'Vite');
     stage = 'launching browser';
-    const browser = await chromium.launch({
-      timeout: 15_000,
-      executablePath: chromiumExecutablePath(),
-      headless: true,
-    });
+    const browser = await launchTestBrowser({ timeout: 15_000 });
     t.after(() => browser.close());
     const context = await browser.newContext();
     await context.addCookies([{ name: 'private-session', value: 'must-not-leak', url: origins[0] }]);
@@ -333,10 +328,7 @@ test(
     );
     t.after(() => stopProcess(vite));
     const [origin] = await waitForProcessOutput(vite, /http:\/\/127\.0\.0\.1:\d+(?=\/|\s)/, 'Vite');
-    const browser = await chromium.launch({
-      executablePath: chromiumExecutablePath(),
-      headless: true,
-    });
+    const browser = await launchTestBrowser();
     t.after(() => browser.close());
     const page = await browser.newPage();
     await page.goto(`${origin}/test/resource-delivery-browser.html?api=${encodeURIComponent(await serverOrigin(api))}`);

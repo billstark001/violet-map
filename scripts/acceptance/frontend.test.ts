@@ -1,4 +1,4 @@
-import { chromiumExecutablePath, webGpuTestArgs } from '../helpers/browser.mjs';
+import { launchTestBrowser } from '../helpers/browser.mjs';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -6,7 +6,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
 import { createApp } from '../../packages/server/src/app.js';
 import { createServices } from '../../packages/server/src/services.js';
 import { loadServerConfig } from '../../packages/server/src/configuration.js';
@@ -71,12 +70,7 @@ test('three origins: static prefixes, CORS pixels/WebGPU, uploads, capabilities 
       await site.close();
     }
   });
-  const chrome = chromiumExecutablePath();
-  const browser = await chromium.launch({
-    executablePath: chrome,
-    headless: true,
-    args: webGpuTestArgs(),
-  });
+  const browser = await launchTestBrowser({ webgpu: true });
   t.after(() => browser.close());
   const context = await browser.newContext({ locale: 'en-US' });
   await context.addInitScript('globalThis.__name = (fn) => fn');
