@@ -16,7 +16,8 @@ export function chromiumExecutablePath() {
 function softwareGpuArgs() {
   const args = ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader'];
   if (process.platform === 'linux') {
-    args.push('--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=vulkan', '--disable-vulkan-surface');
+    // Disabling the Vulkan surface breaks canvas copies and page screenshots.
+    args.push('--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=vulkan');
   } else {
     args.push('--use-angle=swiftshader');
   }

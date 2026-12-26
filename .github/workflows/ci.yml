@@ -101,6 +101,9 @@ jobs:
       # Report independent browser failures together, even when an earlier suite failed.
       - run: pnpm test:viewer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          # Include GPU-process diagnostics for the first Linux canvas.
+          DEBUG: ${{ runner.os == 'Linux' && 'pw:browser' || '' }}
       - run: pnpm test:overlays
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: pnpm test:transparency
