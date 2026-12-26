@@ -41,9 +41,9 @@ function sendMesh(response: Extract<WorkerResponse, { type: 'meshResult' | 'lodR
 function handle({ data: msg }: MessageEvent<WorkerRequest>) {
   switch (msg.type) {
     case 'init': {
-      const { grassColormap, foliageColormap, ...assets } = msg;
+      const { grassColormap, foliageColormap, assets } = msg;
       renderer?.free();
-      renderer = new ColumnRenderer(JSON.stringify(assets), grassColormap ?? empty, foliageColormap ?? empty);
+      renderer = new ColumnRenderer(assets, grassColormap ?? empty, foliageColormap ?? empty);
       break;
     }
     case 'drop':

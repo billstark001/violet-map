@@ -33,7 +33,7 @@ display.frame.ambient = 1;
 
 display.frame.clear = [16 / 255, 16 / 255, 16 / 255];
 
-const topTexture = display.texture(1, 1, new Uint8Array([255, 255, 255, 255]));
+const topTexture = display.terrain.texture(1, 1, new Uint8Array([255, 255, 255, 255]));
 const overlayScene = new OverlayScene(display, createOverlayMediaLoader(decodeOverlayMedia));
 const manager = new OverlayRuntime(overlayScene, overlayTransport);
 const limits = { ...OVERLAY_RENDER_LIMITS, ...OVERLAY_ADMISSION_LIMITS, ...OVERLAY_RESOURCE_LIMITS };
@@ -55,7 +55,7 @@ const terrain: number[] = [],
   liquids: number[] = [];
 
 function remove(ids: number[]) {
-  for (const id of ids) display.remove(id);
+  for (const id of ids) display.terrain.remove(id);
   ids.length = 0;
 }
 
@@ -75,7 +75,7 @@ function quad(
     vertices.flatMap((point) => point.map((v, i) => Math.round(((v - offset[i]) * 65535) / scale[i]))),
   );
   ids.push(
-    display.upload(
+    display.terrain.upload(
       layer,
       {
         positions,
@@ -304,7 +304,7 @@ const harness = {
     remove(terrain);
     remove(blocks);
     remove(liquids);
-    display.removeTexture(topTexture);
+    display.terrain.removeTexture(topTexture);
     display.dispose();
   },
 };

@@ -60,23 +60,86 @@ export function skyFrame(width: number, height: number, layout: 'single' | 'moon
   return layout === 'single' ? [width, height] : [Math.floor(width / 4), Math.floor(height / 2)];
 }
 
-let initialized: ReturnType<typeof init> | undefined;
-
-async function prepareDisplay() {
+export async function prepareDisplay() {
   if (!isSecureContext) throw new Error('WebGPU requires HTTPS or localhost. Open this map over a secure connection.');
   if (!('gpu' in navigator) || !navigator.gpu)
     throw new Error(
       'WebGPU is unavailable. Use a WebGPU browser with hardware acceleration and an up-to-date graphics driver.',
     );
-  initialized ??= init().catch((error) => {
-    initialized = undefined;
-    throw error;
-  });
-  await initialized;
+  // wasm-bindgen shares the in-flight instance and clears it on failure.
+  await init();
 }
 
-export class Display implements TerrainDisplay {
+type TerrainDevice = Pick<MapRenderer, 'upload' | 'visible' | 'remove' | 'texture' | 'remove_texture'>;
+
+/** The scheduler can finish its initial meshes while WebGPU is opening.
+ * IDs stay stable. Only live layers and their final visibility reach the GPU. */
+export class TerrainBuffers implements TerrainDisplay {
   private next = 1;
+  private device?: TerrainDevice;
+  private readonly queued = new Map<number, { args: Parameters<TerrainDisplay['upload']>; visible: boolean }>();
+  onRejectedColumn?: (cx: number, cz: number, error: unknown) => void;
+
+  attach(device: TerrainDevice) {
+    if (this.device) throw new Error('terrain already attached');
+    this.device = device;
+    for (const [id, { args, visible }] of this.queued) {
+      try {
+        this.write(device, id, ...args);
+        if (!visible) device.visible(id, false);
+      } catch (error) {
+        // Cached meshes first reach Rust validation here. Discard every
+        // layer in the failed column, including those still in this queue.
+        if (!this.onRejectedColumn) throw error;
+        const [, , x, , z] = args;
+        this.onRejectedColumn(x / 16, z / 16, error);
+      }
+    }
+    this.onRejectedColumn = undefined;
+    this.queued.clear();
+  }
+  private write(
+    device: TerrainDevice,
+    id: number,
+    layer: Layer,
+    mesh: MeshBuffers,
+    x: number,
+    y: number,
+    z: number,
+    texture?: number,
+  ) {
+    const { positions, colors, lights, uvs, atlasRects, animations, indices } = mesh;
+    device.upload(id, layer, x, y, z, positions, colors, lights, uvs, atlasRects, animations, indices, texture);
+  }
+  upload(layer: Layer, mesh: MeshBuffers, x: number, y: number, z: number, texture?: number) {
+    const id = this.next++;
+    if (this.device) this.write(this.device, id, layer, mesh, x, y, z, texture);
+    else this.queued.set(id, { args: [layer, mesh, x, y, z, texture], visible: true });
+    return id;
+  }
+  visible(id: number, value: boolean) {
+    if (this.device) this.device.visible(id, value);
+    else {
+      const pending = this.queued.get(id);
+      if (pending) pending.visible = value;
+    }
+  }
+  remove(id: number) {
+    if (this.queued.size) this.queued.delete(id);
+    this.device?.remove(id);
+  }
+  texture(width: number, height: number, rgba: Uint8Array) {
+    if (!this.device) throw new Error('top map requires an attached device');
+    const id = this.next++;
+    this.device.texture(id, width, height, rgba);
+    return id;
+  }
+  removeTexture(id: number) {
+    this.device?.remove_texture(id);
+  }
+}
+
+export class Display {
   private disposed = false;
   private stats: Partial<TransparencyDiagnosticSnapshot> = {};
   readonly adapter: string;
@@ -99,13 +162,15 @@ export class Display implements TerrainDisplay {
   private constructor(
     readonly canvas: HTMLCanvasElement,
     readonly gpu: MapRenderer,
+    readonly terrain: TerrainBuffers,
   ) {
     this.adapter = gpu.info();
+    terrain.attach(gpu);
   }
   static async open(
     canvas: HTMLCanvasElement,
     atlas?: DisplayAtlas,
-    options: { mipmaps?: boolean; high?: boolean; atomic?: boolean } = {},
+    options: { mipmaps?: boolean; high?: boolean; atomic?: boolean; terrain?: TerrainBuffers } = {},
   ) {
     await prepareDisplay();
     const { width, height, pixels, table } = atlas ?? {
@@ -124,7 +189,12 @@ export class Display implements TerrainDisplay {
       options.high ?? true,
       options.atomic ?? false,
     );
-    return new Display(canvas, gpu);
+    try {
+      return new Display(canvas, gpu, options.terrain ?? new TerrainBuffers());
+    } catch (error) {
+      gpu.free();
+      throw error;
+    }
   }
 
   setAtlas(atlas: BuiltAtlas) {
@@ -138,7 +208,7 @@ export class Display implements TerrainDisplay {
       const { image, layout } = source;
       const canvas = document.createElement('canvas');
       [canvas.width, canvas.height] = skyFrame(image.width, image.height, layout);
-      canvas.getContext('2d')!.drawImage(image, 0, 0);
+      canvas.getContext('2d', { willReadFrequently: true })!.drawImage(image, 0, 0);
       this.gpu.celestial(kind === 'moon', canvas.width, canvas.height, readPixels(canvas));
     }
     return { sun: sources.sun?.id ?? null, moon: sources.moon?.id ?? null };
@@ -148,26 +218,6 @@ export class Display implements TerrainDisplay {
       h = Math.max(1, Math.floor(height));
     if (this.canvas.width === w && this.canvas.height === h) return;
     this.gpu.resize(w, h);
-  }
-  texture(width: number, height: number, rgba: Uint8Array) {
-    const id = this.next++;
-    this.gpu.texture(id, width, height, rgba);
-    return id;
-  }
-  removeTexture(id: number) {
-    this.gpu.remove_texture(id);
-  }
-  upload(layer: Layer, mesh: MeshBuffers, x: number, y: number, z: number, texture?: number) {
-    const id = this.next++;
-    const { positions, colors, lights, uvs, atlasRects, animations, indices } = mesh;
-    this.gpu.upload(id, layer, x, y, z, positions, colors, lights, uvs, atlasRects, animations, indices, texture);
-    return id;
-  }
-  visible(id: number, value: boolean) {
-    this.gpu.visible(id, value);
-  }
-  remove(id: number) {
-    this.gpu.remove(id);
   }
   draw(camera: ActiveCamera) {
     const { x, y, z } = camera.position,

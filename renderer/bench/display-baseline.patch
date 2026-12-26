@@ -5,6 +5,9 @@ index 0b1774a..9168854 100644
 @@ -10 +10 @@ THREE.ColorManagement.enabled = false;
 -export async function run(workerUrl, capture, turns) {
 +export async function run(workerUrl, capture, turns, high, atomic, mipmaps) {
+@@ -38 +38 @@ export async function run(workerUrl, capture, turns) {
+-  worker.postMessage(init);
++  worker.postMessage({ type: 'init', assets: JSON.stringify(init), grassColormap: null, foliageColormap: null });
 @@ -55,0 +56,5 @@ export async function run(workerUrl, capture, turns) {
 +  if (mipmaps) {
 +    texture.minFilter = THREE.LinearMipmapLinearFilter;

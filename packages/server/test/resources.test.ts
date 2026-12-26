@@ -159,6 +159,38 @@ test('resolve renews the completed batch window, rejects expired intermediate pi
   assert.equal(services.resources.repository!.handoff.budget.bytes, 0);
 });
 
+test('renderRoot tracks biome and dimension changes but survives identical source rewrites', async (t) => {
+  const root = await rootFixture(t);
+  const services = await createServices(
+    loadServerConfig({
+      env: { DEPLOYMENT_PROFILE: 'public', DATA_DIR: root, WORLDS_DIR: path.join(root, 'worlds') },
+      cwd: root,
+    }),
+  );
+  t.after(() => services.close());
+  const { resources, gameData } = services;
+  assert.ok(gameData);
+  const replace = async (name: string, data: unknown) => {
+    await resources.mutateSource(() => gameData.writeDataFile(name, data));
+    return resources.head('world');
+  };
+  const biomes = (water: number) => ({
+    default: { temperature: 0.8, downfall: 0.4, effects: { sky_color: 1, fog_color: 2, water_color: water } },
+  });
+  const dimensions = (sky: boolean) => ({
+    [dim]: { hasSkyLight: sky, ambientLight: 0, sky: 'normal', defaultBiome: 'default' },
+  });
+  await replace('biomes.json', biomes(3));
+  const initial = await replace('dimensions.json', dimensions(true));
+  const tinted = await replace('biomes.json', biomes(4));
+  assert.notEqual(tinted.renderRoot, initial.renderRoot);
+  const dark = await replace('dimensions.json', dimensions(false));
+  assert.notEqual(dark.renderRoot, tinted.renderRoot);
+  const rewritten = await replace('dimensions.json', dimensions(false));
+  assert.notEqual(rewritten.generation, dark.generation);
+  assert.equal(rewritten.renderRoot, dark.renderRoot);
+});
+
 test('bounded world observations avoid validated body reads and hash bytes when only weak metadata is available', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 10000 });
   const root = await rootFixture(t);

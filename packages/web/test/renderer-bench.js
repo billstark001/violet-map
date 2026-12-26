@@ -2,6 +2,7 @@
 import { PerspectiveCamera } from '../src/render/camera';
 import { Display } from '../src/render/display';
 import { textureAnimationData } from '../src/atlas';
+import { workerInit } from '../src/worker/protocol';
 import { ChunkScene } from '../src/render/chunkScene';
 
 export async function run(workerUrl, capture, turns, high, atomic, mipmaps) {
@@ -32,7 +33,8 @@ export async function run(workerUrl, capture, turns, high, atomic, mipmaps) {
     worker.postMessage(data);
     return result;
   }
-  worker.postMessage(init);
+  const { grassColormap, foliageColormap, ...assets } = init;
+  worker.postMessage(workerInit(assets, grassColormap, foliageColormap));
   const ready = Promise.all(columns.map(request));
   const canvas = document.createElement('canvas');
   canvas.width = 960;
@@ -92,7 +94,7 @@ export async function run(workerUrl, capture, turns, high, atomic, mipmaps) {
   const meshed = performance.now();
   const renderer = await pending;
   const gpu = renderer.adapter;
-  const display = new ChunkScene(renderer);
+  const display = new ChunkScene(renderer.terrain);
   const installing = performance.now();
   meshes.forEach((mesh, i) => install(columns[i], mesh));
   display.updateVisibility(new Set(columns.map((c) => c.key)));

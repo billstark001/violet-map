@@ -3,8 +3,7 @@ import type { LodStep } from '../view/terrain';
 import type { AssetBundle, AtlasIndex, BlockInfoMap, TextureAlphaMap } from '@violet-map/core/assets';
 import type { BiomeMap, DimensionDef } from '@violet-map/core/domain';
 
-export interface WorkerInit {
-  type: 'init';
+interface MeshAssets {
   bundle: AssetBundle;
   blockInfo: BlockInfoMap;
   biomes: BiomeMap;
@@ -12,8 +11,23 @@ export interface WorkerInit {
   avgColors: Record<string, [number, number, number]>;
   textureHasAlpha: TextureAlphaMap;
   textureAnimationIds: Record<string, number>;
+}
+
+export interface WorkerInit {
+  type: 'init';
+  assets: string;
   grassColormap: Uint8Array | null;
   foliageColormap: Uint8Array | null;
+}
+
+// ColumnRenderer consumes JSON. Encode once per resource root so each worker
+// can load it without cloning a graph of model objects and serializing it again.
+export function workerInit(
+  assets: MeshAssets,
+  grassColormap: Uint8Array | null,
+  foliageColormap: Uint8Array | null,
+): WorkerInit {
+  return { type: 'init', assets: JSON.stringify(assets), grassColormap, foliageColormap };
 }
 
 export type WorkerRequest =

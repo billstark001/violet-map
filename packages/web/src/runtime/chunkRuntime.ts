@@ -8,6 +8,7 @@ import type { ViewerResourceBudget } from '../scheduling/resourceBudget';
 import { selectResidencyReleases, workerDataReleasable, WORKER_NEIGHBOR_HOLD_MS } from '../scheduling/chunkResidency';
 import { EMPTY_CHUNK_DISPLAY, type ChunkDisplayState } from '../view/terrain';
 import { ChunkIoBatch } from './chunkIo';
+import { buildRenderKey } from '../resources/renderKey';
 import type { ChunkDisplay } from './chunkDisplay';
 import { LoadingMetrics } from '../diagnostics/loadingMetrics';
 
@@ -118,6 +119,7 @@ type IoQueueKind = 'hash' | 'fetch';
 
 interface ChunkEntry extends ChunkSchedulerEntry, ChunkDisplayState {
   ioRequest?: symbol;
+  bypassMeshCache?: boolean;
   retryAttempts: number;
   lastError?: string;
   readyContentDigest?: string;
@@ -150,7 +152,6 @@ export interface ChunkRuntimeOptions {
   sourceScope: string;
   world: string;
   dimension: string;
-  renderKey: string;
   dimensionDef: DimensionDef;
   /** When true, chunk scheduling never requests LOD meshes; only full meshes are generated/displayed. */
   disableLod?: boolean;
@@ -173,6 +174,7 @@ export class ChunkRuntime {
   private meshJobs = new Map<number, MeshJob>();
   private meshFlushScheduled = false;
   private meshFlushing = false;
+  private preloadTimer?: ReturnType<typeof setInterval>;
   private healthTimer?: ReturnType<typeof setInterval>;
   private workerRestartTimer?: ReturnType<typeof setTimeout>;
   private workerRestarts = 0;
@@ -198,15 +200,17 @@ export class ChunkRuntime {
 
   constructor(
     private readonly terrain: ChunkDisplay,
-    private readonly initPayload: Omit<WorkerInit, 'type'>,
+    private readonly initPayload: WorkerInit,
     private opts: ChunkRuntimeOptions,
     private readonly budget: ViewerResourceBudget,
   ) {
     this.scheduler = new ChunkScheduler();
     void this.loadChunkSourceCoverage();
-    const workerCount = this.budget.meshWorkers;
-    for (let i = 0; i < workerCount; i++) {
-      this.createWorker(i);
+    try {
+      for (let i = 0; i < this.budget.meshWorkers; i++) this.createWorker(i);
+    } catch (error) {
+      this.dispose();
+      throw error;
     }
     this.healthTimer = setInterval(() => this.checkWorkerHealth(), 1000);
   }
@@ -226,7 +230,7 @@ export class ChunkRuntime {
       this.recoverWorkers(event.message || 'mesh worker failed');
     };
     worker.onmessageerror = () => this.recoverWorkers('mesh worker message could not be decoded');
-    worker.postMessage({ type: 'init', ...this.initPayload } satisfies WorkerInit);
+    worker.postMessage(this.initPayload);
   }
 
   private checkWorkerHealth() {
@@ -426,7 +430,7 @@ export class ChunkRuntime {
       capturedAt: new Date().toISOString(),
       world: `${this.opts.sourceScope}:${this.opts.world}`,
       dimension: this.opts.dimension,
-      renderKey: this.opts.renderKey,
+      renderKey: buildRenderKey(this.opts.renderRoot),
       topDownView: this.terrain.view.topDownView,
       topClipRange: { ...this.terrain.view.topClipRange },
       scheduling: this.scheduler.diagnosticSnapshot(now, this.chunks),
@@ -479,10 +483,52 @@ export class ChunkRuntime {
     }
   }
 
+  /** Drive the normal scheduler until the first frame takes over. A single
+   * tick is insufficient because incoming coverage can clear all demands. */
+  preload(view: ViewState, onFailure: (error: unknown) => void) {
+    this.endPreload();
+    this.terrain.setView(view);
+    this.preloadTimer = setInterval(() => {
+      try {
+        if (!this.stagingFull()) this.tick(view, performance.now());
+      } catch (error) {
+        this.endPreload();
+        onFailure(error);
+      }
+    }, UPDATE_INTERVAL_MS);
+    this.tick(view, performance.now());
+  }
+
+  rejectPreloadedColumn(cx: number, cz: number, error: unknown) {
+    const entry = this.chunks.get(this.key(cx, cz));
+    if (!entry || this.disposed) return;
+    this.removeDisplayedMesh(entry);
+    entry.bypassMeshCache = true;
+    entry.lastError = String(error);
+    this.markDirty(entry);
+  }
+
+  private endPreload() {
+    if (this.preloadTimer === undefined) return;
+    clearInterval(this.preloadTimer);
+    this.preloadTimer = undefined;
+  }
+
+  // Bound work while waiting for a slow device. Already dispatched jobs
+  // can finish. A regular view update resumes both queues.
+  private stagingFull() {
+    return this.preloadTimer !== undefined && this.terrain.meshBytes >= this.budget.workerBytes / 8;
+  }
+
   /** 每帧调用（内部节流）。 */
   update(view: ViewState, now: number, force = false) {
+    this.endPreload();
     this.terrain.setView(view);
     if (!force && now - this.lastUpdate < UPDATE_INTERVAL_MS) return;
+    this.tick(view, now);
+  }
+
+  private tick(view: ViewState, now: number) {
     this.lastUpdate = now;
 
     const entriesBefore = this.chunks.size;
@@ -574,7 +620,7 @@ export class ChunkRuntime {
   // #region Mesh task lifecycle
 
   private flushMeshQueue() {
-    if (this.disposed || !this.workers.length || this.meshFlushing) return;
+    if (this.disposed || !this.workers.length || this.meshFlushing || this.stagingFull()) return;
     this.meshFlushing = true;
     try {
       const now = performance.now();
@@ -772,7 +818,7 @@ export class ChunkRuntime {
     return {
       world: `${this.opts.sourceScope}:${this.opts.world}`,
       dimension: this.opts.dimension,
-      renderKey: this.opts.renderKey,
+      renderKey: buildRenderKey(this.opts.renderRoot),
       cx: e.cx,
       cz: e.cz,
       contentKey: contentHash,
@@ -887,7 +933,8 @@ export class ChunkRuntime {
       return false;
     }
     const version = this.beginPendingMesh(e, kind, step, cache);
-    const lookup = cache.stable ? getCachedMesh({ ...cache.parts, step }) : Promise.resolve(undefined);
+    const lookup =
+      cache.stable && !e.bypassMeshCache ? getCachedMesh({ ...cache.parts, step }) : Promise.resolve(undefined);
     void lookup
       .then((hit) => {
         const job = this.meshJobs.get(version);
@@ -945,7 +992,7 @@ export class ChunkRuntime {
   }
 
   private flushIoQueue(kind: IoQueueKind) {
-    if (this.disposed || !this.workers.length) return;
+    if (this.disposed || !this.workers.length || this.stagingFull()) return;
     while (true) {
       const now = performance.now();
       const work = this.scheduler.nextWork({
@@ -1515,6 +1562,7 @@ export class ChunkRuntime {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.endPreload();
     this.requests.abort();
     if (this.healthTimer) clearInterval(this.healthTimer);
     if (this.workerRestartTimer) clearTimeout(this.workerRestartTimer);

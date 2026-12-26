@@ -4,7 +4,6 @@ import { loadBrowserImage } from './browserImage';
 import { resourceDownloader } from './resources/download';
 
 export interface BuiltAtlas {
-  cacheKey: string;
   canvas: HTMLCanvasElement;
   index: AtlasIndex;
   avgColors: Record<string, [number, number, number]>;
@@ -74,12 +73,11 @@ export async function buildAtlas(ids: string[], signal?: AbortSignal): Promise<B
   const canvas = document.createElement('canvas');
   canvas.width = manifest.width;
   canvas.height = manifest.height;
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('atlas canvas is unavailable');
   context.imageSmoothingEnabled = false;
   context.drawImage(image, 0, 0);
   return {
-    cacheKey: manifest.cacheKey,
     canvas,
     index: manifest.index,
     avgColors: manifest.avgColors,
@@ -94,7 +92,7 @@ export async function loadColormap(id: string, signal?: AbortSignal): Promise<Ui
   if (!image) return null;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 256;
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('colormap canvas is unavailable');
   context.drawImage(image, 0, 0, 256, 256);
   return new Uint8Array(context.getImageData(0, 0, 256, 256).data.buffer);

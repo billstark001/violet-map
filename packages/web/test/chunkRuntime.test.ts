@@ -9,6 +9,56 @@ import { ChunkRuntime } from '../src/runtime/chunkRuntime.js';
 import { encode } from '@msgpack/msgpack';
 import { chunkKey } from '../src/worker/protocol.js';
 
+test('preloading keeps scheduling until its buffer budget, first live view or disposal', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const ticks: string[] = [];
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    terrain: { setView() {}, meshBytes: 0, dispose() {} },
+    budget: { workerBytes: 1024 },
+    requests: new AbortController(),
+    scheduler: new ChunkScheduler(),
+    metrics: new LoadingMetrics(),
+    chunks: new Map(),
+    deferredMeshTimers: new Map(),
+    meshJobs: new Map(),
+    workers: [],
+    tick(view: string) {
+      ticks.push(view);
+    },
+  });
+  runtime.preload('initial', assert.fail);
+  t.mock.timers.tick(80);
+  assert.deepEqual(ticks, ['initial', 'initial']);
+  runtime.terrain.meshBytes = 128;
+  t.mock.timers.tick(500);
+  assert.equal(ticks.length, 2);
+  runtime.update('live', performance.now(), true);
+  runtime.terrain.meshBytes = 0;
+  t.mock.timers.tick(500);
+  assert.deepEqual(ticks, ['initial', 'initial', 'live']);
+  runtime.preload('cancelled', assert.fail);
+  runtime.dispose();
+  t.mock.timers.tick(500);
+  assert.equal(ticks.length, 4);
+});
+
+test('a failing preload stops its timer and reports once', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let calls = 0;
+  const failures: unknown[] = [];
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    terrain: { setView() {}, meshBytes: 0 },
+    budget: { workerBytes: 1024 },
+    tick() {
+      if (++calls > 1) throw new Error('scheduler failed');
+    },
+  });
+  runtime.preload('initial', (error: unknown) => failures.push(String(error)));
+  t.mock.timers.tick(500);
+  assert.equal(calls, 2);
+  assert.deepEqual(failures, ['Error: scheduler failed']);
+});
+
 // Drive a mesh request through the real cache/error path, with only the worker
 // boundary replaced. No browser globals or GPU device are needed.
 test('a failed Worker send revokes the remaining dispatch plan and releases its execution slots', async (t) => {
@@ -486,7 +536,7 @@ test('a known neighborhood hits cached geometry before restoring any worker colu
   const manager = Object.assign(Object.create(ChunkRuntime.prototype), {
     metrics: new LoadingMetrics(),
     chunks: new Map(entries.map((e) => [e.key, e])),
-    opts: { sourceScope: 'scope', world: 'world', dimension: 'minecraft:overworld', renderKey: 'r' },
+    opts: { sourceScope: 'scope', world: 'world', dimension: 'minecraft:overworld', renderRoot: 'r' },
     workers: [{}],
     meshJobs: new Map(),
     versionCounter: 0,

@@ -3,6 +3,7 @@ import { PerspectiveCamera } from '../src/render/camera.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ChunkScene } from '../src/render/chunkScene.js';
+import { TerrainBuffers } from '../src/render/display.js';
 import { meshByteLength, SECTION_VISIBILITY_ALL } from '../src/view/meshBuffers.js';
 import { UNCLIPPED_VIEW } from '../src/view/worldGeometry.js';
 import { RecordingDisplay } from './helpers/terrainDisplay.js';
@@ -14,6 +15,101 @@ const mesh = {
   lights: new Uint8Array(6),
 };
 const entry = { key: 'chunk', cx: -2, cz: 3, surfaceY: 64 };
+
+test('device startup only uploads surviving layers with their latest visibility and stable handles', () => {
+  const buffers = new TerrainBuffers();
+  const scene = new ChunkScene(buffers);
+  scene.replace(entry, { mode: 'lod', mesh }, 1, 2);
+  scene.replace(
+    entry,
+    {
+      mode: 'full',
+      sections: [{ sy: -1, layers: { opaque: mesh, specialCutout: mesh }, visibility: SECTION_VISIBILITY_ALL }],
+    },
+    2,
+    1,
+  );
+  const calls: unknown[] = [];
+  const device: Parameters<TerrainBuffers['attach']>[0] = {
+    upload(id, layer, x, y, z, positions) {
+      assert.equal(positions, mesh.positions);
+      calls.push([id, layer, x, y, z]);
+    },
+    visible(id, value) {
+      calls.push([id, value]);
+    },
+    remove(id) {
+      calls.push([id]);
+    },
+    texture() {
+      assert.fail('unexpected texture');
+    },
+    remove_texture() {
+      assert.fail('unexpected texture');
+    },
+  };
+  buffers.attach(device);
+  assert.deepEqual(calls, [
+    [2, 'opaque', -32, -16, 48],
+    [3, 'specialCutout', -32, -16, 48],
+    [3, false],
+  ]);
+  assert.throws(() => buffers.attach(device), /already attached/);
+  calls.length = 0;
+  scene.updateVisibility(new Set([entry.key]));
+  scene.dispose();
+  assert.deepEqual(calls, [[3, true], [2], [3]]);
+  const cancelled = new TerrainBuffers();
+  const abandoned = new ChunkScene(cancelled);
+  abandoned.replace(entry, { mode: 'lod', mesh }, 1, 2);
+  abandoned.dispose();
+  calls.length = 0;
+  cancelled.attach(device);
+  assert.deepEqual(calls, []);
+});
+
+test('a rejected staged layer releases only its own column, including any unsubmitted layers', () => {
+  const buffers = new TerrainBuffers();
+  const scene = new ChunkScene(buffers);
+  const other = { ...entry, cx: 4, key: 'other' };
+  scene.replace(
+    entry,
+    {
+      mode: 'full',
+      sections: [
+        { sy: 0, layers: { opaque: mesh, cutout: mesh, translucent: mesh }, visibility: SECTION_VISIBILITY_ALL },
+      ],
+    },
+    1,
+    1,
+  );
+  scene.replace(other, { mode: 'lod', mesh }, 1, 2);
+  const live = new Set<number>();
+  const submitted: number[] = [];
+  buffers.onRejectedColumn = (cx, cz, error) => {
+    assert.deepEqual([cx, cz], [entry.cx, entry.cz]);
+    assert.match(String(error), /indices/);
+    scene.remove(entry.key);
+  };
+  buffers.attach({
+    upload(id) {
+      submitted.push(id);
+      if (id === 2) throw new Error('invalid terrain indices');
+      live.add(id);
+    },
+    remove(id) {
+      live.delete(id);
+    },
+    visible() {},
+    texture() {},
+    remove_texture() {},
+  });
+  assert.deepEqual(submitted, [1, 2, 4]);
+  assert.deepEqual([...live], [4]);
+  assert.equal(scene.meshBytes, meshByteLength(mesh));
+  scene.dispose();
+  assert.equal(live.size, 0);
+});
 
 test('section visibility revisits independent entrances and stops at a solid neighbor', () => {
   const mask = (pairs: number[][]) =>

@@ -11,12 +11,11 @@ import { ResourceError } from '@violet-map/core/resources';
 
 import { PerspectiveCamera, OrthographicCamera, type ActiveCamera } from './camera';
 import { fetchWorldCapabilities } from '../api';
-import { Display, type Rgb, type TransparencyDiagnosticSnapshot } from './display';
+import { Display, TerrainBuffers, type Rgb, type TransparencyDiagnosticSnapshot } from './display';
 import { loadViewerResources, type ViewerResources } from '../runtime/viewerResources';
 import { browserStorage, readStored } from '../browserStorage';
 import { resourceClient } from '../resources/client';
 import { serviceCapabilities } from '../runtime';
-import type { WorkerInit } from '../worker/protocol';
 import {
   buildViewUrl,
   lookAtTargetFromParams,
@@ -105,13 +104,14 @@ type ViewerDimensionDef = DimensionMap[string] | typeof DEFAULT_DIMENSION_DEF;
 
 type SkyDiagnosticSnapshot = ReturnType<Display['setSky']>;
 
-interface Engine {
+interface TerrainContext extends Pick<ViewerResources, 'renderRoot' | 'initPayload' | 'dimensions'> {
   budget: ViewerResourceBudget;
+  buffers: TerrainBuffers;
+}
+
+interface Engine extends TerrainContext, ViewerCameras {
   display: Display;
   animation: number;
-  perspectiveCamera: PerspectiveCamera;
-  topPerspectiveCamera: PerspectiveCamera;
-  topOrthographicCamera: OrthographicCamera;
   activeCamera: ActiveCamera;
   flyControls: FlyControls;
   topPerspectiveControls: TopDownControls;
@@ -120,10 +120,7 @@ interface Engine {
   overlays: OverlayRuntime;
   overlayScene: OverlayScene;
   sky: SkyDiagnosticSnapshot;
-  renderKey: string;
-  initPayload: Omit<WorkerInit, 'type'>;
   biomes: BiomeMap;
-  dimensions: DimensionMap;
 }
 
 interface ViewerCameras {
@@ -196,7 +193,7 @@ function isTopViewMode(mode: ViewMode): boolean {
   return mode === 'topPerspective' || mode === 'topOrthographic';
 }
 
-function cameraForMode(engine: Engine, mode: ViewMode): ActiveCamera {
+function cameraForMode(engine: ViewerCameras, mode: ViewMode): ActiveCamera {
   if (mode === 'topPerspective') return engine.topPerspectiveCamera;
   if (mode === 'topOrthographic') return engine.topOrthographicCamera;
   return engine.perspectiveCamera;
@@ -279,6 +276,7 @@ function createPerspectiveCamera(
   );
   camera.position.set(initialView.x, initialView.y, initialView.z);
   const lookAtTarget = initialView.hasAngles ? null : lookAtTargetFromParams(params, camera.position);
+  if (initialView.hasAngles) camera.rotation.set(initialView.pitch, initialView.yaw, 0);
   if (lookAtTarget) camera.lookAt(...lookAtTarget);
   return camera;
 }
@@ -338,32 +336,19 @@ function createControls(
   return { flyControls, topPerspectiveControls, topOrthographicControls };
 }
 
-function createInitPayload(resources: ViewerResources): Omit<WorkerInit, 'type'> {
-  return {
-    bundle: resources.bundle,
-    blockInfo: resources.blockInfo,
-    biomes: resources.biomes,
-    atlasIndex: resources.atlas.index,
-    avgColors: resources.atlas.avgColors,
-    textureHasAlpha: resources.atlas.hasAlpha,
-    textureAnimationIds: resources.atlas.animations.ids,
-    grassColormap: resources.grassMap,
-    foliageColormap: resources.foliageMap,
-  };
-}
-
-async function openCanvas(container: HTMLElement) {
+async function openCanvas(container: HTMLElement, terrain: TerrainBuffers) {
   const canvas = document.createElement('canvas');
   const ratio = pixelRatio();
   canvas.width = Math.max(1, Math.floor(container.clientWidth * ratio));
   canvas.height = Math.max(1, Math.floor(container.clientHeight * ratio));
   canvas.style.width = canvas.style.height = '100%';
-  return Display.open(canvas, undefined, { mipmaps: true });
+  return Display.open(canvas, undefined, { mipmaps: true, terrain });
 }
 
 function createEngine(
   display: Display,
-  container: HTMLElement,
+  terrain: TerrainContext,
+  cameras: ViewerCameras,
   resources: ViewerResources,
   initialView: InitialView,
   initialViewMode: ViewMode,
@@ -374,19 +359,15 @@ function createEngine(
   display.setAtlas(resources.atlas);
   const sky = display.setSky(resources.sky);
   display.frame.clear = hexToRgb(0x78a7ff);
-  const cameras = createCameras(container, initialView);
   const controls = createControls(canvas, cameras, initialView, fastMoveMultiplier, inertiaEnabled);
-  const budget = resolveViewerResourceBudget(readViewerCapabilities());
   const overlayScene = new OverlayScene(display, createOverlayMediaLoader(decodeOverlayMedia));
-  const topMap = new TopMapRuntime(new TopMapScene(display), budget.topMapResidentTiles);
+  const topMap = new TopMapRuntime(new TopMapScene(display.terrain), terrain.budget.topMapResidentTiles);
 
   const engine: Engine = {
-    budget,
+    ...terrain,
+    ...cameras,
     display,
     animation: 0,
-    perspectiveCamera: cameras.perspectiveCamera,
-    topPerspectiveCamera: cameras.topPerspectiveCamera,
-    topOrthographicCamera: cameras.topOrthographicCamera,
     activeCamera: cameras.perspectiveCamera,
     flyControls: controls.flyControls,
     topPerspectiveControls: controls.topPerspectiveControls,
@@ -396,9 +377,6 @@ function createEngine(
     overlayScene,
     sky,
     biomes: resources.biomes,
-    dimensions: resources.dimensions,
-    renderKey: resources.renderKey,
-    initPayload: createInitPayload(resources),
   };
   engine.activeCamera = cameraForMode(engine, initialViewMode);
   setControlsEnabled(engine, initialViewMode);
@@ -648,19 +626,22 @@ function renderFrame({ engine, chunks, latestStats, props, capabilities, state }
   engine.display.draw(camera);
 }
 
-function createChunkRuntime(engine: Engine, props: ViewerOptions): ChunkRuntime {
+function createChunkRuntime(
+  engine: TerrainContext,
+  props: ViewerOptions,
+  topMap: () => TopMapRuntime | undefined,
+): ChunkRuntime {
   const dimDef = dimensionDefinition(engine.dimensions, props.dimension);
   return new ChunkRuntime(
-    new ChunkScene(engine.display),
+    new ChunkScene(engine.buffers),
     engine.initPayload,
     {
-      renderRoot: resourceClient.current(props.world)!.renderRoot,
+      renderRoot: engine.renderRoot,
       world: props.world,
       sourceScope: resourceClient.current(props.world)!.sourceScope,
       dimension: props.dimension,
-      renderKey: engine.renderKey,
       dimensionDef: dimDef,
-      topMapSurfaceYAt: (cx, cz) => engine.topMap.surfaceYAtChunk(cx, cz),
+      topMapSurfaceYAt: (cx, cz) => topMap()?.surfaceYAtChunk(cx, cz) ?? null,
       disableLod: false,
       scheduling: schedulerTuningForPreset(props.schedulerPreset, props.viewDistance, props.lodDistance),
     },
@@ -709,6 +690,7 @@ function updateRuntimeAfterCameraTarget(engine: Engine, chunks: ChunkRuntime | n
 export class ViewerController {
   private engine: Engine | null = null;
   private chunks: ChunkRuntime | null = null;
+  private preparing: ChunkRuntime | null = null;
   private latestStats: ChunkSchedulerStats = { ...EMPTY_CHUNK_SCHEDULER_STATS };
   private capabilities: WorldCapabilities | null = null;
   private worldRequest: AbortController | null = null;
@@ -726,6 +708,7 @@ export class ViewerController {
     private readonly onReady?: () => void,
   ) {
     this.unsubscribe = resourceClient.subscribe((previous, current) => {
+      this.discardPreparation();
       if (current.renderRoot !== previous.renderRoot) {
         this.resourceRequest.abort();
         this.resourceRequest = new AbortController();
@@ -742,15 +725,52 @@ export class ViewerController {
     void this.initialize();
   }
 
+  private discardPreparation() {
+    this.preparing?.dispose();
+    this.preparing = null;
+  }
+
+  private prepareTerrain(resources: ViewerResources, buffers: TerrainBuffers) {
+    const terrain: TerrainContext = {
+      buffers,
+      budget: resolveViewerResourceBudget(readViewerCapabilities()),
+      renderRoot: resources.renderRoot,
+      initPayload: resources.initPayload,
+      dimensions: resources.dimensions,
+    };
+    const initialView = readInitialView(location.search, readStored(browserStorage('localStorage'), VIEW_STORAGE_KEY));
+    const cameras = createCameras(this.container, initialView);
+    const props = this.props;
+    const head = props.world && resourceClient.current(props.world);
+    // Only the initial load has no live terrain. Never run two worker pools
+    // during device recovery or a resource-root replacement.
+    if (!this.engine && head && head.renderRoot === resources.renderRoot) {
+      const chunks = createChunkRuntime(terrain, props, () => this.engine?.topMap);
+      this.preparing = chunks;
+      buffers.onRejectedColumn = (cx, cz, error) => chunks.rejectPreloadedColumn(cx, cz, error);
+      const camera = cameraForMode(cameras, props.viewMode);
+      chunks.preload(captureView(camera, isTopViewMode(props.viewMode), props.topClipRange), (error) => {
+        this.discardPreparation();
+        this.onError(error instanceof Error ? error.message : String(error));
+      });
+    }
+    return { resources, terrain, cameras, initialView };
+  }
+
   private async initialize(restoring?: ViewerResources): Promise<void> {
     const generation = ++this.resourceGeneration;
     const controller = this.resourceRequest;
     // Device selection and shader compilation overlap resource fetches. The
     // canvas stays detached until its verified atlas and sky are installed.
-    const pending = openCanvas(this.container);
+    const buffers = new TerrainBuffers();
+    const pending = openCanvas(this.container, buffers);
     let attached = false;
     try {
-      const [resources, display] = await Promise.all([restoring ?? loadViewerResources(controller.signal), pending]);
+      const preparation = Promise.resolve(restoring ?? loadViewerResources(controller.signal)).then((resources) => {
+        controller.signal.throwIfAborted();
+        return this.prepareTerrain(resources, buffers);
+      });
+      const [{ resources, terrain, cameras, initialView }, display] = await Promise.all([preparation, pending]);
       for (;;) {
         const world = this.props.world;
         if (!world) break;
@@ -758,8 +778,8 @@ export class ViewerController {
         if (!lifetime) throw new Error('selected world has no metadata lifetime');
         try {
           const head = await resourceClient.head(world, false, AbortSignal.any([controller.signal, lifetime.signal]));
-          if (world !== this.props.world) continue;
-          if (head.renderRoot !== resourceClient.current()?.renderRoot)
+          if (lifetime !== this.worldRequest) continue;
+          if (head.renderRoot !== resources.renderRoot)
             throw new ResourceError(
               'RESOURCE_VIEW_EXPIRED',
               'world and render resources belong to different roots',
@@ -768,20 +788,21 @@ export class ViewerController {
           resourceClient.assertCurrent(head, world);
           break;
         } catch (error) {
-          if (!controller.signal.aborted && world !== this.props.world) continue;
+          if (!controller.signal.aborted && lifetime !== this.worldRequest) continue;
           throw error;
         }
       }
       if (this.disposed || generation !== this.resourceGeneration) return;
       const props = this.props;
       const previous = restoring ? this.engine : null;
+      // Controls on the previous canvas can move during asynchronous recovery.
+      const restoredView = previous && { ...previous.flyControls.getView(), hasAngles: true };
       const engine = createEngine(
         display,
-        this.container,
+        terrain,
+        restoredView ? createCameras(this.container, restoredView) : cameras,
         resources,
-        previous
-          ? { ...previous.flyControls.getView(), hasAngles: true }
-          : readInitialView(location.search, readStored(browserStorage('localStorage'), VIEW_STORAGE_KEY)),
+        restoredView ?? initialView,
         props.viewMode,
         props.fastMoveMultiplier,
         props.inertiaEnabled,
@@ -847,6 +868,7 @@ export class ViewerController {
       controller.abort();
       if (!this.disposed) this.onError(error instanceof Error ? error.message : String(error));
     } finally {
+      if (generation === this.resourceGeneration) this.discardPreparation();
       if (!attached)
         void pending.then(
           (d) => d.dispose(),
@@ -891,6 +913,7 @@ export class ViewerController {
     if (this.disposed) return;
     const previous = this.props;
     this.props = props;
+    if (previous.world !== props.world || previous.dimension !== props.dimension) this.discardPreparation();
     if (previous.world !== props.world) this.loadWorldMetadata(props.world);
     if (previous.onDiagnosticSnapshotProvider !== props.onDiagnosticSnapshotProvider) {
       previous.onDiagnosticSnapshotProvider?.(null);
@@ -910,19 +933,23 @@ export class ViewerController {
       this.latestStats = { ...EMPTY_CHUNK_SCHEDULER_STATS };
     }
     if (props.world && !resourceClient.current(props.world)) {
-      void resourceClient.head(props.world, false, this.worldRequest?.signal).then(
+      const lifetime = this.worldRequest;
+      void resourceClient.head(props.world, false, lifetime?.signal).then(
         () => {
-          if (!this.disposed && this.props.world === props.world) this.syncEngine(null);
+          if (!this.disposed && lifetime === this.worldRequest && this.props.world === props.world)
+            this.syncEngine(null);
         },
         (error) => {
-          if (!this.disposed && this.props.world === props.world) this.onError(String(error));
+          if (!this.disposed && lifetime === this.worldRequest && this.props.world === props.world)
+            this.onError(String(error));
         },
       );
       return;
     }
     if (contextChanged) {
       if (props.world) {
-        const chunks = createChunkRuntime(engine, props);
+        const chunks = this.preparing ?? createChunkRuntime(engine, props, () => engine.topMap);
+        this.preparing = null;
         chunks.onStats = (stats) => {
           this.latestStats = stats;
           this.props.onStats?.(statsForCamera(stats, engine.activeCamera, this.props.viewMode));
@@ -965,6 +992,7 @@ export class ViewerController {
     this.unsubscribe();
     this.resourceGeneration++;
     this.resourceRequest.abort();
+    this.discardPreparation();
     this.releaseWorld?.();
     this.worldRequest?.abort();
     this.worldRequest = null;

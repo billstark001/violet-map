@@ -2,10 +2,15 @@ import { render } from 'preact';
 import { effect, untracked } from '@preact/signals';
 import { initializeRuntime, showStartupError } from './runtime';
 import { ViewerController } from './render/viewerEngine';
+import { prepareDisplay } from './render/display';
 import { startViewerState, viewerError, viewerOptions, viewerReady } from './state/viewer';
 import { initializeDiagnostics } from './state/diagnostics';
 import App from './App';
 import './base.css';
+
+// Stream and compile the display module during config and capability IO.
+// Display.open awaits the same instance and reports errors for selected maps.
+void prepareDisplay().catch(() => {});
 
 void initializeRuntime()
   .then(() => {

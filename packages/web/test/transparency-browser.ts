@@ -25,7 +25,7 @@ async function open(atomic = false) {
 }
 
 function clear() {
-  for (const { id } of batches) display.remove(id);
+  for (const { id } of batches) display.terrain.remove(id);
   batches.length = 0;
 }
 
@@ -47,7 +47,7 @@ function begin(projection: Projection, world = false) {
 }
 
 function upload(batch: Batch, order = batches.length) {
-  const id = display.upload(batch.layer, batch.mesh, ...batch.origin);
+  const id = display.terrain.upload(batch.layer, batch.mesh, ...batch.origin);
   batches.push({ id, batch, order });
   return id;
 }
@@ -252,7 +252,7 @@ const harness = {
     const solid = plane(0x00ff00, 1, { u: 6.5 });
     plane(0x0000ff, -1);
     const opaque = pixel(image());
-    display.visible(solid, false);
+    display.terrain.visible(solid, false);
     const hidden = pixel(image());
     plane(0xff0000, 1);
     return { opaque, hidden, dynamic: pixel(image()) };
@@ -319,7 +319,7 @@ const harness = {
     const { batch } = batches[0];
     function reject(mesh: Batch['mesh']) {
       try {
-        display.upload(batch.layer, mesh, ...batch.origin);
+        display.terrain.upload(batch.layer, mesh, ...batch.origin);
         return '';
       } catch (cause) {
         return String(cause);
@@ -348,7 +348,7 @@ const harness = {
     ]) {
       positions.push((dx / 16) * 65535, Math.round((2058 / 4096) * 65535), (dz / 16) * 65535);
     }
-    const id = display.upload(
+    const id = display.terrain.upload(
       'lod',
       {
         positions: Uint16Array.from(positions),
@@ -363,7 +363,7 @@ const harness = {
     try {
       return pixel(image());
     } finally {
-      display.remove(id);
+      display.terrain.remove(id);
     }
   },
   culling() {
@@ -375,9 +375,9 @@ const harness = {
       camera.position.x = index * 32;
       const actual = image();
       const status = display.diagnosticSnapshot();
-      handles.forEach((id, i) => display.visible(id, i === index));
+      handles.forEach((id, i) => display.terrain.visible(id, i === index));
       const reference = image();
-      handles.forEach((id) => display.visible(id, true));
+      handles.forEach((id) => display.terrain.visible(id, true));
       frames.push({ center: pixel(actual), status, ...compare(reference, actual) });
     }
     return frames;
@@ -413,7 +413,7 @@ const harness = {
     };
     const cycles = [];
     for (let cycle = 0; cycle < 3; cycle++) {
-      const top = new TopMapScene(display);
+      const top = new TopMapScene(display.terrain);
       top.setEnabled(true);
       top.add('tile', data);
       const frames = [];
