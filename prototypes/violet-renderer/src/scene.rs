@@ -3,6 +3,7 @@
 use crate::{
     atlas::{Atlas, Texture},
     camera::Camera,
+    light::Lighting,
     model::{Baker, Quad, Variant},
 };
 use anyhow::{Context, Result, ensure};
@@ -147,11 +148,11 @@ pub struct Scene {
     pub patch: Vec<[i32; 4]>,
     pub brush: Vec<[i32; 4]>,
     pub initial: HashMap<usize, u16>,
-    pub relight: bool,
+    pub relight: Lighting,
 }
 
 impl Scene {
-    pub fn load(path: &Path, relight: bool, packs: &[std::path::PathBuf]) -> Result<Self> {
+    pub fn load(path: &Path, relight: Lighting, packs: &[std::path::PathBuf]) -> Result<Self> {
         let (data, image) = rayon::join(
             || -> Result<_> {
                 let json = serde_json::from_slice(&std::fs::read(path.join("scene.json"))?)?;
@@ -167,7 +168,7 @@ impl Scene {
         Self::build(&doc, &cells, atlas, relight)
     }
 
-    pub fn build(doc: &Value, bytes: &[u8], mut atlas: Atlas, relight: bool) -> Result<Self> {
+    pub fn build(doc: &Value, bytes: &[u8], mut atlas: Atlas, relight: Lighting) -> Result<Self> {
         let origin: [i32; 3] = serde_json::from_value(doc["origin"].clone())?;
         let size: [usize; 3] = serde_json::from_value(doc["size"].clone())?;
         let mut volume = 1usize;
@@ -268,31 +269,12 @@ impl Scene {
             s.initial.insert(i, s.cells[i].state);
         }
         s.instances = crate::instances::resolve(&s, doc, &ids, &mut baker)?;
-        if relight {
-            for x in 0..size[0] / 16 {
-                for z in 0..size[2] / 16 {
-                    s.light_column(
-                        (origin[0] >> 4) + x as i32,
-                        (origin[2] >> 4) + z as i32,
-                        true,
-                        true,
-                    );
-                }
-            }
-        } else if !doc["missingLight"].is_null() {
-            let missing: Vec<(i32, i32, bool, bool)> =
-                serde_json::from_value(doc["missingLight"].clone())?;
-            for (cx, cz, sky, block) in missing {
-                ensure!(
-                    cx >= origin[0] / 16
-                        && cx < (origin[0] + size[0] as i32) / 16
-                        && cz >= origin[2] / 16
-                        && cz < (origin[2] + size[2] as i32) / 16,
-                    "invalid light column"
-                );
-                s.light_column(cx, cz, sky, block);
-            }
-        }
+        let missing = if relight == Lighting::Stored && !doc["missingLight"].is_null() {
+            serde_json::from_value(doc["missingLight"].clone())?
+        } else {
+            Vec::new()
+        };
+        s.initialize_lighting(&missing)?;
         Ok(s)
     }
 

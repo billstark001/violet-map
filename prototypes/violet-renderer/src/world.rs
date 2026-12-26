@@ -1,5 +1,5 @@
 //! A section keeps one solid batch (including alpha-tested faces) and one OIT batch.
-use crate::scene::Scene;
+use crate::{light::Lighting, scene::Scene};
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -77,19 +77,19 @@ impl Scene {
             pending.insert(i, (p, state as u16));
         }
         let mut dirty = vec![false; self.sections()];
-        let mut relight = std::collections::BTreeSet::new();
+        let mut relight = Vec::new();
         for (i, (p, id)) in pending {
             if self.cells[i].state == id {
                 continue;
             }
+            if self.relight != Lighting::Stored {
+                relight.push((i, self.cells[i].state));
+            }
             self.cells[i].state = id;
             self.affected(p, false, &mut dirty);
-            if self.relight {
-                relight.insert((p[0] >> 4, p[2] >> 4));
-            }
         }
-        for (cx, cz) in relight {
-            self.update_lighting(cx, cz, true, true, &mut dirty);
+        if !relight.is_empty() {
+            self.relight_edits(&relight, &mut dirty);
         }
         Ok((0..dirty.len()).filter(|&i| dirty[i]).collect())
     }

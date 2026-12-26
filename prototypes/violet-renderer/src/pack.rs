@@ -1,171 +1,22 @@
 //! Read-only resource pack overlays, applied before Scene builds the model cache.
 //! Index all layers first so a model in a higher layer can use a sprite from a
 //! lower layer. Resource identifiers are lookup keys, never filesystem paths.
+mod sources;
 mod sprites;
-use rayon::prelude::*;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use crate::atlas::Atlas;
 use anyhow::{Context, Result, ensure};
+use rayon::prelude::*;
 use serde_json::{Value, json};
+pub use sources::Sources;
+use sources::{Input, read};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
+    collections::{BTreeSet, HashSet},
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
-#[derive(Default)]
-struct Files {
-    states: HashMap<String, PathBuf>,
-    models: HashMap<String, PathBuf>,
-    renderers: Vec<PathBuf>,
-    textures: HashMap<String, PathBuf>,
-    animations: HashMap<String, PathBuf>,
-    entries: usize,
-}
-
-fn link(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        // Also exclude junctions and other reparse points.
-        meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    meta.is_symlink()
-}
-
-fn ordinary_directory(path: &Path) -> Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(m) => Ok(!link(&m) && m.is_dir()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e.into()),
-    }
-}
-
-impl Files {
-    fn add(&mut self, root: &Path) -> Result<()> {
-        ensure!(
-            ordinary_directory(root)?,
-            "expected a regular resource pack directory"
-        );
-        let assets = root.join("assets");
-        let base = if ordinary_directory(&assets)? {
-            &assets
-        } else {
-            root
-        };
-        self.walk(base, &mut Vec::new())
-    }
-
-    fn walk(&mut self, dir: &Path, parts: &mut Vec<String>) -> Result<()> {
-        ensure!(
-            parts.len() <= 32,
-            "resource pack directory nesting limit exceeded"
-        );
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(dir)? {
-            self.entries += 1;
-            ensure!(
-                self.entries <= 65536,
-                "resource pack directory entry limit exceeded"
-            );
-            let entry = entry?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if name.starts_with('.')
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b))
-            {
-                continue;
-            }
-            let meta = entry.metadata()?;
-            if !link(&meta) && (meta.is_dir() || meta.is_file()) {
-                entries.push((name, entry.path(), meta.is_dir()));
-            }
-        }
-        entries.sort_unstable();
-        for (name, path, is_dir) in entries {
-            if is_dir {
-                if parts.len() == 1
-                    && !matches!(
-                        name.as_str(),
-                        "blockstates" | "models" | "textures" | "violet_map"
-                    )
-                {
-                    continue;
-                }
-                parts.push(name);
-                self.walk(&path, parts)?;
-                parts.pop();
-            } else if parts.len() >= 2 {
-                let key = |stem: &str| {
-                    let mut id = format!("{}:", parts[0]);
-                    for component in &parts[2..] {
-                        id.push_str(component);
-                        id.push('/');
-                    }
-                    id.push_str(stem);
-                    id
-                };
-                match parts[1].as_str() {
-                    "blockstates" | "models" => {
-                        if let Some(stem) = name.strip_suffix(".json") {
-                            let files = if parts[1] == "models" {
-                                &mut self.models
-                            } else {
-                                &mut self.states
-                            };
-                            files.insert(key(stem), path);
-                        }
-                    }
-                    "violet_map" if parts.len() == 2 && name == "renderers.json" => {
-                        self.renderers.push(path)
-                    }
-                    "textures" => {
-                        if let Some(stem) = name.strip_suffix(".png") {
-                            self.textures.insert(key(stem), path);
-                        } else if let Some(stem) = name.strip_suffix(".png.mcmeta") {
-                            self.animations.insert(key(stem), path);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-fn read(path: &Path, remaining: &AtomicU64) -> Result<Vec<u8>> {
-    let meta = fs::symlink_metadata(path)?;
-    ensure!(
-        meta.is_file() && !link(&meta),
-        "expected a regular resource file"
-    );
-    ensure!(
-        remaining
-            .try_update(Relaxed, Relaxed, |n| n.checked_sub(meta.len()))
-            .is_ok(),
-        "resource pack byte limit exceeded at {}",
-        path.display()
-    );
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    fs::File::open(path)?
-        .take(meta.len() + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 == meta.len(),
-        "resource changed while reading {}",
-        path.display()
-    );
-    Ok(bytes)
-}
-
-fn read_json(path: &Path, remaining: &AtomicU64) -> Result<Value> {
+fn read_json(path: &Input<'_>, remaining: &AtomicU64) -> Result<Value> {
     let bytes = read(path, remaining)?;
     let v: Value = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
         .with_context(|| format!("invalid resource JSON in {}", path.display()))?;
@@ -234,23 +85,25 @@ fn object<'a>(parent: &'a mut Value, key: &str) -> Result<&'a mut serde_json::Ma
 // parallel, but insert them in a deterministic order, preserving JSON order.
 fn overlay_json(
     table: &mut serde_json::Map<String, Value>,
-    files: &HashMap<String, PathBuf>,
+    files: &Sources,
+    kind: &str,
     keys: &[String],
     remaining: &AtomicU64,
 ) -> Result<()> {
     let overrides: Vec<_> = keys
         .par_iter()
-        .filter_map(|id| {
-            files
-                .get(id)
-                .map(|path| read_json(path, remaining).map(|data| (id.clone(), data)))
+        .map(|id| -> Result<_> {
+            let input = files.json(kind, id, table.contains_key(id))?;
+            input
+                .map(|input| read_json(&input, remaining).map(|data| (id.clone(), data)))
+                .transpose()
         })
         .collect::<Result<_>>()?;
-    table.extend(overrides);
+    table.extend(overrides.into_iter().flatten());
     Ok(())
 }
 
-fn merge(doc: &mut Value, files: &Files, remaining: &AtomicU64) -> Result<BTreeSet<String>> {
+fn merge(doc: &mut Value, files: &Sources, remaining: &AtomicU64) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     if let Some(palette) = doc["palette"].as_array() {
         for state in palette {
@@ -267,37 +120,54 @@ fn merge(doc: &mut Value, files: &Files, remaining: &AtomicU64) -> Result<BTreeS
         }
     }
     object(doc, "bundle")?;
-    let bundle = &mut doc["bundle"];
-    let states = object(bundle, "blockstates")?;
+    let fresh = doc["atlas"].as_object().is_some_and(|v| v.is_empty());
+    let mut bundle = doc["bundle"].take();
+    let states = object(&mut bundle, "blockstates")?;
     if names.is_empty() {
         names.extend(states.keys().cloned());
     }
     let names: Vec<_> = names.into_iter().collect();
-    overlay_json(states, &files.states, &names, remaining)?;
+    overlay_json(states, files, "blockstates", &names, remaining)?;
     for name in names {
         if let Some(v) = states.get(&name) {
             references(v, &mut models, &mut textures);
         }
     }
-    object(bundle, "renderers")?;
-    for path in &files.renderers {
-        let definitions = read_json(path, remaining)?;
+    object(&mut bundle, "renderers")?;
+    for (client, path) in files.renderers()? {
+        let definitions = read_json(&path, remaining)?;
         for kind in ["entities", "blockEntities"] {
             if let Some(defs) = definitions.get(kind) {
                 let entries = defs
                     .as_object()
                     .with_context(|| format!("invalid {kind} in {}", path.display()))?;
-                object(&mut bundle["renderers"], kind)?.extend(entries.clone());
+                let table = object(&mut bundle["renderers"], kind)?;
+                for (name, value) in entries {
+                    if !client || !table.contains_key(name) {
+                        table.insert(name.clone(), value.clone());
+                    }
+                }
+            }
+        }
+    }
+    // The offline preparer keeps registrations only for entities present
+    // in the selected region. Match it so unused renderer skins do not move UVs.
+    if fresh {
+        for kind in ["entities", "blockEntities"] {
+            if let Some(items) = doc[kind].as_array() {
+                let used: HashSet<_> = items.iter().filter_map(|e| e["id"].as_str()).collect();
+                object(&mut bundle["renderers"], kind)?
+                    .retain(|name, _| used.contains(name.as_str()));
             }
         }
     }
     references(&bundle["renderers"], &mut models, &mut textures);
-    let table = object(bundle, "models")?;
+    let table = object(&mut bundle, "models")?;
     let mut visited = HashSet::new();
     while !models.is_empty() {
         let mut batch = std::mem::take(&mut models);
         batch.retain(|name| visited.insert(name.clone()));
-        overlay_json(table, &files.models, &batch, remaining)?;
+        overlay_json(table, files, "models", &batch, remaining)?;
         for name in batch {
             let Some(model) = table.get(&name) else {
                 continue;
@@ -313,50 +183,79 @@ fn merge(doc: &mut Value, files: &Files, remaining: &AtomicU64) -> Result<BTreeS
             references(&model["elements"], &mut models, &mut textures);
         }
     }
+    if fresh {
+        table.retain(|key, _| visited.contains(key));
+    }
+    doc["bundle"] = bundle;
     Ok(textures)
 }
 
 /// Overlay packs in CLI order. Replacing a PNG also replaces its animation
 /// metadata, while a later metadata-only overlay can target a lower PNG.
 pub fn apply_all(doc: &mut Value, atlas: &mut Atlas, paths: &[PathBuf]) -> Result<()> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let mut files = Files::default();
-    for path in paths {
-        // Collect one layer at a time so the order of PNG and metadata entries
-        // within a directory cannot change which animation belongs to a sprite.
-        let mut layer = Files {
-            entries: files.entries,
-            ..Default::default()
-        };
-        layer
-            .add(path)
-            .with_context(|| format!("reading pack {}", path.display()))?;
-        for key in layer.textures.keys() {
-            files.animations.remove(key);
+    Sources::open(paths)?.apply_all(doc, atlas)
+}
+
+impl Sources {
+    pub fn apply_all(&self, doc: &mut Value, atlas: &mut Atlas) -> Result<()> {
+        if self.empty() && doc["atlas"].as_object().is_some_and(|v| !v.is_empty()) {
+            return Ok(());
         }
-        files.entries = layer.entries;
-        files.states.extend(layer.states);
-        files.models.extend(layer.models);
-        files.renderers.extend(layer.renderers);
-        files.textures.extend(layer.textures);
-        files.animations.extend(layer.animations);
+        // Do not expose a partially installed pack if a sprite fails validation.
+        let mut next = doc.clone();
+        let remaining = AtomicU64::new(8 * 1024 * 1024);
+        let textures = merge(&mut next, self, &remaining)?;
+        if let Some(updated) = sprites::overlay(&mut next, atlas, self, textures, &remaining)? {
+            *atlas = updated;
+        }
+        *doc = next;
+        Ok(())
     }
-    // Do not expose a partially installed pack if a sprite fails validation.
-    let mut next = doc.clone();
-    let remaining = AtomicU64::new(8 * 1024 * 1024);
-    let textures = merge(&mut next, &files, &remaining)?;
-    if let Some(updated) = sprites::overlay(&mut next, atlas, &files, textures, &remaining)? {
-        *atlas = updated;
-    }
-    *doc = next;
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Run with VIOLET_TEST_CLIENT_JAR and VIOLET_MCA_TEST_SAVE set
+    // after generating both local fixtures through bench/prepare.ts.
+    #[test]
+    #[ignore = "requires local Java client and JS reference scenes"]
+    fn from_client_matches_js_atlases() -> Result<()> {
+        let jar =
+            std::env::var_os("VIOLET_TEST_CLIENT_JAR").context("provide VIOLET_TEST_CLIENT_JAR")?;
+        let save =
+            std::env::var_os("VIOLET_MCA_TEST_SAVE").context("provide VIOLET_MCA_TEST_SAVE")?;
+        for name in ["tower", "real"] {
+            let dir = PathBuf::from("results/fixtures").join(name);
+            let expected: Value = serde_json::from_slice(&std::fs::read(dir.join("scene.json"))?)?;
+            let image = Atlas::read(&dir.join("atlas.png"))?;
+            let input = crate::source::Input {
+                tower: name == "tower",
+                jar: Some(PathBuf::from(&jar)),
+                save: (name == "real").then(|| PathBuf::from(&save)),
+                region: (name == "real").then(|| "bench/surv.json".into()),
+                prepare: None,
+            };
+            let snapshot = input.read(&[])?;
+            ensure!(
+                snapshot.bytes == std::fs::read(dir.join("cells.bin"))?,
+                "{name} cells differ"
+            );
+            let doc = snapshot.doc;
+            let actual = snapshot.atlas;
+            for key in ["atlas", "textureHasAlpha", "bundle"] {
+                ensure!(doc[key] == expected[key], "{name} {key} differs");
+            }
+            ensure!(
+                actual.width == image.width
+                    && actual.height == image.height
+                    && actual.pixels == image.pixels,
+                "{name} atlas image differs"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn dependencies_follow_models_renderers_and_fluid_but_skip_unused_blocks() -> Result<()> {
@@ -380,7 +279,7 @@ mod tests {
             }
         });
         let budget = AtomicU64::new(0);
-        let refs = merge(&mut doc, &Files::default(), &budget)?;
+        let refs = merge(&mut doc, &Sources::default(), &budget)?;
         assert_eq!(
             refs,
             BTreeSet::from([

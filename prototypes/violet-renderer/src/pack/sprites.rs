@@ -1,7 +1,7 @@
 //! Match the web atlas builder's nearest sampling, eight-pixel bleed padding
 //! and per-tick interpolation. Repack old tiles as well as replacements so
 //! layering several high-resolution packs never retains obsolete pixels.
-use super::{Atlas, AtomicU64, Files, object, read, read_json};
+use super::{Atlas, AtomicU64, Sources, object, read, read_json};
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use serde_json::{Value, json};
@@ -58,6 +58,22 @@ fn animation(meta: &Value) -> Option<Value> {
 }
 
 impl Sprite {
+    fn missing() -> Self {
+        let mut tile = Vec::with_capacity(16 * 16 * 4);
+        for y in 0..16 {
+            for x in 0..16 {
+                let value = if (x < 8) == (y < 8) { 0 } else { 248 };
+                tile.extend_from_slice(&[value, 0, value, 255]);
+            }
+        }
+        Self {
+            w: 16,
+            h: 16,
+            frames: vec![tile],
+            times: vec![1],
+        }
+    }
+
     fn sample(
         w: usize,
         h: usize,
@@ -298,18 +314,14 @@ fn pack(doc: &mut Value, sprites: BTreeMap<String, Sprite>) -> Result<Atlas> {
 pub(super) fn overlay(
     doc: &mut Value,
     atlas: &Atlas,
-    files: &Files,
+    files: &Sources,
     mut names: BTreeSet<String>,
     metadata: &AtomicU64,
 ) -> Result<Option<Atlas>> {
     let existing = doc["atlas"].as_object().context("missing atlas index")?;
     names.extend(existing.keys().cloned());
-    if !names
-        .iter()
-        .any(|key| files.textures.contains_key(key) || files.animations.contains_key(key))
-    {
-        return Ok(None);
-    }
+    names.insert("__missing__".to_owned());
+    ensure!(names.len() <= 2049, "atlas sprite limit exceeded");
     ensure!(
         (1..=8192).contains(&atlas.width)
             && (1..=8192).contains(&atlas.height)
@@ -324,27 +336,25 @@ pub(super) fn overlay(
     let sources: Vec<_> = names
         .into_par_iter()
         .map(|name| -> Result<_> {
-            let png = files
-                .textures
-                .get(&name)
-                .map(|path| read(path, &compressed).map(|bytes| (path, bytes)))
+            let (png, meta) = files.texture(&name)?;
+            let png = png
+                .map(|path| read(&path, &compressed).map(|bytes| (path, bytes)))
                 .transpose()?;
-            let animation = files
-                .animations
-                .get(&name)
-                .map(|path| read_json(path, metadata))
-                .transpose()?;
+            let animation = meta.map(|path| read_json(&path, metadata)).transpose()?;
             Ok((name, png, animation))
         })
         .collect::<Result<_>>()?;
+    if sources
+        .iter()
+        .all(|(name, png, meta)| png.is_none() && meta.is_none() && existing.contains_key(name))
+    {
+        return Ok(None);
+    }
     object(doc, "textureHasAlpha")?;
     object(&mut doc["bundle"], "textureAnimations")?;
     for (name, png, meta) in sources {
-        let overridden = png.is_some() || meta.is_some();
         let rect = &doc["atlas"][&name];
-        if png.is_none() && rect.is_null() {
-            continue;
-        }
+        let overridden = png.is_some() || meta.is_some() || rect.is_null();
         let def = meta.as_ref().and_then(animation);
         let sprite = if let Some((path, bytes)) = png {
             let image = Sprite::decode(bytes, def.as_ref(), &mut decoded)
@@ -353,6 +363,13 @@ pub(super) fn overlay(
                 .checked_sub(image.w * image.h * image.frames.len())
                 .context("atlas pixel budget exceeded")?;
             image
+        } else if rect.is_null() {
+            // Keep one tile per missing resource ID. In particular, the air
+            // model uses minecraft:missingno in addition to __missing__.
+            remaining = remaining
+                .checked_sub(16 * 16)
+                .context("atlas pixel budget exceeded")?;
+            Sprite::missing()
         } else {
             let old = Sprite::existing(atlas, rect, &mut remaining)?;
             if let Some(ref animation) = def {
@@ -390,7 +407,6 @@ pub(super) fn overlay(
             doc["textureHasAlpha"][&name] = Value::Bool(alpha);
         }
         sprites.insert(name, sprite);
-        ensure!(sprites.len() <= 2049, "atlas sprite limit exceeded");
     }
     Ok(Some(pack(doc, sprites)?))
 }

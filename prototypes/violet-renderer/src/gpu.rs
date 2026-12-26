@@ -1,5 +1,7 @@
+mod audit;
 use crate::{
     atlas::Atlas,
+    culling::{Bounds, Cull, DrawStats, Frustum},
     pipeline::{Pass, Stage},
     world::{Mesh, SectionMesh},
 };
@@ -45,17 +47,25 @@ pub struct Init {
 
 #[derive(Default)]
 struct ResidentSection {
+    origin: glam::Vec3,
     opaque: Option<Geometry>,
     glass: Option<Geometry>,
     visibility: u64,
 }
 struct Geometry {
+    bounds: Bounds,
     vertices: Buffer,
     count: u32,
 }
 
 impl Geometry {
-    fn update(slot: &mut Option<Self>, mesh: &Mesh, device: &Device, queue: &Queue) {
+    fn update(
+        slot: &mut Option<Self>,
+        mesh: &Mesh,
+        device: &Device,
+        queue: &Queue,
+        origin: glam::Vec3,
+    ) {
         if mesh.vertices.is_empty() {
             *slot = None;
             return;
@@ -67,6 +77,7 @@ impl Geometry {
             .is_none_or(|g| g.vertices.size() < vertices.len() as u64)
         {
             *slot = Some(Self {
+                bounds: Bounds::default(),
                 vertices: device.create_buffer(&BufferDescriptor {
                     label: Some("section geometry"),
                     size: vertices.len().next_power_of_two() as u64,
@@ -78,6 +89,7 @@ impl Geometry {
         }
         let geometry = slot.as_mut().unwrap();
         queue.write_buffer(&geometry.vertices, 0, vertices);
+        geometry.bounds = Bounds::new(mesh, origin);
         geometry.count = mesh.index_count() as u32;
     }
 
@@ -238,12 +250,28 @@ impl ContextGpu {
                 )
             })?;
         let info = adapter.get_info();
-        let formats = adapter.get_texture_format_features(TextureFormat::Rgba32Float);
+        // The four bin targets use 4 * 8 bytes/sample. A compatibility
+        // adapter can also lack vertex-stage storage for the animation table.
+        let limits = adapter.limits();
         ensure!(
-            formats.flags.contains(TextureFormatFeatureFlags::BLENDABLE),
-            "{} lacks RGBA32F blending for OIT",
+            limits.max_color_attachments >= 4
+                && limits.max_color_attachment_bytes_per_sample >= 32
+                && limits.max_storage_buffers_in_vertex_stage >= 1
+                && limits.max_sampled_textures_per_shader_stage >= 7,
+            "{} needs four color attachments (32 bytes/sample), one vertex storage buffer and seven sampled textures for Violet OIT",
             info.name
         );
+        for format in [TextureFormat::Rgba32Float, TextureFormat::Rgba16Float] {
+            let caps = adapter.get_texture_format_features(format);
+            ensure!(
+                caps.flags.contains(TextureFormatFeatureFlags::BLENDABLE)
+                    && caps.allowed_usages.contains(
+                        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING
+                    ),
+                "{} lacks {format:?} rendering, sampling or blending for OIT",
+                info.name
+            );
+        }
         let required_features = if adapter.features().contains(Features::FLOAT32_BLENDABLE) {
             Features::FLOAT32_BLENDABLE
         } else {
@@ -254,6 +282,12 @@ impl ContextGpu {
             .request_device(&DeviceDescriptor {
                 label: Some("Violet offscreen"),
                 required_features,
+                required_limits: Limits {
+                    max_color_attachments: 4,
+                    max_storage_buffers_in_vertex_stage: 1,
+                    max_sampled_textures_per_shader_stage: 7,
+                    ..Default::default()
+                },
                 ..Default::default()
             })
             .await?;
@@ -315,7 +349,13 @@ impl Gpu {
             contents: bytemuck::cast_slice(&offsets),
             usage: BufferUsages::VERTEX,
         });
-        let sections = (0..count).map(|_| ResidentSection::default()).collect();
+        let sections = offsets
+            .into_iter()
+            .map(|p| ResidentSection {
+                origin: p.into(),
+                ..Default::default()
+            })
+            .collect();
         Ok(Self {
             info,
             init,
@@ -363,8 +403,20 @@ impl Gpu {
 
     pub fn replace(&mut self, id: usize, mesh: SectionMesh) {
         let section = &mut self.sections[id];
-        Geometry::update(&mut section.opaque, &mesh.opaque, &self.device, &self.queue);
-        Geometry::update(&mut section.glass, &mesh.glass, &self.device, &self.queue);
+        Geometry::update(
+            &mut section.opaque,
+            &mesh.opaque,
+            &self.device,
+            &self.queue,
+            section.origin,
+        );
+        Geometry::update(
+            &mut section.glass,
+            &mesh.glass,
+            &self.device,
+            &self.queue,
+            section.origin,
+        );
         section.visibility = mesh.visibility;
     }
 
@@ -382,7 +434,27 @@ impl Gpu {
         (triangles, glass, visibility)
     }
 
-    pub fn submit(&self, matrices: &[[f32; 16]; 2], lighting: [f32; 4]) -> Result<SubmissionIndex> {
+    pub fn submit(
+        &self,
+        matrices: &[[f32; 16]; 2],
+        lighting: [f32; 4],
+        cull: Cull,
+    ) -> Result<(SubmissionIndex, DrawStats)> {
+        let frustum = Frustum::new(&matrices[0]);
+        let mut stats = DrawStats::default();
+        let mut draws = [Vec::new(), Vec::new()];
+        for (id, section) in self.sections.iter().enumerate() {
+            for (layer, item) in [&section.opaque, &section.glass].into_iter().enumerate() {
+                if let Some(g) = item
+                    && (cull == Cull::None || frustum.visible(&g.bounds))
+                {
+                    draws[layer].push((id as u32, g));
+                    stats.batches += 1;
+                    stats.triangles += g.count / 3;
+                    stats.pass_triangles += if layer == 0 { g.count / 3 } else { g.count };
+                }
+            }
+        }
         self.queue
             .write_buffer(&self.camera, 128, bytemuck::cast_slice(&lighting));
         self.queue
@@ -402,15 +474,8 @@ impl Gpu {
                 };
                 pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
                 pass.set_vertex_buffer(1, self.origins.slice(..));
-                for (id, section) in self.sections.iter().enumerate() {
-                    let slot = if step.stage == Stage::Opaque {
-                        &section.opaque
-                    } else {
-                        &section.glass
-                    };
-                    if let Some(geometry) = slot {
-                        geometry.draw(&mut pass, id as u32);
-                    }
+                for &(id, geometry) in &draws[usize::from(step.stage != Stage::Opaque)] {
+                    geometry.draw(&mut pass, id);
                 }
             }
         }
@@ -428,6 +493,7 @@ impl Gpu {
         );
         self.queue
             .submit([encoder.finish()])
+            .map(|s| (s, stats))
             .context("GPU submission failed")
     }
 

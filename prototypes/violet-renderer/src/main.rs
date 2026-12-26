@@ -1,4 +1,10 @@
 mod atlas;
+mod culling;
+use culling::{Cull, DrawStats};
+mod mca;
+mod resources;
+mod source;
+use light::Lighting;
 mod instances;
 mod light;
 mod mesher;
@@ -30,6 +36,7 @@ use std::{
 struct Request {
     mode: String,
     angle: f64,
+    cull: Option<Cull>,
     camera: Option<Camera>,
     changes: Vec<[i32; 4]>,
     ambient: f32,
@@ -44,6 +51,7 @@ impl Default for Request {
         Self {
             mode: "view".into(),
             angle: 0.6,
+            cull: None,
             camera: None,
             changes: Vec::new(),
             ambient: 0.18,
@@ -72,6 +80,7 @@ struct Frame {
     mode: String,
     dirty: usize,
     times: Times,
+    draws: DrawStats,
     output: Option<String>,
 }
 
@@ -154,9 +163,10 @@ fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> Resul
         gpu.replace(id, mesh);
     }
     let ready = Instant::now();
-    let submission = gpu.submit(
+    let (submission, draws) = gpu.submit(
         &matrices,
         [request.ambient, request.sky_darken, request.tick as f32, 0.],
+        request.cull.unwrap_or_default(),
     )?;
     let submitted = Instant::now();
     let pixels = gpu.pixels(submission)?;
@@ -189,6 +199,7 @@ fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> Resul
         mode: request.mode,
         dirty,
         times,
+        draws,
         output,
     })
 }
@@ -211,7 +222,9 @@ fn main() -> Result<()> {
     };
     let mut path = None;
     let mut scene_path = None;
-    let mut relight = false;
+    let mut relight = Lighting::Stored;
+    let mut audit = None;
+    let mut input = source::Input::default();
     let mut packs = Vec::new();
     let mut synthetic = false;
     let mut first_request = Request {
@@ -222,7 +235,7 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "violet-renderer [--scene DIR | --synthetic] [--pack DIR]... [--relight] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
+                    "violet-renderer [--save DIR --jar CLIENT.jar --region JSON_FILE | --tower --jar CLIENT.jar | --scene DIR | --synthetic] [--prepare NEW_DIR] [--pack DIR_OR_ZIP]... [--relight | --column-light] [--cull none|frustum] [--audit N] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
                 );
                 return Ok(());
             }
@@ -234,8 +247,38 @@ fn main() -> Result<()> {
             "--pack" => packs.push(std::path::PathBuf::from(
                 args.next().context("Missing pack directory")?,
             )),
-            "--relight" => relight = true,
+            "--tower" => input.tower = true,
+            "--save" => input.save = Some(args.next().context("Missing save path")?.into()),
+            "--jar" => input.jar = Some(args.next().context("Missing client JAR")?.into()),
+            "--region" => {
+                input.region = Some(args.next().context("Missing region description")?.into())
+            }
+            "--prepare" => {
+                input.prepare = Some(args.next().context("Missing snapshot path")?.into())
+            }
+            "--relight" | "--column-light" => {
+                ensure!(relight == Lighting::Stored, "Choose one light mode");
+                relight = if arg == "--relight" {
+                    Lighting::World
+                } else {
+                    Lighting::Column
+                };
+            }
             "--synthetic" => synthetic = true,
+            "--audit" => {
+                audit = Some(
+                    args.next()
+                        .context("Missing sample count")?
+                        .parse::<usize>()?,
+                )
+            }
+            "--cull" => {
+                first_request.cull = Some(match args.next().as_deref() {
+                    Some("none") => Cull::None,
+                    Some("frustum") => Cull::Frustum,
+                    _ => bail!("Expected none or frustum"),
+                })
+            }
             "--tick" => first_request.tick = args.next().context("Missing tick")?.parse()?,
             "--sky-darken" => {
                 first_request.sky_darken = args.next().context("Missing sky value")?.parse()?
@@ -268,20 +311,54 @@ fn main() -> Result<()> {
         !synthetic || scene_path.is_none(),
         "--scene and --synthetic are mutually exclusive"
     );
+    ensure!(
+        !input.requested() || (!synthetic && scene_path.is_none()),
+        "Choose a raw save, a snapshot or --synthetic"
+    );
+    if audit.is_some() {
+        ensure!(
+            path.is_none() && input.prepare.is_none(),
+            "--audit excludes --output and --prepare"
+        );
+        first_request.encode = false;
+    }
+    if let Some(dir) = &input.prepare {
+        ensure!(
+            path.is_none() && relight == Lighting::Stored,
+            "--prepare writes the original lighting without rendering"
+        );
+        let snapshot = input.read(&packs)?;
+        snapshot.export(dir)?;
+        println!(
+            "{}",
+            json!({"source":snapshot.stats,"preparedMs":ms(start,Instant::now())})
+        );
+        return Ok(());
+    }
     let default = std::path::PathBuf::from("results/fixtures/tower");
-    if !synthetic && scene_path.is_none() && default.join("scene.json").exists() {
+    if !input.requested()
+        && !synthetic
+        && scene_path.is_none()
+        && default.join("scene.json").exists()
+    {
         scene_path = Some(default);
     }
+    let default_cull = first_request.cull;
     let (context, loaded) = rayon::join(
         || pollster::block_on(gpu::ContextGpu::open(&name, backend)),
         || -> Result<_> {
             let t = Instant::now();
-            let world = if let Some(dir) = &scene_path {
+            let mut source = None;
+            let world = if input.requested() {
+                let snap = input.read(&packs)?;
+                source = Some(snap.stats);
+                Scene::build(&snap.doc, &snap.bytes, snap.atlas, relight)?
+            } else if let Some(dir) = &scene_path {
                 Scene::load(dir, relight, &packs)
                     .with_context(|| format!("Reading {}", dir.display()))?
             } else {
                 ensure!(
-                    !relight && packs.is_empty(),
+                    relight == Lighting::Stored && packs.is_empty(),
                     "--relight and --pack require a scene"
                 );
                 if !synthetic {
@@ -291,17 +368,27 @@ fn main() -> Result<()> {
                 }
                 sample::world()
             };
-            Ok((world, ms(t, Instant::now())))
+            Ok((world, ms(t, Instant::now()), source))
         },
     );
-    let (mut world, load_ms) = loaded?;
+    let (mut world, load_ms, source) = loaded?;
     let mut gpu = Gpu::new(context?, &world)?;
     let init = ms(start, Instant::now());
+    let first_request_camera = first_request.camera.clone();
     let plan = prepare(&mut world, first_request)?;
     let first = render(&world, &mut gpu, plan, path.as_deref())?;
+    if let Some(n) = audit {
+        let report = gpu.audit(first_request_camera.as_ref().unwrap_or(&world.camera), n)?;
+        println!("{report}");
+        ensure!(
+            report["mismatches"] == json!([]),
+            "frustum caused a pixel change"
+        );
+        return Ok(());
+    }
     let (triangles, glass_sections, visibility) = gpu.counts();
     let stats = json!({
-        "blocks":world.blocks(),"sections":world.sections(),"objects":world.instances.len(),"palette":world.states.len(),"textures":world.textures.len(),"loadMs":load_ms,"triangles":triangles,"gpu":gpu.info.name,"vendor":gpu.info.vendor,
+        "source":source,"blocks":world.blocks(),"sections":world.sections(),"objects":world.instances.len(),"palette":world.states.len(),"textures":world.textures.len(),"loadMs":load_ms,"triangles":triangles,"gpu":gpu.info.name,"vendor":gpu.info.vendor,
         "device":gpu.info.device,"backend":format!("{:?}",gpu.info.backend),"driver":gpu.info.driver,
         "driverInfo":gpu.info.driver_info,"initMs":init,"width":WIDTH,"height":HEIGHT,
         "glassSections":glass_sections,"visibilitySum":visibility,"bins":16,"init":gpu.init,
@@ -313,7 +400,10 @@ fn main() -> Result<()> {
     }
     for line in io::stdin().lock().lines() {
         let request = serde_json::from_str(&line?).context("Invalid frame request");
-        let plan = match request.and_then(|req| prepare(&mut world, req)) {
+        let plan = match request.and_then(|mut req: Request| {
+            req.cull = req.cull.or(default_cull);
+            prepare(&mut world, req)
+        }) {
             Ok(plan) => plan,
             Err(error) => {
                 send(&mut out, &json!({"error":format!("{error:#}")}))?;

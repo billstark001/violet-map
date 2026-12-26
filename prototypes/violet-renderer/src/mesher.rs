@@ -427,7 +427,7 @@ mod tests {
         };
         let mut bytes = [0, 0, 0, 0x73].repeat(4096);
         bytes[4 * (8 * 256 + 8 * 16 + 8)] = 1;
-        let mut scene = Scene::build(&doc, &bytes, atlas, false).unwrap();
+        let mut scene = Scene::build(&doc, &bytes, atlas, crate::light::Lighting::Stored).unwrap();
         let section = mesh(&scene, scene.origin);
         assert_eq!(section.visibility, visibility::ALL);
         assert_eq!(section.glass.index_count(), 36);

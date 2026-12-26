@@ -3,7 +3,7 @@
 use crate::{atlas::Atlas, scene::Scene};
 use serde_json::json;
 
-pub fn world() -> Scene {
+pub fn tower() -> (serde_json::Value, Vec<u8>) {
     let mut bytes = vec![0u8; 64 * 64 * 48 * 4];
     for (i, cell) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         cell[3] = 0xf0;
@@ -26,8 +26,9 @@ pub fn world() -> Scene {
     }
     let mut doc = json!({
         "origin":[0,0,0],"size":[64,48,64],
-        "palette":[{"name":"minecraft:air","properties":{}}],
-        "camera":{"eye":[32.+110.*0.6_f64.sin(),67.,32.+110.*0.6_f64.cos()],"target":[32,22,32]},
+        "palette":[{"name":"minecraft:air","properties":{}},{"name":"minecraft:bricks","properties":{}},{"name":"minecraft:light_blue_stained_glass","properties":{}}],
+        "biomeNames":["minecraft:plains"],"entities":[],"blockEntities":[],"missingLight":[],
+        "camera":{"eye":[32.+110.*0.6_f64.sin(),67.,32.+110.*0.6_f64.cos()],"target":[32,22,32],"fov":45},
         "patch":[[42,28,60,0]],"brush":[],
         "biomes":[{"grass":[1,1,1],"foliage":[1,1,1],"water":[1,1,1]}]
     });
@@ -39,15 +40,17 @@ pub fn world() -> Scene {
                 .push(json!([x, y, 60, 0]));
         }
     }
+    (doc, bytes)
+}
+
+pub fn world() -> Scene {
+    let (mut doc, bytes) = tower();
     let mut faces = json!({});
     for d in ["up", "down", "north", "south", "east", "west"] {
         faces[d] = json!({"texture":"#all","cullface":d});
     }
     for (i, name) in ["test:brick", "test:glass"].iter().enumerate() {
-        doc["palette"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"name":name,"properties":{}}));
+        doc["palette"][i + 1]["name"] = json!(name);
         doc["blockInfo"][name] = json!({"occludes":i==0,"layer":if i==0{"opaque"}else{"translucent"},"filter":if i==0{15}else{0},"tint":"none","cullSameBlock":true});
         doc["bundle"]["blockstates"][name] = json!({"variants":{"":{"model":name}}});
         doc["bundle"]["models"][name] = json!({"textures":{"all":name},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":faces}]});
@@ -61,5 +64,6 @@ pub fn world() -> Scene {
         pixels: vec![204, 183, 151, 255, 43, 130, 168, 150],
         table: vec![],
     };
-    Scene::build(&doc, &bytes, atlas, false).expect("invalid regression sample")
+    Scene::build(&doc, &bytes, atlas, crate::light::Lighting::Stored)
+        .expect("invalid regression sample")
 }
