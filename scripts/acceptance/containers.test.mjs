@@ -4,8 +4,10 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 
 const execute = promisify(execFile);
+
 const docker = async (...args) =>
   (await execute('docker', args, { timeout: 60_000, maxBuffer: 2 * 1024 ** 2 })).stdout.trim();
+
 const image = (service) => `violet-acceptance-${service}`;
 
 async function launch(t, service, port, env = {}, command = [], runOptions = []) {
@@ -49,6 +51,22 @@ test('production containers run independently with only their own artifacts', as
     assert.equal((await fetch(container.origin + '/brand/violet-map-icon.svg')).status, 200);
     const html = await (await fetch(container.origin)).text();
     assert.match(html, /Violet Map/);
+    const wasm = JSON.parse(
+      await docker(
+        'exec',
+        container.id,
+        'node',
+        '-p',
+        'JSON.stringify(require("node:fs").readdirSync("/app/assets").filter(f => f.endsWith(".wasm")))',
+      ),
+    );
+    assert.equal(wasm.length > 0, service === 'web');
+    for (const name of wasm) {
+      const response = await fetch(container.origin + '/assets/' + name);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'application/wasm');
+      await WebAssembly.compileStreaming(response);
+    }
     await docker(
       'exec',
       container.id,
@@ -94,7 +112,7 @@ test('production containers run independently with only their own artifacts', as
       container.id,
       'sh',
       '-c',
-      'test ! -e /app/src && test ! -e /app/node_modules/tsx && test ! -e /app/node_modules/typescript && test ! -e /app/node_modules/@violet-map/web && test ! -e /app/node_modules/@violet-map/admin && test ! -e /app/node_modules/@violet-map/render',
+      'test ! -e /app/src && test ! -e /app/node_modules/tsx && test ! -e /app/node_modules/typescript && test ! -e /app/node_modules/@violet-map/web && test ! -e /app/node_modules/@violet-map/admin && test ! -e /app/node_modules/@violet-renderer/wasm',
     );
     if (profile !== 'full') {
       await docker(

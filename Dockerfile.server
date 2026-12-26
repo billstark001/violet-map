@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim AS build
 RUN npm install --global pnpm@12
 WORKDIR /workspace
 COPY . .
-RUN pnpm install --frozen-lockfile \
+RUN pnpm --filter @violet-map/server... install --frozen-lockfile \
     && pnpm --filter @violet-map/server... build \
     && pnpm --filter @violet-map/server deploy --legacy --prod /artifact
 

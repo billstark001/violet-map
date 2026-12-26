@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+env:
+  WASM_BINDGEN_VERSION: '0.2.131'
+
 jobs:
   native:
     strategy:
@@ -23,6 +26,21 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: rustup target add wasm32-unknown-unknown
+        working-directory: renderer
+      - uses: actions/cache@v4
+        id: bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}
+      - if: steps.bindgen.outputs.cache-hit != 'true'
+        working-directory: renderer
+        run: cargo install wasm-bindgen-cli --version ${{ env.WASM_BINDGEN_VERSION }} --locked
+      - run: pnpm --filter @violet-renderer/wasm build
+      - run: cargo test --locked -p violet-core
+        working-directory: renderer
+      - run: cargo check --target wasm32-unknown-unknown -p violet-viewer --locked
+        working-directory: renderer
       - run: pnpm boundary:check
       - run: pnpm lint
       - run: pnpm format:check
@@ -65,6 +83,21 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: rustup target add wasm32-unknown-unknown
+        working-directory: renderer
+      - uses: actions/cache@v4
+        id: bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}
+      - if: steps.bindgen.outputs.cache-hit != 'true'
+        working-directory: renderer
+        run: cargo install wasm-bindgen-cli --version ${{ env.WASM_BINDGEN_VERSION }} --locked
+      - run: pnpm --filter @violet-renderer/wasm build
+      - run: cargo test --locked -p violet-core
+        working-directory: renderer
+      - run: cargo check --target wasm32-unknown-unknown -p violet-viewer --locked
+        working-directory: renderer
       - run: pnpm version:check
       - run: pnpm boundary:check
       - run: pnpm lint
