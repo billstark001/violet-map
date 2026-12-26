@@ -72,6 +72,7 @@ struct Load {
     packs: Option<Vec<PathBuf>>,
     scene: Option<PathBuf>,
     region: Option<Value>,
+    plan: Option<PathBuf>,
     #[serde(default)]
     tower: bool,
     #[serde(flatten)]
@@ -87,8 +88,8 @@ impl Load {
             "load expects exactly one of region, scene or tower"
         );
         ensure!(
-            self.save.is_none() || self.region.is_some(),
-            "save requires region"
+            (self.save.is_none() && self.plan.is_none()) || self.region.is_some(),
+            "save and plan require region"
         );
         ensure!(
             self.scene.is_none() || self.jar.is_none(),
@@ -99,6 +100,7 @@ impl Load {
             raw.jar = self.jar.clone().or_else(|| defaults.raw.jar.clone());
             raw.tower = self.tower;
             if let Some(region) = &self.region {
+                raw.plan = self.plan.clone();
                 raw.save = self.save.clone().or_else(|| defaults.raw.save.clone());
                 match region {
                     Value::String(path) => raw.region = Some(path.into()),

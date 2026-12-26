@@ -39,7 +39,7 @@ fn builtin() -> Result<Value> {
 }
 
 // Only '*' is special in the project's ordered override patterns.
-fn matches(pattern: &str, name: &str) -> bool {
+pub fn matches(pattern: &str, name: &str) -> bool {
     let mut parts = pattern.split('*');
     let Some(mut rest) = name.strip_prefix(parts.next().unwrap()) else {
         return false;
@@ -60,7 +60,7 @@ fn matches(pattern: &str, name: &str) -> bool {
     true
 }
 
-pub(crate) fn fill_defaults(state: &mut Value) -> Result<()> {
+pub(crate) fn block_defaults(name: &str) -> Option<&'static str> {
     static DEFAULTS: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| {
         REGISTRY
             .lines()
@@ -69,14 +69,19 @@ pub(crate) fn fill_defaults(state: &mut Value) -> Result<()> {
                 let mut cols = line.split('\t');
                 let name = cols.next()?;
                 let props = cols.nth(4)?;
-                (props != "-").then_some((name, props))
+                Some((name, props))
             })
             .collect()
     });
+    DEFAULTS.get(name).copied()
+}
+
+pub fn fill_defaults(state: &mut Value) -> Result<()> {
     if let Some(props) = state["name"]
         .as_str()
         .and_then(|n| n.strip_prefix("minecraft:"))
-        .and_then(|n| DEFAULTS.get(n))
+        .and_then(block_defaults)
+        .filter(|&props| props != "-")
     {
         let map = state["properties"]
             .as_object_mut()

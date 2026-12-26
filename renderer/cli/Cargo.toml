@@ -1,5 +1,6 @@
 [package]
 name = "violet-renderer"
+default-run = "violet-renderer"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -15,6 +16,8 @@ pollster.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 rayon.workspace = true
+flate2.workspace = true
+valence_nbt = { version = "0.8", features = ["binary", "preserve_order"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 ash = "0.38"

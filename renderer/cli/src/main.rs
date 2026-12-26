@@ -1,187 +1,15 @@
-mod discovery;
-mod output;
 mod session;
 use anyhow::{Context, Result, bail, ensure};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use camera::Camera;
-use gpu::{Gpu, HEIGHT, WIDTH};
-use rayon::prelude::*;
-use scene::Scene;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 use std::{
     env,
     io::{self, Write},
     time::Instant,
 };
-use violet_core::{camera, light::Lighting, ms, sample, scene, source};
-use violet_gpu::{
-    culling::{Cull, DrawStats},
-    gpu,
-};
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct Request {
-    mode: String,
-    angle: f64,
-    cull: Option<Cull>,
-    camera: Option<Camera>,
-    ambient: f32,
-    #[serde(rename = "skyDarken")]
-    sky_darken: f32,
-    tick: u32,
-    encode: bool,
-}
-impl Default for Request {
-    fn default() -> Self {
-        Self {
-            mode: "view".into(),
-            angle: 0.6,
-            cull: None,
-            camera: None,
-            ambient: 0.18,
-            sky_darken: 1.,
-            tick: 0,
-            encode: true,
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Times {
-    mesh: f64,
-    install: f64,
-    submit: f64,
-    readback: f64,
-    png: f64,
-    read_encode: f64,
-    total: f64,
-}
-
-#[derive(Serialize)]
-struct Frame {
-    mode: String,
-    dirty: usize,
-    times: Times,
-    draws: DrawStats,
-    output: Option<String>,
-}
-
-fn encode_png(rgba: &[u8]) -> Result<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(160 * 1024);
-    let mut encoder = png::Encoder::new(&mut bytes, WIDTH, HEIGHT);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::Fastest);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(rgba)?;
-    writer.finish()?;
-    Ok(bytes)
-}
-
-struct Plan {
-    request: Request,
-    start: Instant,
-    matrices: [[f32; 16]; 2],
-    ids: Vec<usize>,
-}
-
-// Startup, load and switch never toggle preset edits.
-fn prepare(world: &mut Scene, request: Request) -> Result<Plan> {
-    ensure!(
-        matches!(request.mode.as_str(), "view" | "full"),
-        "expected view or full"
-    );
-    let mut plan = validate_frame(world, request)?;
-    plan.ids = world.edit(&plan.request.mode, false)?;
-    Ok(plan)
-}
-
-// Validate camera and lighting before any editing or GPU work.
-fn validate_frame(world: &Scene, request: Request) -> Result<Plan> {
-    ensure!(request.angle.is_finite(), "Camera angle must be finite");
-    let start = Instant::now();
-    ensure!(
-        (0.0..=1.0).contains(&request.ambient) && (0.0..=1.0).contains(&request.sky_darken),
-        "ambient and skyDarken must be in [0,1]"
-    );
-    let matrices = match &request.camera {
-        Some(camera) => camera.matrices(f64::from(WIDTH) / f64::from(HEIGHT))?,
-        None => world
-            .camera
-            .rotated(request.angle)
-            .matrices(f64::from(WIDTH) / f64::from(HEIGHT))?,
-    };
-    Ok(Plan {
-        request,
-        start,
-        matrices,
-        ids: Vec::new(),
-    })
-}
-
-fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> Result<Frame> {
-    let Plan {
-        request,
-        start,
-        matrices,
-        ids,
-    } = plan;
-    let meshes: Vec<_> = if ids.len() < 2 {
-        ids.iter().map(|&id| world.mesh(id)).collect()
-    } else {
-        ids.par_iter().map(|&id| world.mesh(id)).collect()
-    };
-    let built = Instant::now();
-    let dirty = ids.len();
-    gpu.reserve_quads(&meshes);
-    for (id, mesh) in ids.into_iter().zip(meshes) {
-        gpu.replace(id, mesh);
-    }
-    let ready = Instant::now();
-    let (submission, draws) = gpu.submit(
-        &matrices,
-        [request.ambient, request.sky_darken, request.tick as f32, 0.],
-        request.cull.unwrap_or_default(),
-    )?;
-    let submitted = Instant::now();
-    let pixels = gpu.pixels(submission)?;
-    let read = Instant::now();
-    let output = if request.encode {
-        let png = encode_png(&pixels)?;
-        if let Some(file) = path {
-            output::write_png(std::path::Path::new(file), &png)
-                .with_context(|| format!("Writing {file}"))?;
-            None
-        } else {
-            let mut url = String::with_capacity(22 + png.len().div_ceil(3) * 4);
-            url.push_str("data:image/png;base64,");
-            STANDARD.encode_string(png, &mut url);
-            Some(url)
-        }
-    } else {
-        None
-    };
-    let end = Instant::now();
-    let times = Times {
-        mesh: ms(start, built),
-        install: ms(built, ready),
-        submit: ms(ready, submitted),
-        readback: ms(submitted, read),
-        png: ms(read, end),
-        read_encode: ms(submitted, end),
-        total: ms(start, end),
-    };
-    Ok(Frame {
-        mode: request.mode,
-        dirty,
-        times,
-        draws,
-        output,
-    })
-}
+use violet_core::{light::Lighting, ms, sample, scene::Scene, source};
+use violet_gpu::{culling::Cull, gpu::Gpu};
+use violet_renderer::{Frame, Plan, Request, discovery, output, prepare, render, validate_frame};
 
 fn send(out: &mut impl Write, reply: &impl Serialize) -> Result<()> {
     serde_json::to_writer(&mut *out, reply)?;
@@ -217,7 +45,7 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "violet-renderer (--save DIR --jar CLIENT.jar --region JSON_FILE | --tower --jar CLIENT.jar | --scene DIR | --synthetic) [--prepare NEW_DIR] [--pack DIR_OR_ZIP]... [--relight | --column-light] [--cull none|frustum] [--audit N] [--resident-limit N] [--no-resource-cache] [--system-vulkan] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
+                    "violet-renderer (--save DIR --jar CLIENT.jar --region JSON_FILE [--plan EDITS.json] | --tower --jar CLIENT.jar | --scene DIR | --synthetic) [--prepare NEW_DIR] [--pack DIR_OR_ZIP]... [--relight | --column-light] [--cull none|frustum] [--audit N] [--resident-limit N] [--no-resource-cache] [--system-vulkan] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
                 );
                 println!(
                     "Edit in memory with palette, fill, sphere, batch, set, undo and redo. See cli/brushes.md."
@@ -240,6 +68,7 @@ fn main() -> Result<()> {
             }
             "--tower" => input.tower = true,
             "--save" => input.save = Some(args.next().context("Missing save path")?.into()),
+            "--plan" => input.plan = Some(args.next().context("Missing block plan")?.into()),
             "--jar" => input.jar = Some(args.next().context("Missing client JAR")?.into()),
             "--region" => {
                 input.region = Some(args.next().context("Missing region description")?.into())

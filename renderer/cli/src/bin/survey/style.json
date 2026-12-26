@@ -1,0 +1,24 @@
+{
+  "foliage": "oak_leaves *_leaves *_sapling *_tulip *_fern *_mushroom *_roots *_flowers *_bush short_grass tall_grass fern seagrass tall_seagrass vine brown_mushroom red_mushroom dead_bush snow pink_petals dandelion poppy lilac rose_bush sunflower peony cornflower blue_orchid azure_bluet oxeye_daisy lily_of_the_valley torchflower allium hanging_roots moss_carpet pale_moss_carpet leaf_litter wildflowers bush firefly_bush",
+  "water": "water bubble_column kelp kelp_plant seagrass tall_seagrass lily_pad",
+  "containers": "chest trapped_chest ender_chest barrel *_shulker_box shulker_box furnace smoker blast_furnace brewing_stand hopper dropper dispenser crafter chiseled_bookshelf decorated_pot lectern jukebox vault",
+  "colors": {
+    "water bubble_column kelp kelp_plant seagrass tall_seagrass": [77, 145, 194],
+    "lava fire": [242, 100, 35],
+    "dirt_path": [229, 184, 113],
+    "gravel cobblestone *_cobblestone": [160, 151, 140],
+    "dirt coarse_dirt rooted_dirt farmland podzol": [154, 112, 77],
+    "grass_block moss_block *_grass": [144, 179, 95],
+    "*_leaves vine *_sapling bamboo": [64, 124, 80],
+    "sand sandstone* end_stone*": [232, 211, 155],
+    "*_glass glass *_glass_pane glass_pane": [137, 204, 207],
+    "snow* quartz* *_quartz* white_* calcite diorite* polished_diorite* birch*": [236, 231, 216],
+    "torch wall_torch lantern glowstone sea_lantern *_froglight": [255, 207, 60],
+    "dark_oak* stripped_dark_oak* spruce* stripped_spruce*": [107, 71, 49],
+    "oak* stripped_oak* *_planks *_log *_wood": [177, 130, 78],
+    "nether_brick* crimson* red_*": [117, 55, 60],
+    "brick* terracotta *_terracotta copper* *_copper*": [186, 100, 74],
+    "black* *_deepslate* deepslate* basalt* *_blackstone*": [66, 65, 76],
+    "stone* *_stone* andesite* polished_andesite* smooth_stone*": [144, 143, 152]
+  }
+}

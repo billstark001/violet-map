@@ -29,6 +29,25 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// Rebuild a prepared selection against a larger palette, reusing the same
+    /// packs and model cache. Existing cell indices continue to refer to the
+    /// original prefix of the palette.
+    pub fn refresh_assets(&mut self, doc: &mut Value, paths: &[PathBuf]) -> Result<Atlas> {
+        self.bind(paths)?;
+        self.resources.prepare(doc, &self.packs)?;
+        self.build_atlas(doc)
+    }
+
+    fn build_atlas(&mut self, doc: &mut Value) -> Result<Atlas> {
+        let mut atlas = Atlas {
+            width: 1,
+            height: 1,
+            pixels: vec![0; 4],
+            table: Vec::new(),
+        };
+        self.packs.apply_cached(doc, &mut atlas, &mut self.assets)?;
+        Ok(atlas)
+    }
     fn bind(&mut self, paths: &[PathBuf]) -> Result<()> {
         let stamp = pack::Stamp::read(paths)?;
         self.pack_hit = self.stamp.as_ref() == Some(&stamp);
@@ -96,6 +115,7 @@ pub struct Input {
     pub jar: Option<PathBuf>,
     pub region: Option<PathBuf>,
     pub region_inline: Option<Value>,
+    pub plan: Option<PathBuf>,
     pub prepare: Option<PathBuf>,
 }
 pub struct Snapshot {
@@ -112,13 +132,17 @@ impl Input {
             || self.jar.is_some()
             || self.region.is_some()
             || self.region_inline.is_some()
+            || self.plan.is_some()
             || self.prepare.is_some()
     }
     fn map(&self) -> Result<(Value, Vec<u8>)> {
         if self.tower {
             ensure!(
-                self.save.is_none() && self.region.is_none() && self.region_inline.is_none(),
-                "--tower excludes --save and --region"
+                self.save.is_none()
+                    && self.region.is_none()
+                    && self.region_inline.is_none()
+                    && self.plan.is_none(),
+                "--tower excludes --save, --region and --plan"
             );
             return Ok(crate::sample::tower());
         }
@@ -140,7 +164,10 @@ impl Input {
         let origin: [i32; 3] = serde_json::from_value(region["origin"].clone())?;
         let size: [usize; 3] = serde_json::from_value(region["size"].clone())?;
         crate::scene::checked_volume(origin, size)?;
-        let (mut doc, bytes) = mca::read(save, origin, size)?;
+        let (mut doc, mut bytes) = mca::read(save, origin, size)?;
+        if let Some(path) = &self.plan {
+            overlay(&mut doc, &mut bytes, origin, size, crate::plan::read(path)?)?;
+        }
         for field in ["camera", "patch", "brush"] {
             if let Some(v) = region.get(field) {
                 doc[field] = v.clone();
@@ -171,20 +198,12 @@ impl Input {
         let opened = Instant::now();
         cache.resources.prepare(&mut doc, &cache.packs)?;
         let meta = Instant::now();
-        let mut atlas = Atlas {
-            width: 1,
-            height: 1,
-            pixels: vec![0; 4],
-            table: vec![],
-        };
-        cache
-            .packs
-            .apply_cached(&mut doc, &mut atlas, &mut cache.assets)?;
+        let atlas = cache.build_atlas(&mut doc)?;
         let stats = json!({
             "mcaMs":map.1,"openPacksMs":source.1,"registryMs":ms(opened,meta),"atlasMs":ms(meta,Instant::now()),
             "worldDataVersion":doc["worldDataVersion"],"clientVersion":doc["dataVersion"],"clientDataVersion":doc["clientDataVersion"],
             "unregisteredBlocks":doc["unregisteredBlocks"],"origin":doc["origin"],"size":doc["size"],
-            "cache":cache.stats()
+            "cache":cache.stats(),"planBlocks":doc.get("planBlocks").and_then(Value::as_u64).unwrap_or_default()
         });
         if !self.tower && doc["worldDataVersion"] != doc["clientDataVersion"] {
             eprintln!(
@@ -198,6 +217,53 @@ impl Input {
             stats,
         })
     }
+}
+
+/// Apply to the private MCA selection before collecting model and texture
+/// dependencies. This allows a proposal to introduce entirely new blocks.
+fn overlay(
+    doc: &mut Value,
+    bytes: &mut [u8],
+    origin: [i32; 3],
+    size: [usize; 3],
+    edits: Vec<([i32; 3], Value)>,
+) -> Result<()> {
+    let protected = doc["blockEntities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| serde_json::from_value::<[i32; 3]>(e["position"].clone()).ok())
+        .collect::<std::collections::HashSet<_>>();
+    let palette = doc["palette"].as_array_mut().context("missing palette")?;
+    let mut ids: HashMap<_, _> = palette
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.clone(), i))
+        .collect();
+    let count = edits.len();
+    for (pos, state) in edits {
+        ensure!(
+            !protected.contains(&pos),
+            "plan overlaps block entity at {pos:?}"
+        );
+        let [x, y, z] = std::array::from_fn(|i| pos[i].wrapping_sub(origin[i]) as usize);
+        ensure!(
+            x < size[0] && y < size[1] && z < size[2],
+            "plan outside selection at {pos:?}"
+        );
+        let id = *ids.entry(state.clone()).or_insert_with(|| {
+            palette.push(state);
+            palette.len() - 1
+        });
+        let offset = 4 * (x + size[0] * (z + size[2] * y));
+        bytes[offset..offset + 2].copy_from_slice(
+            &u16::try_from(id)
+                .context("plan palette overflow")?
+                .to_le_bytes(),
+        );
+    }
+    doc["planBlocks"] = json!(count);
+    Ok(())
 }
 
 impl Snapshot {

@@ -2,6 +2,81 @@ use super::*;
 use crate::{light::Lighting, scene::Scene};
 
 #[test]
+fn plan_preview_interns_new_states_and_preserves_biomes_and_light() -> Result<()> {
+    let stone = json!({"name":"minecraft:stone","properties":{}});
+    let log = json!({"name":"minecraft:oak_log","properties":{"axis":"z"}});
+    let mut doc = json!({"palette":[mca::air(),stone], "blockEntities":[]});
+    // In this 3 x 2 x 2 selection, X runs fastest, followed by Z and then Y.
+    // Give each cell different biome and packed sky/block light bytes.
+    let mut cells: Vec<u8> = (0..12u8).flat_map(|n| [0, 0, n, 0xf0 | n]).collect();
+    cells[0] = 1;
+    let mut expected = cells.clone();
+    for (index, state) in [(0, 0), (1, 1), (3, 2), (11, 2)] {
+        expected[index * 4] = state;
+    }
+    overlay(
+        &mut doc,
+        &mut cells,
+        [-7, 64, 20],
+        [3, 2, 2],
+        vec![
+            ([-7, 64, 20], mca::air()),
+            ([-6, 64, 20], stone.clone()),
+            ([-7, 64, 21], log.clone()),
+            ([-5, 65, 21], log.clone()),
+        ],
+    )?;
+    assert_eq!(cells, expected);
+    assert_eq!(doc["planBlocks"], 4);
+    assert_eq!(doc["palette"], json!([mca::air(), stone, log]));
+    Ok(())
+}
+
+#[test]
+fn plan_preview_rejects_protected_blocks_and_positions_beyond_every_face() {
+    let mut doc = json!({
+        "palette":[mca::air()],
+        "blockEntities":[{"id":"minecraft:chest","position":[-1,66,12]}]
+    });
+    let mut cells = vec![0; 4 * 3 * 3 * 3];
+    let mut reject = |pos| {
+        overlay(
+            &mut doc,
+            &mut cells,
+            [-2, 65, 11],
+            [3, 3, 3],
+            vec![(pos, mca::air())],
+        )
+        .unwrap_err()
+        .to_string()
+    };
+    assert!(reject([-1, 66, 12]).contains("block entity"));
+    for pos in [
+        [-3, 66, 12],
+        [1, 66, 12],
+        [-1, 64, 12],
+        [-1, 68, 12],
+        [-1, 66, 10],
+        [-1, 66, 14],
+    ] {
+        assert!(reject(pos).contains("outside selection"), "{pos:?}");
+    }
+    assert!(doc.get("planBlocks").is_none());
+}
+
+#[test]
+fn plan_requires_a_real_save_and_cannot_be_silently_ignored_by_tower() {
+    let mut input = Input {
+        plan: Some("proposal.json".into()),
+        ..Input::default()
+    };
+    assert!(input.requested());
+    assert!(input.map().unwrap_err().to_string().contains("--save"));
+    input.tower = true;
+    assert!(input.map().unwrap_err().to_string().contains("--plan"));
+}
+
+#[test]
 fn entries_evict_on_budget_and_skip_oversized_values() {
     let mut table = Entries::<u8, u8, 10>::default();
     table.insert(1, 1, 5);

@@ -308,6 +308,40 @@ impl Sources {
 mod tests {
     use super::*;
 
+    // The Starlark host enables serde_json's arbitrary_precision feature for
+    // the workspace. JS parses 0.40 in a client model and emits 0.4. Compare
+    // decimals as JS Numbers while retaining exact keys, integers and order
+    // of array elements. Atlas bytes are checked separately below.
+    fn matches_js(left: &Value, right: &Value) -> bool {
+        match (left, right) {
+            (Value::Object(a), Value::Object(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|(k, v)| b.get(k).is_some_and(|w| matches_js(v, w)))
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| matches_js(x, y))
+            }
+            (Value::Number(a), Value::Number(b)) if a.is_f64() && b.is_f64() => {
+                a.as_f64().zip(b.as_f64()).is_some_and(|(x, y)| x == y)
+            }
+            _ => left == right,
+        }
+    }
+
+    #[test]
+    fn js_numbers_preserve_semantic_model_differences() -> Result<()> {
+        let fixture = serde_json::from_str(r#"{"scale":[0.40]}"#)?;
+        assert!(matches_js(&fixture, &json!({"scale":[0.4]})));
+        assert!(!matches_js(&fixture, &json!({"scale":[0.40000001]})));
+        assert!(!matches_js(&fixture, &json!({"scale":["0.4"]})));
+        assert!(!matches_js(
+            &json!(9007199254740992_u64),
+            &json!(9007199254740993_u64)
+        ));
+        Ok(())
+    }
+
     // Run with VIOLET_TEST_CLIENT_JAR and VIOLET_MCA_TEST_SAVE set
     // after generating both local fixtures through bench/prepare.ts.
     #[test]
@@ -327,6 +361,7 @@ mod tests {
                 save: (name == "real").then(|| PathBuf::from(&save)),
                 region: (name == "real").then(|| "../bench/surv.json".into()),
                 region_inline: None,
+                plan: None,
                 prepare: None,
             };
             let snapshot = input.read(&[])?;
@@ -337,7 +372,10 @@ mod tests {
             let doc = snapshot.doc;
             let actual = snapshot.atlas;
             for key in ["atlas", "textureHasAlpha", "bundle"] {
-                ensure!(doc[key] == expected[key], "{name} {key} differs");
+                ensure!(
+                    matches_js(&doc[key], &expected[key]),
+                    "{name} {key} differs"
+                );
             }
             ensure!(
                 actual.width == image.width

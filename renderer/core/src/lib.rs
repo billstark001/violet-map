@@ -9,6 +9,7 @@ pub mod mca;
 pub mod mesher;
 pub mod model;
 pub mod pack;
+pub mod plan;
 pub mod resources;
 pub mod sample;
 pub mod scene;
