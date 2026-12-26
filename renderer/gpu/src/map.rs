@@ -12,8 +12,8 @@ use crate::{
     targets::Targets,
 };
 use anyhow::{Context, Result, bail, ensure};
-use geometry::Geometry;
-pub use geometry::MapVertex;
+pub use geometry::MapMesh;
+use geometry::{Geometry, MapVertex};
 use glam::Mat4;
 use std::{
     collections::BTreeMap,
@@ -269,8 +269,7 @@ impl MapGpu {
         id: u32,
         origin: [f32; 3],
         transparent: bool,
-        vertices: &[MapVertex],
-        indices: &[u32],
+        mesh: MapMesh<'_>,
         texture: Option<u32>,
     ) -> Result<()> {
         self.geometry.put(
@@ -279,8 +278,7 @@ impl MapGpu {
             id,
             origin,
             transparent,
-            vertices,
-            indices,
+            mesh,
             texture,
         )
     }

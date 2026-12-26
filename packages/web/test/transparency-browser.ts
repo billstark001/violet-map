@@ -317,14 +317,20 @@ const harness = {
     const original = image();
     const before = memory();
     const { batch } = batches[0];
-    let error = '';
-    try {
-      display.upload(batch.layer, { ...batch.mesh, colors: new Uint8Array() }, ...batch.origin);
-    } catch (cause) {
-      error = String(cause);
+    function reject(mesh: Batch['mesh']) {
+      try {
+        display.upload(batch.layer, mesh, ...batch.origin);
+        return '';
+      } catch (cause) {
+        return String(cause);
+      }
     }
+    const error = reject({ ...batch.mesh, colors: new Uint8Array() });
+    // Correct winding and sequence, but the plane has only four vertices.
+    const quads = reject({ ...batch.mesh, indices: Uint16Array.of(0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6) });
+    const triangle = reject({ ...batch.mesh, indices: Uint32Array.of(0, 1, 65538) });
     const after = image();
-    return { error, center: pixel(after), ...compare(original, after), before, after: memory() };
+    return { error, quads, triangle, center: pixel(after), ...compare(original, after), before, after: memory() };
   },
   lod() {
     begin('orthographic');

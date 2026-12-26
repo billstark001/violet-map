@@ -4,19 +4,77 @@ use crate::culling::{Bounds, Frustum};
 use anyhow::{Result, ensure};
 use glam::Vec3;
 use std::collections::BTreeMap;
-use wgpu::{util::DeviceExt, *};
+use wgpu::*;
+
+/// Packed worker attributes, borrowed only until the upload is queued.
+pub struct MapMesh<'a> {
+    pub positions: &'a [u16],
+    pub colors: &'a [u8],
+    pub lights: &'a [u8],
+    pub uvs: Option<&'a [u16]>,
+    pub rects: Option<&'a [u16]>,
+    pub animations: Option<&'a [u16]>,
+    pub indices: &'a [u32],
+    pub flags: [u8; 2],
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct MapVertex {
-    pub position: [u16; 3],
-    pub animation: u16,
-    pub uv: [u16; 2],
-    pub rect: [u16; 4],
-    pub color: [u8; 4],
-    pub light: [u8; 2],
+pub(super) struct MapVertex {
+    position: [u16; 3],
+    animation: u16,
+    uv: [u16; 2],
+    rect: [u16; 4],
+    color: [u8; 4],
+    light: [u8; 2],
     /// 0 ordinary, 1 tiled, 2 LOD, 3 top-map; second byte enables cutout.
-    pub flags: [u8; 2],
+    flags: [u8; 2],
+}
+
+impl MapMesh<'_> {
+    /// Compute bounds from the same positions we interleave for the GPU.
+    fn pack(&self) -> (Vec<MapVertex>, Bounds) {
+        let mut lo = [u16::MAX; 3];
+        let mut hi = [0u16; 3];
+        let uvs = self.uvs.map(|v| v.as_chunks::<2>().0);
+        let rects = self.rects.map(|v| v.as_chunks::<4>().0);
+        let vertices = self
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(self.colors.as_chunks::<3>().0)
+            .zip(self.lights.as_chunks::<2>().0)
+            .enumerate()
+            .map(|(i, ((&position, &[r, g, b]), &light))| {
+                for a in 0..3 {
+                    lo[a] = lo[a].min(position[a]);
+                    hi[a] = hi[a].max(position[a]);
+                }
+                MapVertex {
+                    position,
+                    animation: self.animations.map_or(0, |v| v[i]),
+                    uv: uvs.map_or([0; 2], |v| v[i]),
+                    rect: rects.map_or([0; 4], |v| v[i]),
+                    color: [r, g, b, 255],
+                    light,
+                    flags: self.flags,
+                }
+            })
+            .collect();
+        let (scale, offset) = match self.flags[0] {
+            2 => (Vec3::new(16., 4096., 16.), Vec3::new(0., -2048., 0.)),
+            3 => (Vec3::new(512., 4096., 512.), Vec3::new(0., -2048., 0.)),
+            _ => (Vec3::splat(18.), -Vec3::ONE),
+        };
+        let decode = |p: [u16; 3]| Vec3::from(p.map(f32::from)) / 65535. * scale + offset;
+        let (low, high) = (decode(lo), decode(hi));
+        let local = Bounds {
+            center: (low + high) * 0.5,
+            half: (high - low) * 0.5,
+        };
+        (vertices, local)
+    }
 }
 
 #[derive(Default)]
@@ -48,17 +106,19 @@ fn upload(
     bytes: &[u8],
     usage: BufferUsages,
 ) -> Buffer {
-    if let Some(buffer) = old
-        && buffer.size() >= bytes.len() as u64
-    {
-        queue.write_buffer(&buffer, 0, bytes);
-        return buffer;
-    }
-    device.create_buffer_init(&util::BufferInitDescriptor {
-        label: Some("map geometry"),
-        contents: bytes,
-        usage: usage | BufferUsages::COPY_DST,
-    })
+    // Both layouts are multiples of four. Queue writes avoid mapping and
+    // unmapping a new WebGPU buffer for every section and material.
+    let size = bytes.len() as u64;
+    let buffer = old.filter(|b| b.size() >= size).unwrap_or_else(|| {
+        device.create_buffer(&BufferDescriptor {
+            label: Some("map geometry"),
+            size,
+            usage: usage | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    });
+    queue.write_buffer(&buffer, 0, bytes);
+    buffer
 }
 
 const QUAD: [u32; 6] = [0, 2, 1, 0, 3, 2];
@@ -83,49 +143,52 @@ impl Geometry {
         id: u32,
         origin: [f32; 3],
         glass: bool,
-        vertices: &[MapVertex],
-        indices: &[u32],
+        mesh: MapMesh<'_>,
         texture: Option<u32>,
     ) -> Result<()> {
-        if vertices.is_empty() || indices.is_empty() {
+        let n = mesh.positions.len() / 3;
+        let kind = mesh.flags[0];
+        ensure!(
+            n != 0
+                && mesh.positions.len() == n * 3
+                && mesh.colors.len() == n * 3
+                && mesh.lights.len() == n * 2
+                && mesh.uvs.is_none_or(|a| a.len() == n * 2)
+                && mesh.rects.is_none_or(|a| a.len() == n * 4)
+                && mesh.animations.is_none_or(|a| a.len() == n)
+                && texture.is_some() == (kind == 3),
+            "inconsistent mesh attributes"
+        );
+        let indices = mesh.indices;
+        if indices.is_empty() {
             self.remove(id);
             return Ok(());
         }
         let limit = device.limits().max_buffer_size;
         ensure!(
-            size_of_val(vertices) as u64 <= limit && size_of_val(indices) as u64 <= limit,
+            n as u64 * size_of::<MapVertex>() as u64 <= limit
+                && size_of_val(indices) as u64 <= limit,
             "map geometry exceeds GPU limits"
         );
-        let kind = vertices[0].flags[0];
         ensure!(
             kind <= 3 && origin.iter().all(|v| v.is_finite()),
             "invalid terrain mesh type or origin"
         );
+        // Recognizing the worker's sequential quads also checks every index
+        // against the vertex count. Other triangle lists need a range check.
+        let (quads, rest) = indices.as_chunks::<6>();
+        let standard = rest.is_empty()
+            && quads.len() <= n / 4
+            && quads
+                .iter()
+                .enumerate()
+                .all(|(i, quad)| *quad == QUAD.map(|k| i as u32 * 4 + k));
         ensure!(
-            indices.len().is_multiple_of(3)
-                && indices.iter().all(|&i| (i as usize) < vertices.len()),
+            standard
+                || (indices.len().is_multiple_of(3) && indices.iter().all(|&i| (i as usize) < n)),
             "invalid terrain indices"
         );
-        let mut lo = [u16::MAX; 3];
-        let mut hi = [0u16; 3];
-        for vertex in vertices {
-            ensure!(vertex.flags[0] == kind, "mixed vertex encodings");
-            for i in 0..3 {
-                lo[i] = lo[i].min(vertex.position[i]);
-                hi[i] = hi[i].max(vertex.position[i]);
-            }
-        }
-        let (scale, offset) = match kind {
-            2 => (Vec3::new(16., 4096., 16.), Vec3::new(0., -2048., 0.)),
-            3 => (Vec3::new(512., 4096., 512.), Vec3::new(0., -2048., 0.)),
-            _ => (Vec3::splat(18.), -Vec3::ONE),
-        };
-        let decode = |p: [u16; 3]| Vec3::from(p.map(f32::from)) / 65535. * scale + offset;
-        let (low, high) = (decode(lo), decode(hi));
-        let local = Bounds {
-            center: (low + high) * 0.5,
-            half: (high - low) * 0.5,
-        };
+        let (vertices, local) = mesh.pack();
         let old = self.buffers.remove(&id);
         let (visible, prev_vertices, prev_indices) = old.map_or((true, None, None), |b| {
             (b.visible, Some(b.vertices), b.indices)
@@ -134,16 +197,9 @@ impl Geometry {
             device,
             queue,
             prev_vertices,
-            bytemuck::cast_slice(vertices),
+            bytemuck::cast_slice(&vertices),
             BufferUsages::VERTEX,
         );
-        let standard = indices.len().is_multiple_of(6)
-            && indices
-                .as_chunks::<6>()
-                .0
-                .iter()
-                .enumerate()
-                .all(|(i, quad)| *quad == QUAD.map(|k| i as u32 * 4 + k));
         let custom = if standard {
             if self
                 .indices

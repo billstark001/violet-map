@@ -3,7 +3,7 @@
 use super::error;
 use anyhow::{Result, ensure};
 use violet_core::atlas::Atlas;
-use violet_gpu::map::{MapFrame, MapGpu, MapVertex};
+use violet_gpu::map::{MapFrame, MapGpu, MapMesh};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -123,7 +123,9 @@ impl MapRenderer {
         uvs: Option<Vec<u16>>,
         rects: Option<Vec<u16>>,
         animations: Option<Vec<u16>>,
-        indices: &[u32],
+        // wasm-bindgen's Uint32Array.set widens 16-bit indices during the
+        // copy into Wasm memory, without an intermediate JS allocation.
+        #[wasm_bindgen(unchecked_param_type = "Uint16Array | Uint32Array")] indices: &[u32],
         texture: Option<u32>,
     ) -> Result<(), JsError> {
         let mut flags = [0u8; 2];
@@ -137,33 +139,18 @@ impl MapRenderer {
             "top" => flags[0] = 3,
             _ => return Err(JsError::new("unknown render layer")),
         }
-        let n = positions.len() / 3;
-        if n == 0
-            || positions.len() != n * 3
-            || colors.len() != n * 3
-            || lights.len() != n * 2
-            || uvs.as_ref().is_some_and(|a| a.len() != n * 2)
-            || rects.as_ref().is_some_and(|a| a.len() != n * 4)
-            || animations.as_ref().is_some_and(|a| a.len() != n)
-            || texture.is_some() != (flags[0] == 3)
-        {
-            return Err(JsError::new("inconsistent mesh attributes"));
-        }
-        let vertices = (0..n)
-            .map(|i| MapVertex {
-                position: positions[i * 3..i * 3 + 3].try_into().unwrap(),
-                animation: animations.as_ref().map_or(0, |a| a[i]),
-                uv: uvs.as_ref().map_or([0; 2], |a| [a[i * 2], a[i * 2 + 1]]),
-                rect: rects
-                    .as_ref()
-                    .map_or([0; 4], |a| a[i * 4..i * 4 + 4].try_into().unwrap()),
-                color: [colors[3 * i], colors[3 * i + 1], colors[3 * i + 2], 255],
-                light: [lights[2 * i], lights[2 * i + 1]],
-                flags,
-            })
-            .collect::<Vec<_>>();
+        let mesh = MapMesh {
+            positions,
+            colors,
+            lights,
+            uvs: uvs.as_deref(),
+            rects: rects.as_deref(),
+            animations: animations.as_deref(),
+            indices,
+            flags,
+        };
         self.gpu
-            .put(id, [x, y, z], transparent, &vertices, indices, texture)
+            .put(id, [x, y, z], transparent, mesh, texture)
             .map_err(error)
     }
     pub fn visible(&mut self, id: u32, value: bool) {

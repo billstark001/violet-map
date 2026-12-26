@@ -160,21 +160,7 @@ export class Display implements TerrainDisplay {
   upload(layer: Layer, mesh: MeshBuffers, x: number, y: number, z: number, texture?: number) {
     const id = this.next++;
     const { positions, colors, lights, uvs, atlasRects, animations, indices } = mesh;
-    this.gpu.upload(
-      id,
-      layer,
-      x,
-      y,
-      z,
-      positions,
-      colors,
-      lights,
-      uvs,
-      atlasRects,
-      animations,
-      indices instanceof Uint32Array ? indices : new Uint32Array(indices),
-      texture,
-    );
+    this.gpu.upload(id, layer, x, y, z, positions, colors, lights, uvs, atlasRects, animations, indices, texture);
     return id;
   }
   visible(id: number, value: boolean) {

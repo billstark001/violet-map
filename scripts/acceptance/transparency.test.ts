@@ -114,6 +114,8 @@ test(
     near(empty.center, [0, 0, 0, 255]);
     const invalid = await page.evaluate(() => window.transparencyHarness.invalidUpload());
     assert.match(invalid.error, /inconsistent mesh attributes/);
+    assert.match(invalid.quads, /invalid terrain indices/);
+    assert.match(invalid.triangle, /invalid terrain indices/);
     near(invalid.center, [51, 102, 153, 255], 1);
     assert.equal(invalid.maxDifference, 0);
     assert.deepEqual(invalid.before, invalid.after);
