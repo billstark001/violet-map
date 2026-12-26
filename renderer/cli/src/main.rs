@@ -1,4 +1,5 @@
 mod discovery;
+mod output;
 mod session;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -26,12 +27,10 @@ struct Request {
     angle: f64,
     cull: Option<Cull>,
     camera: Option<Camera>,
-    changes: Vec<[i32; 4]>,
     ambient: f32,
     #[serde(rename = "skyDarken")]
     sky_darken: f32,
     tick: u32,
-    toggle: Option<bool>,
     encode: bool,
 }
 impl Default for Request {
@@ -41,11 +40,9 @@ impl Default for Request {
             angle: 0.6,
             cull: None,
             camera: None,
-            changes: Vec::new(),
             ambient: 0.18,
             sky_darken: 1.,
             tick: 0,
-            toggle: None,
             encode: true,
         }
     }
@@ -91,16 +88,19 @@ struct Plan {
     ids: Vec<usize>,
 }
 
-// Reject malformed requests before mutating the world or submitting any GPU work.
+// Startup, load and switch never toggle preset edits.
 fn prepare(world: &mut Scene, request: Request) -> Result<Plan> {
     ensure!(
-        matches!(
-            request.mode.as_str(),
-            "view" | "patch" | "column" | "brush" | "full" | "set"
-        ),
-        "Unknown frame mode: {}",
-        request.mode
+        matches!(request.mode.as_str(), "view" | "full"),
+        "expected view or full"
     );
+    let mut plan = validate_frame(world, request)?;
+    plan.ids = world.edit(&plan.request.mode, false)?;
+    Ok(plan)
+}
+
+// Validate camera and lighting before any editing or GPU work.
+fn validate_frame(world: &Scene, request: Request) -> Result<Plan> {
     ensure!(request.angle.is_finite(), "Camera angle must be finite");
     let start = Instant::now();
     ensure!(
@@ -114,20 +114,11 @@ fn prepare(world: &mut Scene, request: Request) -> Result<Plan> {
             .rotated(request.angle)
             .matrices(f64::from(WIDTH) / f64::from(HEIGHT))?,
     };
-    let ids = if request.mode == "set" {
-        world.set(&request.changes)?
-    } else {
-        ensure!(request.changes.is_empty(), "changes require mode set");
-        world.edit(
-            &request.mode,
-            request.toggle.unwrap_or(request.mode != "full"),
-        )?
-    };
     Ok(Plan {
         request,
         start,
         matrices,
-        ids,
+        ids: Vec::new(),
     })
 }
 
@@ -161,7 +152,8 @@ fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> Resul
     let output = if request.encode {
         let png = encode_png(&pixels)?;
         if let Some(file) = path {
-            std::fs::write(file, png).with_context(|| format!("Writing {file}"))?;
+            output::write_png(std::path::Path::new(file), &png)
+                .with_context(|| format!("Writing {file}"))?;
             None
         } else {
             let mut url = String::with_capacity(22 + png.len().div_ceil(3) * 4);
@@ -225,7 +217,10 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "violet-renderer [--save DIR --jar CLIENT.jar --region JSON_FILE | --tower --jar CLIENT.jar | --scene DIR | --synthetic] [--prepare NEW_DIR] [--pack DIR_OR_ZIP]... [--relight | --column-light] [--cull none|frustum] [--audit N] [--resident-limit N] [--no-resource-cache] [--system-vulkan] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
+                    "violet-renderer (--save DIR --jar CLIENT.jar --region JSON_FILE | --tower --jar CLIENT.jar | --scene DIR | --synthetic) [--prepare NEW_DIR] [--pack DIR_OR_ZIP]... [--relight | --column-light] [--cull none|frustum] [--audit N] [--resident-limit N] [--no-resource-cache] [--system-vulkan] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
+                );
+                println!(
+                    "Edit in memory with palette, fill, sphere, batch, set, undo and redo. See cli/brushes.md."
                 );
                 return Ok(());
             }
@@ -318,6 +313,21 @@ fn main() -> Result<()> {
         );
         first_request.encode = false;
     }
+    if let Some(dest) = input
+        .prepare
+        .as_deref()
+        .or_else(|| path.as_deref().map(std::path::Path::new))
+    {
+        for dir in input
+            .save
+            .iter()
+            .chain(scene_path.iter())
+            .chain(packs.iter())
+            .filter(|p| p.is_dir())
+        {
+            output::outside(dest, dir)?;
+        }
+    }
     if let Some(dir) = &input.prepare {
         ensure!(
             path.is_none() && relight == Lighting::Stored,
@@ -331,17 +341,10 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
-    let default = std::path::PathBuf::from("results/fixtures/tower");
-    if !input.requested()
-        && !synthetic
-        && scene_path.is_none()
-        && default.join("scene.json").exists()
-    {
-        scene_path = Some(default);
-    }
-    if !input.requested() && scene_path.is_none() && !synthetic {
-        eprintln!("No prepared tower. Using the two-color regression sample. See --scene.");
-    }
+    ensure!(
+        input.requested() || synthetic || scene_path.is_some(),
+        "Select --save with --region, --tower, --scene or --synthetic. See --help."
+    );
     let defaults = session::Source {
         raw: input,
         scene: scene_path,
@@ -412,7 +415,7 @@ mod tests {
             r#"{"mode":"set","changes":[[42,28,60,0]],"camera":{"eye":[0,0,0],"target":[0,0,0]}}"#,
         )
         .unwrap();
-        assert!(prepare(&mut world, invalid).is_err());
+        assert!(session::interactive(&mut world, &mut Default::default(), invalid, None).is_err());
         assert_eq!(world.blocks(), initial);
     }
 }

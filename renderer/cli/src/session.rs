@@ -1,6 +1,9 @@
 //! A session owns one device. Only activate a new scene after the requested
 //! frame succeeds. Edits belong to each scene and are never silently evicted.
-use crate::{Cull, Frame, Gpu, Lighting, Plan, Request, Scene, ms, prepare, render, sample, send};
+use crate::{
+    Cull, Frame, Gpu, Lighting, Plan, Request, Scene, ms, prepare, render, sample, send,
+    validate_frame,
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,6 +13,7 @@ use std::{
     path::PathBuf,
     time::Instant,
 };
+use violet_core::brushes::{History, Report, palette};
 use violet_core::source::{Cache, Input};
 use violet_gpu::gpu::{HEIGHT, WIDTH};
 
@@ -123,6 +127,9 @@ struct Switch {
 #[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
 enum Manage {
     List {},
+    Palette {
+        name: Option<String>,
+    },
     Unload {
         id: String,
         #[serde(default)]
@@ -134,6 +141,7 @@ struct Resident {
     world: Scene,
     gpu: Gpu,
     edited: bool,
+    history: History,
 }
 
 pub fn stats(world: &Scene, gpu: &Gpu) -> Value {
@@ -155,6 +163,8 @@ struct Reply {
     frame: Frame,
     #[serde(skip_serializing_if = "Option::is_none")]
     stats: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edit: Option<Report>,
 }
 
 impl Resident {
@@ -164,14 +174,36 @@ impl Resident {
         default_cull: Option<Cull>,
         mode: &str,
     ) -> Result<Plan> {
-        ensure!(
-            view.toggle.is_none() && view.changes.is_empty(),
-            "load and switch do not accept edits"
-        );
         view.mode = mode.into();
         view.cull = view.cull.or(default_cull);
         prepare(world, view)
     }
+}
+
+#[derive(Deserialize)]
+struct Interaction {
+    #[serde(flatten)]
+    view: Request,
+    #[serde(flatten)]
+    command: serde_json::Map<String, Value>,
+}
+
+pub(super) fn interactive(
+    world: &mut Scene,
+    history: &mut History,
+    input: Value,
+    cull: Option<Cull>,
+) -> Result<(Plan, Option<Report>)> {
+    let Interaction {
+        mut view,
+        mut command,
+    } = serde_json::from_value(input)?;
+    view.cull = view.cull.or(cull);
+    command.insert("mode".into(), Value::String(view.mode.clone()));
+    let mut plan = validate_frame(world, view)?;
+    let edit = history.apply(world, Value::Object(command))?;
+    plan.ids = edit.dirty;
+    Ok((plan, edit.report))
 }
 
 pub struct Session {
@@ -200,6 +232,7 @@ impl Session {
             world,
             gpu,
             edited: false,
+            history: History::default(),
         };
         let mut scenes = Scenes {
             settings: self,
@@ -234,23 +267,22 @@ impl Scenes {
         match input["mode"].as_str() {
             Some("load") => self.load(serde_json::from_value(input)?),
             Some("switch") => self.switch(serde_json::from_value(input)?),
-            Some("list" | "unload") => self.manage(serde_json::from_value(input)?),
+            Some("list" | "unload" | "palette") => self.manage(serde_json::from_value(input)?),
             _ => {
-                let mut view: Request = serde_json::from_value(input)?;
-                view.cull = view.cull.or(self.settings.cull);
                 let entry = self.entries.get_mut(&self.active).unwrap();
-                let editing = match view.mode.as_str() {
-                    "set" => true,
-                    "view" => false,
-                    _ => view.toggle.unwrap_or(view.mode != "full"),
-                };
-                let plan = prepare(&mut entry.world, view)?;
-                entry.edited |= editing && !plan.ids.is_empty();
+                let (plan, edit) = interactive(
+                    &mut entry.world,
+                    &mut entry.history,
+                    input,
+                    self.settings.cull,
+                )?;
+                entry.edited |= edit.as_ref().is_some_and(|e| e.changed != 0);
                 let frame = render(&entry.world, &mut entry.gpu, plan, None)?;
                 Ok(Response::Image(Reply {
                     id: self.active.clone(),
                     frame,
                     stats: None,
+                    edit,
                 }))
             }
         }
@@ -281,6 +313,7 @@ impl Scenes {
             gpu,
             world: loaded.world,
             edited: false,
+            history: History::default(),
         };
         plan.start += start.elapsed();
         let mut frame = render(&entry.world, &mut entry.gpu, plan, None)?;
@@ -296,6 +329,7 @@ impl Scenes {
             id: request.id,
             frame,
             stats: Some(info),
+            edit: None,
         }))
     }
 
@@ -316,10 +350,18 @@ impl Scenes {
             id: request.id,
             frame,
             stats: Some(info),
+            edit: None,
         }))
     }
 
     fn manage(&mut self, op: Manage) -> Result<Response> {
+        if let Manage::Palette { name } = op {
+            let world = &self.entries[&self.active].world;
+            return Ok(Response::Status(json!({
+                "mode":"palette", "id":self.active, "origin":world.origin, "size":world.size,
+                "states":palette(world, name.as_deref())
+            })));
+        }
         if let Manage::Unload { id, discard } = op {
             ensure!(id != self.active, "cannot unload the active scene");
             let entry = self.entries.get(&id).context("unknown scene id")?;
