@@ -4,7 +4,7 @@ use crate::culling::{Bounds, Frustum};
 use anyhow::{Result, ensure};
 use glam::Vec3;
 use std::collections::BTreeMap;
-use wgpu::*;
+use wgpu::{util::DeviceExt, *};
 
 /// Packed worker attributes, borrowed only until the upload is queued.
 pub struct MapMesh<'a> {
@@ -38,30 +38,25 @@ impl MapMesh<'_> {
         let mut hi = [0u16; 3];
         let uvs = self.uvs.map(|v| v.as_chunks::<2>().0);
         let rects = self.rects.map(|v| v.as_chunks::<4>().0);
-        let vertices = self
-            .positions
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .zip(self.colors.as_chunks::<3>().0)
-            .zip(self.lights.as_chunks::<2>().0)
-            .enumerate()
-            .map(|(i, ((&position, &[r, g, b]), &light))| {
-                for a in 0..3 {
-                    lo[a] = lo[a].min(position[a]);
-                    hi[a] = hi[a].max(position[a]);
-                }
-                MapVertex {
-                    position,
-                    animation: self.animations.map_or(0, |v| v[i]),
-                    uv: uvs.map_or([0; 2], |v| v[i]),
-                    rect: rects.map_or([0; 4], |v| v[i]),
-                    color: [r, g, b, 255],
-                    light,
-                    flags: self.flags,
-                }
-            })
-            .collect();
+        let positions = self.positions.as_chunks::<3>().0;
+        let colors = self.colors.as_chunks::<3>().0;
+        let lights = self.lights.as_chunks::<2>().0;
+        let mut vertices = Vec::with_capacity(positions.len());
+        for (i, &position) in positions.iter().enumerate() {
+            let [x, y, z] = position;
+            lo = [lo[0].min(x), lo[1].min(y), lo[2].min(z)];
+            hi = [hi[0].max(x), hi[1].max(y), hi[2].max(z)];
+            let [r, g, b] = colors[i];
+            vertices.push(MapVertex {
+                position,
+                animation: self.animations.map_or(0, |v| v[i]),
+                uv: uvs.map_or([0; 2], |v| v[i]),
+                rect: rects.map_or([0; 4], |v| v[i]),
+                color: [r, g, b, 255],
+                light: lights[i],
+                flags: self.flags,
+            });
+        }
         let (scale, offset) = match self.flags[0] {
             2 => (Vec3::new(16., 4096., 16.), Vec3::new(0., -2048., 0.)),
             3 => (Vec3::new(512., 4096., 512.), Vec3::new(0., -2048., 0.)),
@@ -106,22 +101,23 @@ fn upload(
     bytes: &[u8],
     usage: BufferUsages,
 ) -> Buffer {
-    // Both layouts are multiples of four. Queue writes avoid mapping and
-    // unmapping a new WebGPU buffer for every section and material.
-    let size = bytes.len() as u64;
-    let buffer = old.filter(|b| b.size() >= size).unwrap_or_else(|| {
-        device.create_buffer(&BufferDescriptor {
-            label: Some("map geometry"),
-            size,
-            usage: usage | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
-    });
-    queue.write_buffer(&buffer, 0, bytes);
-    buffer
+    if let Some(buffer) = old
+        && buffer.size() >= bytes.len() as u64
+    {
+        queue.write_buffer(&buffer, 0, bytes);
+        return buffer;
+    }
+    device.create_buffer_init(&util::BufferInitDescriptor {
+        label: Some("map geometry"),
+        contents: bytes,
+        usage: usage | BufferUsages::COPY_DST,
+    })
 }
 
-const QUAD: [u32; 6] = [0, 2, 1, 0, 3, 2];
+fn quad(index: u32) -> [u32; 6] {
+    let b = 4 * index;
+    [b, b + 2, b + 1, b, b + 3, b + 2]
+}
 
 impl Geometry {
     pub fn len(&self) -> usize {
@@ -179,10 +175,7 @@ impl Geometry {
         let (quads, rest) = indices.as_chunks::<6>();
         let standard = rest.is_empty()
             && quads.len() <= n / 4
-            && quads
-                .iter()
-                .enumerate()
-                .all(|(i, quad)| *quad == QUAD.map(|k| i as u32 * 4 + k));
+            && quads.iter().enumerate().all(|(i, q)| *q == quad(i as u32));
         ensure!(
             standard
                 || (indices.len().is_multiple_of(3) && indices.iter().all(|&i| (i as usize) < n)),
@@ -209,7 +202,7 @@ impl Geometry {
                 let quads = (indices.len() / 6)
                     .next_power_of_two()
                     .min((limit / 24) as usize);
-                let shared: Vec<_> = (0..quads as u32).map(|i| QUAD.map(|k| 4 * i + k)).collect();
+                let shared: Vec<_> = (0..quads as u32).map(quad).collect();
                 self.indices = Some(upload(
                     device,
                     queue,
