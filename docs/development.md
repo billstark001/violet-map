@@ -7,13 +7,20 @@
 | Package | Purpose |
 | --- | --- |
 | `@violet-map/core` | Neutral world data, NBT/region codecs, top-map formats, HTTP contracts, storage interfaces and concurrency utilities. |
-| `@violet-map/render` | CPU models, lighting, colors, meshes and top-map sampling/geometry; depends only on core. |
+| `@violet-renderer/data` | One set of block overrides, biome definitions, dimensions, registered models and mesh contracts for Rust and TypeScript. |
+| `@violet-renderer/wasm` | Browser and Node bindings for the standalone Rust rendering workspace. |
 | `@violet-map/storage` | Local/S3/HTTP adapters, caching, prefixes and synchronization; depends only on core. |
 | `@violet-map/resources` | Resource generators, bounded object/action repositories, views, publication and optional persistence; depends on core/storage. |
 | `@violet-map/cli` | The `violet-map` CLI: assets, maps, profiles, credentials, and API/direct user administration. |
 | `@violet-map/server` | Hono API, world service, database/user services, and a side-effect-free optional `server/admin` library. |
 | `@violet-map/web` | Browser viewer with separate scheduling, execution, resource, display and diagnostic owners; see [viewer architecture](viewer-architecture.md). |
 | `@violet-map/admin` | Admin UI for worlds, uploads, biome data, users, and temporary credentials. |
+
+## Building the renderer
+
+Follow the [quick start](../README.md#quick-start) before typechecking or testing a clean checkout. Rebuild `@violet-renderer/wasm` after changing Rust. Its browser entry initializes the module in a dedicated Worker. Node analysis reads the same binary from disk. The production server does not depend on the WASM package. Both renderer packages have a separate release line from the map applications. See [the Cargo workspace](../renderer/README.md) for native previews, WebGPU and the brush protocol.
+
+Use `pnpm build:viewer` and `pnpm test:viewer` for the separate WebGPU workbench on a compatible GPU host. Run the test with `VIOLET_VIEWER_SNAPSHOT` pointing to a prepared scene for local file import coverage.
 
 ## Validation
 
@@ -84,19 +91,17 @@ For packed palette decoding, run `pnpm exec tsx --conditions=development scripts
 
 For object-content comparison, run `pnpm exec tsx --conditions=development scripts/bench/object-compare.ts /path/to/r.0.0.mca`. It compares the previous copy-before-digest path with `compareObjectContent`, interleaved over thirty rounds after five warmups. Reads reuse their buffers so the measurement isolates size checks and SHA-256 comparison; storage I/O and copying changed objects are excluded. On the 8 MiB village region, the median decreased from about 4.5 ms to 3.6 ms, with two full-file JavaScript copies (16 MiB total) removed per comparison. WebCrypto still takes its own input snapshot; shared backing is explicitly copied to an ordinary ArrayBuffer.
 
-For column lighting, run `pnpm exec tsx --conditions=development scripts/bench/lighting.ts /path/to/r.0.0.mca /path/to/r.-1.-1.mca`. It forces block, sky and combined lighting on the same hard records, using the installed 1.21.4 registry plus default overrides. Parsing and digest validation are outside the timed interval; ten rounds follow two warmups. Result digests allow before/after byte comparison. Replacing per-voxel section writeback with owned typed-array spans preserved all three digests on the sixteen village samples and reduced measured medians from about 16.3/36.5/45.1 ms to 14.5/33.8/41.1 ms respectively. This measures forced fallback lighting, not the saved-light path or complete meshing.
+For the end-to-end renderer benchmark with a real save, see [browser and native measurements](../renderer/bench/workspace.md).
 
 For overlay triangulation, run `pnpm exec tsx --conditions=development scripts/bench/triangulation.ts`. Deterministic convex and concave star rings contain 64, 512 and 2048 points; polygon area and triangle centroids are checked outside timing. Twenty measured rounds follow five warmups. On Apple M3 / Node 26.8.1, the 2048-point cases changed from about 9.6/8.7 ms with the handwritten ear clipper to 2.8/1.1 ms using [Earcut](https://github.com/mapbox/earcut), including the local-coordinate conversion and area-deviation guard. Winding is retained and holes/self-intersections remain outside the supported format.
 
 For local object reads, run `pnpm exec tsx --conditions=development scripts/bench/storage-read.ts /path/to/r.0.0.mca`. It interleaves the previous read-and-copy path with `LocalStorage.read` over thirty measured rounds after five warmups, checking all returned bytes outside timing. On the warm 8 MiB village region, medians were about 1.32 ms and 1.16 ms. Full filesystem allocations can be adopted without a second full-file copy; pooled and short-read views are copied to exact-size ordinary arrays so retained cache budgets do not pin unrelated bytes. Cold disk/network filesystems can dominate these timings.
 
-For index-buffer packing, run `pnpm exec tsx --conditions=development scripts/bench/mesh-packing.ts`. It interleaves the previous JavaScript loop and native typed-array conversion at 6,144, 98,304 and 393,216 indices, using nonzero-offset input views and validating every result outside timing. On Apple M3 / Node 26.8.1 the medians were approximately 0.005/0.072/0.289 ms for the loop and 0.001/0.019/0.087 ms for native conversion. These timings cover conversion/allocation rather than meshing or frame time. Meshes with exactly 65,536 vertices can also use 16-bit indices.
+For index-buffer packing, run `pnpm exec tsx --conditions=development scripts/bench/mesh-packing.ts`. It interleaves the previous JavaScript loop and native typed-array conversion at 6,144, 98,304 and 393,216 indices, using nonzero-offset input views and validating every result outside timing. On Apple M3 / Node 26.8.1 the medians were approximately 0.005/0.072/0.289 ms for the loop and 0.001/0.019/0.087 ms for native conversion. These timings cover conversion/allocation rather than meshing or frame time. WebGL2 reserves the index 65,535 for primitive restart. Meshes with 65,536 or more vertices use 32-bit indices.
 
 Mesh diagnostics report encoded attribute bytes for GPU upload estimates. CPU mesh caches and their pending structured-clone queue instead budget complete backing allocations, counting shared attributes once per mesh. Writer capacity can exceed the visible array length. IndexedDB schema 7 clears the derived older cache once because its stored byte counters omitted that capacity.
 
 For binary response delivery, run `pnpm exec tsx --conditions=development scripts/bench/http-bytes.ts`. It alternates full-buffer slicing and exact typed views over actual Hono Node HTTP loopback requests, consuming each 8 MiB body and checking SHA-256 outside timing. On Apple M3 / Node 26.8.1 the medians were approximately 8.2 ms and 6.3 ms over twenty measured rounds after five warmups. The installed Hono Node adapter directly sends typed-array responses; application buffers remain immutable while in use. Network and client consumption are included, so use the result as a local comparison rather than an egress throughput promise.
-
-For registered entity-model baking, run `pnpm exec tsx --conditions=development scripts/bench/model-baking.ts`. It requests the same 12-quad model 1000 times per round, excludes instance transforms/mesh emission, and checks the geometry/UV/texture digest outside timing. Thirty measured rounds after five warmups gave approximately 2.78 ms before shared variant caching and 0.11 ms afterward on Apple M3 / Node 26.8.1, with identical digests. Returned cached quads are immutable inputs to each instance's transform; separate GPU instances still have their own placement.
 
 For optional content-import startup cost, run `pnpm exec tsx --conditions=development scripts/bench/content-startup.ts`. It starts five fresh Node processes, times the content-service module import, forces GC and reports memory plus native Sharp loading. On Apple M3 / Node 26.8.1, eager inspection imports took about 64 ms / 10.7 MB heap / 98 MB RSS; deferring inspection until a media upload took about 6 ms / 7.8 MB heap / 76 MB RSS. This measures the isolated module graph, excluding process launch and actual media import; first media uploads still pay decoder initialization. Read-only and content-disabled servers avoid that initialization.
 

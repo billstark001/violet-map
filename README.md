@@ -1,13 +1,20 @@
 # Violet Map
 
-Violet Map is a browser-first Minecraft Java world explorer. It combines a Hono API, a Three.js viewer, offline asset/top-map tooling, and an optional admin console. It reads standard Java region layouts (`region`, `DIM-1`, `DIM1`, and modern `dimensions/…`) without requiring the Minecraft client to run.
+Violet Map is a browser-first Minecraft Java world explorer. It combines a Hono API, a Three.js viewer with Rust/WASM terrain workers, offline asset/top-map tooling, and an optional admin console. It reads standard Java region layouts (`region`, `DIM-1`, `DIM1`, and modern `dimensions/…`) without requiring the Minecraft client to run.
 
 ## Quick start
 
 Requires Node.js 24+ and pnpm 12.x. Any minor or patch release within pnpm 12 is accepted; the project does not pin or automatically switch pnpm versions.
 
+Building the map viewer and the offline analysis tools also requires stable Rust and wasm-bindgen. The native [renderer and command-line designer](renderer/README.md) build with Cargo alone. For a server-only deployment, see [deployment](docs/deployment.md).
+
 ```bash
 pnpm install
+cd renderer
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
+cd ..
+pnpm --filter @violet-renderer/wasm build
 pnpm --filter @violet-map/server... build
 pnpm --filter @violet-map/server db:migrate
 pnpm dev:full

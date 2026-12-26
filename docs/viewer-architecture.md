@@ -4,6 +4,10 @@
 
 The viewer remains one package. Directory boundaries express ownership and are checked by `pnpm boundary:check`, including type-only imports, dynamic imports and browser globals in decision modules.
 
+The map loads `@violet-renderer/wasm` in each mesh Worker. Rust owns NBT decoding, column residency, model baking, lighting, visibility, full-detail and LOD meshing. The display layer still owns Three.js, WebGL materials, transparency, overlays and top-map tile geometry. The standalone WebGPU viewer has a separate entry point. The map never selects a second CPU mesher at runtime.
+
+A Worker keeps the existing world and dimension key and resolves its eight horizontal neighbors when preparing a column. The stream reads stored light channels and reconstructs missing channels per column. Cross-column relighting after edits is available in bounded scenes via the native `--relight` option and the standalone workbench. The map still uses the stored-light-first streaming policy. A stream can intern up to 65,536 distinct block states and 256 biomes before it must be recreated.
+
 ## Principles
 
 1. **Scheduling owns decisions.** Camera demand, desired representation, quality guarantees, admission, priorities, dependency/repair promotion, dispatch, retry deadlines and residency victim selection belong in `packages/web/src/scheduling/`.
@@ -45,7 +49,7 @@ Resource-head requests and body downloads share the same per-caller cancellation
 | `render/skyScene.ts` | Sky GPU ownership and per-frame presentation of verified images; no transport or substitute images |
 | `render/overlayMedia.ts` | Decode supplied bytes into display resources; never select or download another URL |
 | `render/viewerEngine.ts` | Composition root, camera/control/environment setup and frame wiring; no terrain work queue |
-| `worker/meshWorker.ts` | Execute full/LOD computation with the CPU-only render algorithms |
+| `worker/meshWorker.ts` | Own a Rust/WASM column stream, dispatch full and LOD jobs, and transfer packed arrays to the display thread |
 | `diagnostics/` | Observation and summaries; diagnostics do not affect demand, quality or dispatch |
 
 The server's resource admission/publication budgets remain server-owned. A browser's camera demand cannot own another process's work queue or resource lifetime.
