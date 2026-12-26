@@ -2,6 +2,8 @@ pub mod culling;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod glb;
 pub mod gpu;
+#[cfg(windows)]
+mod idle;
 mod pipeline;
 mod targets;
 pub use pipeline::Phase;

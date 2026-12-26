@@ -56,6 +56,8 @@ pub struct AtlasBinding {
 /// One renderer for every scene in a session. No references back
 /// to a scene: evicting any one cache entry releases its atlas and meshes.
 struct Shared {
+    #[cfg(windows)]
+    interactive: Option<crate::idle::Interactive>,
     device: Device,
     queue: Queue,
     camera: Buffer,
@@ -330,6 +332,8 @@ impl Gpu {
         let pipelines = scene_pipelines(&device, format, atomic);
         let targets = Targets::new(&device, SIZE, atomic);
         let shared = SharedPtr::new(Shared {
+            #[cfg(windows)]
+            interactive: crate::idle::Interactive::new(&info, &device, &queue)?,
             device,
             queue,
             camera,
@@ -493,6 +497,10 @@ impl Gpu {
     // Every pass draws the same winding. Grow a single shared index buffer
     // for the largest section instead of uploading six indices per quad.
     pub fn reserve_quads(&mut self, batches: &[SectionMesh]) {
+        #[cfg(windows)]
+        if let Some(window) = &self.shared.interactive {
+            window.pause();
+        }
         let n = batches
             .iter()
             .flat_map(|b| [b.glass.vertices.len(), b.opaque.vertices.len()])
@@ -632,6 +640,10 @@ impl Gpu {
         let readback = shared.readback.try_lock().map_err(|_| {
             anyhow::anyhow!("read the previous frame before submitting another scene")
         })?;
+        #[cfg(windows)]
+        if let Some(window) = &shared.interactive {
+            window.pause();
+        }
         let (mut encoder, stats) = self.encode(matrices, lighting, cull, &shared.output);
         encoder.copy_texture_to_buffer(
             shared.output.texture().as_image_copy(),
@@ -686,6 +698,12 @@ impl Gpu {
             Ok(slice.get_mapped_range()?.to_vec())
         })();
         readback.unmap();
+        #[cfg(windows)]
+        if bytes.is_ok()
+            && let Some(window) = &self.shared.interactive
+        {
+            window.complete();
+        }
         bytes
     }
 }
