@@ -21,7 +21,7 @@ Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直
 
 ## 建筑设计命令
 
-[勘察地表与切片](cli/survey.md) · [设计器与事务](designer/README.md) · [画笔](design/brushes.md) · [灯港实测](bench/design.md) · [步行检查与回读验证](cli/design/README.md) · [导出到新存档](cli/apply.md)
+[勘察地表与切片](cli/survey.md) · [设计器与事务](designer/README.md) · [画笔](design/brushes.md) · [灯港实测](bench/design.md) · [材质注册与空闲预览](bench/materials.md) · [步行检查与回读验证](cli/design/README.md) · [导出到新存档](cli/apply.md)
 
 `violet-survey` 读取原存档，`violet-designer` 在只读快照上生成、编辑、预览和导出方案，`violet-apply` 只向全新目录导出副本。用 `cargo build --release --locked -p violet-designer` 单独构建设计器。默认渲染器和浏览器构建无需 Starlark 依赖。
 
