@@ -11,8 +11,19 @@ export function chromiumExecutablePath() {
   return chrome && existsSync(chrome) ? chrome : undefined;
 }
 
-// The hosted runners ship stable Chrome. Some headless shell builds expose
-// navigator.gpu without providing an adapter, even with SwiftShader enabled.
+// Only isolated CI fixtures use software rendering. On Linux the compositor
+// and WebGPU must share a Vulkan implementation for swap-chain image import.
+function softwareGpuArgs() {
+  const args = ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader'];
+  if (process.platform === 'linux') {
+    args.push('--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=vulkan', '--disable-vulkan-surface');
+  } else {
+    args.push('--use-angle=swiftshader');
+  }
+  return args;
+}
+
+// Some headless shell builds expose navigator.gpu without providing an adapter.
 export async function launchTestBrowser({ webgpu = false, timeout } = {}) {
   const ci = !!process.env.CI;
   const executablePath = ci ? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH : chromiumExecutablePath();
@@ -21,16 +32,7 @@ export async function launchTestBrowser({ webgpu = false, timeout } = {}) {
     timeout,
     executablePath,
     channel: ci && !executablePath ? 'chrome' : undefined,
-    // These flags apply only to isolated test fixtures, never hardware benchmarks.
-    args:
-      ci && webgpu
-        ? [
-            '--enable-unsafe-webgpu',
-            '--enable-unsafe-swiftshader',
-            '--use-angle=swiftshader',
-            '--use-webgpu-adapter=swiftshader',
-          ]
-        : [],
+    args: ci && webgpu ? softwareGpuArgs() : [],
   });
   if (ci) console.log('Browser version', browser.version());
   if (ci && webgpu) {

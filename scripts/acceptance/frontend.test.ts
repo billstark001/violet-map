@@ -201,7 +201,7 @@ test('three origins: static prefixes, CORS pixels/WebGPU, uploads, capabilities 
     };
   });
   await viewer.locator('#coord-x').fill('123');
-  await viewer.locator('#coord-x').press('Control+a');
+  await viewer.locator('#coord-x').press('ControlOrMeta+a');
   assert.equal(await viewer.locator('#coord-x').evaluate((node: HTMLInputElement) => node.value), '123');
   await viewer.locator('#coord-x').press('4');
   assert.equal(
