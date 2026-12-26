@@ -25,7 +25,7 @@
     }
   },
   "scripts": {
-    "build:wasm": "cargo build --locked --profile wasm -p violet-wasm --target wasm32-unknown-unknown && wasm-bindgen --target web --out-dir generated --out-name violet ../target/wasm32-unknown-unknown/wasm/violet_wasm.wasm && cargo build --locked --profile wasm -p violet-viewer --features map --target wasm32-unknown-unknown && wasm-bindgen --target web --out-dir generated --out-name display ../target/wasm32-unknown-unknown/wasm/violet_viewer.wasm",
+    "build:wasm": "cargo build --locked --profile wasm -p violet-wasm --target wasm32-unknown-unknown && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir generated --out-name violet ../target/wasm32-unknown-unknown/wasm/violet_wasm.wasm && cargo build --locked --profile wasm -p violet-viewer --features map --target wasm32-unknown-unknown && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir generated --out-name display ../target/wasm32-unknown-unknown/wasm/violet_viewer.wasm",
     "build": "pnpm run build:wasm && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
