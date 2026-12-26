@@ -140,7 +140,8 @@ function glbFile(doc: object, payload: Buffer) {
 }
 test(
   'overlay WebGPU: projected terrain masks, walls, curves, API-prefixed media and resource lifetimes',
-  { timeout: 180_000 },
+  // Software WebGPU renders the same 540 benchmark frames on shared CI CPUs.
+  { timeout: process.env.CI ? 420_000 : 180_000 },
   async (t) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-overlay-browser-'));
     const output = path.join(project, 'LOCAL_railway_deploy/overlay-acceptance');
@@ -831,17 +832,24 @@ test(
     await ui.locator('[data-testid="overlay-status"]').filter({ hasText: /4/ }).waitFor();
     for (let i = 0; i < 100 && uiMedia.size < 4; i++) await ui.waitForTimeout(50);
     assert.equal(uiMedia.size, 4, 'built viewer downloads all visible images');
-    await ui.waitForTimeout(200);
-    const viewerShot = await ui.screenshot({ path: path.join(output, 'viewer-integration.png') });
-    const centerPixels = await sharp(viewerShot)
-      .extract({ left: 500, top: 300, width: 300, height: 160 })
-      .removeAlpha()
-      .raw()
-      .toBuffer();
-    let yellow = 0;
-    for (let i = 0; i < centerPixels.length; i += 3)
-      if (centerPixels[i] > 200 && centerPixels[i + 1] > 200 && centerPixels[i + 2] < 100) yellow++;
-    assert.ok(yellow > 5, 'built viewer renders the upgraded yellow image');
+    // A completed response can precede decoding, GPU upload and presentation.
+    async function expectRendered(filename: string, matches: (r: number, g: number, b: number) => boolean) {
+      const deadline = Date.now() + 15_000;
+      do {
+        const shot = await ui.screenshot({ path: path.join(output, filename) });
+        const pixels = await sharp(shot)
+          .extract({ left: 500, top: 300, width: 300, height: 160 })
+          .removeAlpha()
+          .raw()
+          .toBuffer();
+        let count = 0;
+        for (let i = 0; i < pixels.length; i += 3)
+          if (matches(pixels[i], pixels[i + 1], pixels[i + 2]) && ++count > 5) return;
+        await ui.waitForTimeout(100);
+      } while (Date.now() < deadline);
+      assert.fail(`Missing overlay pixels in ${filename}. ${uiErrors.join('\n')}`);
+    }
+    await expectRendered('viewer-integration.png', (r, g, b) => r > 200 && g > 200 && b < 100);
     let modelSource = false,
       loaderSource = false;
     ui.on('response', (response) => {
@@ -854,17 +862,7 @@ test(
     await ui.getByTestId('overlay-status').filter({ hasText: /2/ }).waitFor({ timeout: 30000 });
     for (let i = 0; i < 100 && (!modelSource || !loaderSource); i++) await ui.waitForTimeout(50);
     assert.ok(modelSource && loaderSource, 'built /map viewer loads a visible GLB and its deferred bundle');
-    await ui.waitForTimeout(150);
-    const modelShot = await ui.screenshot({ path: path.join(output, 'viewer-model-integration.png') });
-    const modelPixels = await sharp(modelShot)
-      .extract({ left: 500, top: 300, width: 300, height: 160 })
-      .removeAlpha()
-      .raw()
-      .toBuffer();
-    let redPixelsCount = 0;
-    for (let i = 0; i < modelPixels.length; i += 3)
-      if (modelPixels[i] > 100 && modelPixels[i + 1] < 100 && modelPixels[i + 2] < 100) redPixelsCount++;
-    assert.ok(redPixelsCount > 5, 'built /map viewer renders GLB');
+    await expectRendered('viewer-model-integration.png', (r, g, b) => r > 100 && g < 100 && b < 100);
     assert.deepEqual(uiErrors, []);
     await ui.close();
     const legacy = await browser.newPage();

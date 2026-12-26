@@ -1,4 +1,4 @@
-// Requires a WebGPU adapter. Run explicitly on a GPU host.
+// Exercise the standalone build on the same WebGPU backend as map acceptance.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listenForBrowser } from '../helpers/process.mjs';
@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import sharp from 'sharp';
-import { chromiumExecutablePath } from '../helpers/browser.mjs';
+import { chromiumExecutablePath, webGpuTestArgs } from '../helpers/browser.mjs';
 
 const site = new URL('../../renderer/viewer/site/', import.meta.url);
 const assets = new Map([
@@ -28,7 +28,11 @@ test('standalone viewer presents real WebGPU frames, edits and restores a buildi
   });
   await listenForBrowser(http);
   t.after(() => http.close());
-  const browser = await chromium.launch({ headless: true, executablePath: chromiumExecutablePath() });
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: chromiumExecutablePath(),
+    args: webGpuTestArgs(),
+  });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
   page.setDefaultTimeout(10000);
