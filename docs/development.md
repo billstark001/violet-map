@@ -18,7 +18,7 @@
 
 ## Building the renderer
 
-Follow the [quick start](../README.md#quick-start) before typechecking or testing a clean checkout. Rebuild `@violet-renderer/wasm` after changing Rust. Its browser entry initializes the module in a dedicated Worker. Node analysis reads the same binary from disk. The production server does not depend on the WASM package. Both renderer packages have a separate release line from the map applications. See [the Cargo workspace](../renderer/README.md) for native previews, WebGPU and the brush protocol.
+Follow the [quick start](../README.md#quick-start) before typechecking or testing a clean checkout. Rebuild `@violet-renderer/wasm` after changing Rust. Its default browser entry initializes the CPU module in a dedicated Worker. Node analysis reads the same binary from disk. The map loads a separate WebGPU module through `@violet-renderer/wasm/display`. The production application and the independent viewer share the Rust GPU crate. The production server does not depend on the WASM package. Both renderer packages have a separate release line from the map applications. See [the Cargo workspace](../renderer/README.md) for native previews, WebGPU and the brush protocol.
 
 Use `pnpm build:viewer` and `pnpm test:viewer` for the separate WebGPU workbench on a compatible GPU host. Run the test with `VIOLET_VIEWER_SNAPSHOT` pointing to a prepared scene for local file import coverage.
 
@@ -91,13 +91,11 @@ For packed palette decoding, run `pnpm exec tsx --conditions=development scripts
 
 For object-content comparison, run `pnpm exec tsx --conditions=development scripts/bench/object-compare.ts /path/to/r.0.0.mca`. It compares the previous copy-before-digest path with `compareObjectContent`, interleaved over thirty rounds after five warmups. Reads reuse their buffers so the measurement isolates size checks and SHA-256 comparison; storage I/O and copying changed objects are excluded. On the 8 MiB village region, the median decreased from about 4.5 ms to 3.6 ms, with two full-file JavaScript copies (16 MiB total) removed per comparison. WebCrypto still takes its own input snapshot; shared backing is explicitly copied to an ordinary ArrayBuffer.
 
-For the end-to-end renderer benchmark with a real save, see [browser and native measurements](../renderer/bench/workspace.md).
+For the end-to-end renderer benchmark with a real save, see [browser display measurements](../renderer/bench/display.md).
 
 For overlay triangulation, run `pnpm exec tsx --conditions=development scripts/bench/triangulation.ts`. Deterministic convex and concave star rings contain 64, 512 and 2048 points; polygon area and triangle centroids are checked outside timing. Twenty measured rounds follow five warmups. On Apple M3 / Node 26.8.1, the 2048-point cases changed from about 9.6/8.7 ms with the handwritten ear clipper to 2.8/1.1 ms using [Earcut](https://github.com/mapbox/earcut), including the local-coordinate conversion and area-deviation guard. Winding is retained and holes/self-intersections remain outside the supported format.
 
 For local object reads, run `pnpm exec tsx --conditions=development scripts/bench/storage-read.ts /path/to/r.0.0.mca`. It interleaves the previous read-and-copy path with `LocalStorage.read` over thirty measured rounds after five warmups, checking all returned bytes outside timing. On the warm 8 MiB village region, medians were about 1.32 ms and 1.16 ms. Full filesystem allocations can be adopted without a second full-file copy; pooled and short-read views are copied to exact-size ordinary arrays so retained cache budgets do not pin unrelated bytes. Cold disk/network filesystems can dominate these timings.
-
-For index-buffer packing, run `pnpm exec tsx --conditions=development scripts/bench/mesh-packing.ts`. It interleaves the previous JavaScript loop and native typed-array conversion at 6,144, 98,304 and 393,216 indices, using nonzero-offset input views and validating every result outside timing. On Apple M3 / Node 26.8.1 the medians were approximately 0.005/0.072/0.289 ms for the loop and 0.001/0.019/0.087 ms for native conversion. These timings cover conversion/allocation rather than meshing or frame time. WebGL2 reserves the index 65,535 for primitive restart. Meshes with 65,536 or more vertices use 32-bit indices.
 
 Mesh diagnostics report encoded attribute bytes for GPU upload estimates. CPU mesh caches and their pending structured-clone queue instead budget complete backing allocations, counting shared attributes once per mesh. Writer capacity can exceed the visible array length. IndexedDB schema 7 clears the derived older cache once because its stored byte counters omitted that capacity.
 

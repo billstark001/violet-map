@@ -6,6 +6,8 @@ Resource delivery uses the coordinated 0.4 protocol. See [Unified resources](res
 
 Builds use the workspace. Running services need only their own artifacts. Server does not serve or depend on either frontend; web/admin can point to an external API and start while it is unavailable.
 
+The map needs HTTPS or localhost and a device with WebGPU enabled. A plain HTTP LAN address may load the UI but cannot initialize the map. Serve both WASM files with `application/wasm` and allow their URLs under the configured static prefix. See [GPU requirements](transparency.md).
+
 ## Node artifacts
 
 ```bash
@@ -72,7 +74,7 @@ For static prefixes with Docker, build with `--build-arg VITE_BASE_PATH=/map/` (
 
 ## Acceptance
 
-After building, run `pnpm boundary:check`, `pnpm test:production`, `pnpm --filter @violet-map/cli test:artifact`, `pnpm --filter @violet-map/server test:db:artifact` and `pnpm test:frontend`. The browser test needs Playwright Chromium (`pnpm exec playwright install chromium`); on macOS it defaults to installed Google Chrome, override with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. CI builds `/map/` and `/console/` and verifies three origins, the `/violet/` API prefix, CORS Canvas/WebGL, Bearer uploads/Range and token isolation.
+After building, run `pnpm boundary:check`, `pnpm test:production`, `pnpm --filter @violet-map/cli test:artifact`, `pnpm --filter @violet-map/server test:db:artifact` and `pnpm test:frontend`. The browser test needs Playwright Chromium (`pnpm exec playwright install chromium`); on macOS it defaults to installed Google Chrome, override with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. CI builds `/map/` and `/console/` and verifies three origins, the `/violet/` API prefix, CORS Canvas/WebGPU, Bearer uploads/Range and token isolation.
 
 With a local Docker engine, `pnpm test:containers` builds the three production images and tests independent frontend startup plus public/sync/full server containers.
 

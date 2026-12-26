@@ -1,6 +1,8 @@
 # Violet Map
 
-Violet Map is a browser-first Minecraft Java world explorer. It combines a Hono API, a Three.js viewer with Rust/WASM terrain workers, offline asset/top-map tooling, and an optional admin console. It reads standard Java region layouts (`region`, `DIM-1`, `DIM1`, and modern `dimensions/…`) without requiring the Minecraft client to run.
+Violet Map is a browser-first Minecraft Java world explorer. It combines a Hono API, a Rust/wgpu WebGPU viewer with Rust/WASM terrain workers, offline asset/top-map tooling, and an optional admin console. It reads standard Java region layouts (`region`, `DIM-1`, `DIM1`, and modern `dimensions/…`) without requiring the Minecraft client to run.
+
+The map needs a WebGPU adapter in a secure context (HTTPS or localhost). See [GPU requirements and memory use](docs/transparency.md) and the [dual-GPU browser benchmark](renderer/bench/display.md).
 
 ## Quick start
 

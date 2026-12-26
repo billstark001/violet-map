@@ -4,7 +4,7 @@
 
 The viewer remains one package. Directory boundaries express ownership and are checked by `pnpm boundary:check`, including type-only imports, dynamic imports and browser globals in decision modules.
 
-The map loads `@violet-renderer/wasm` in each mesh Worker. Rust owns NBT decoding, column residency, model baking, lighting, visibility, full-detail and LOD meshing. The display layer still owns Three.js, WebGL materials, transparency, overlays and top-map tile geometry. The standalone WebGPU viewer has a separate entry point. The map never selects a second CPU mesher at runtime.
+The map loads `@violet-renderer/wasm` in each mesh Worker. Rust owns NBT decoding, column residency, model baking, lighting, visibility, full-detail and LOD meshing. The main thread loads `@violet-renderer/wasm/display`. Its Rust module owns WebGPU presentation, resident meshes, sky, atlas sampling, overlay materials, transparency and culling. The native renderer and standalone viewer share the wgpu pipeline, attachment formats, culling math and transparency shaders. The streaming map adds its own vertex layout and materials for full-detail, LOD, top map and overlays.
 
 A Worker keeps the existing world and dimension key and resolves its eight horizontal neighbors when preparing a column. The stream reads stored light channels and reconstructs missing channels per column. Cross-column relighting after edits is available in bounded scenes via the native `--relight` option and the standalone workbench. The map still uses the stored-light-first streaming policy. A stream can intern up to 65,536 distinct block states and 256 biomes before it must be recreated.
 
@@ -12,8 +12,8 @@ A Worker keeps the existing world and dimension key and resolves its eight horiz
 
 1. **Scheduling owns decisions.** Camera demand, desired representation, quality guarantees, admission, priorities, dependency/repair promotion, dispatch, retry deadlines and residency victim selection belong in `packages/web/src/scheduling/`.
 2. **Execution owns effects.** HTTP lifetimes, request generations, cache operations, Worker creation/messages/restarts, timers and applying decisions belong in `runtime/` and `resources/`. Device detection is an adapter; the resulting budget policy is pure.
-3. **Display owns GPU objects.** A scene owns the textures, materials, geometry and Three.js objects it creates and releases them exactly once. It applies supplied quality eligibility and visibility information; it does not invent distance/quality promises.
-4. **Contracts contain data.** `view/` contains immutable camera snapshots, spatial definitions, representation capabilities and mesh/display records. Decision modules never receive Three.js cameras, meshes, Workers, DOM objects or clocks.
+3. **Display owns GPU objects.** A scene owns the GPU handles it creates and releases them exactly once. It applies supplied quality eligibility and visibility information; it does not invent distance/quality promises.
+4. **Contracts contain data.** `view/` contains immutable camera snapshots, spatial definitions, representation capabilities and mesh/display records. Decision modules never receive mutable cameras, meshes, Workers, DOM objects or clocks.
 5. **One owner per demand.** `ChunkScheduler` owns chunk demand records; `TopMapScheduler` owns tile demand records. Executors report actual resource/mesh state and never copy target quality, attention or priorities into their entries. A missing or expired demand cannot be recovered from executor metadata.
 6. **One final Worker dispatcher.** Cache lookup and input preparation do not consume a Worker execution slot. Ready jobs return to `ChunkScheduler`, which rechecks current demand and entry identity, sorts current priorities and chooses Worker indices. Cache completion order and executor map iteration never determine execution order.
 7. **Separate presentation, validity and residency.** Displayed geometry can remain visible during repair. Its presentation precision and content validity are different measurements. Releasing decoded Worker inputs does not discard completed geometry or create new demand.
@@ -45,8 +45,9 @@ Resource-head requests and body downloads share the same per-caller cancellation
 | `runtime/keyboardLock.ts`, `view/navigationKeys.ts` | User-initiated fullscreen/keyboard capture lifetime and the shared navigation key contract; no scheduling or GPU ownership |
 | `resources/` | Shared verified downloads, resource-view identity/renewal, mesh cache and reference-counted media resource pool |
 | `render/chunkScene.ts`, `topMapScene.ts`, `overlayScene.ts` | GPU ownership, geometry replacement, clip/connectivity/frustum visibility and display feedback |
-| `render/viewSnapshot.ts` | Three.js camera to immutable view-state conversion |
-| `render/skyScene.ts` | Sky GPU ownership and per-frame presentation of verified images; no transport or substitute images |
+| `render/viewSnapshot.ts` | Application camera to immutable view-state conversion |
+| `render/display.ts` | Typed map handles, browser image pixels, WebGPU initialization, camera and lighting parameters |
+| `renderer/gpu/src/map.rs`, `sky.rs`, `overlay.rs` | Streamed GPU resources, sky, GLB geometry and materials, projected masks and compositing |
 | `render/overlayMedia.ts` | Decode supplied bytes into display resources; never select or download another URL |
 | `render/viewerEngine.ts` | Composition root, camera/control/environment setup and frame wiring; no terrain work queue |
 | `worker/meshWorker.ts` | Own a Rust/WASM column stream, dispatch full and LOD jobs, and transfer packed arrays to the display thread |
@@ -60,7 +61,7 @@ Every performance profile reserves enough tracked capacity for the entire config
 
 Transparency retains sixteen depth bins and the 3,145,728-pixel target cap (192 MiB before driver overhead). A scheduling or resource-budget change must preserve that rendering precision.
 
-Terrain and Top Map use `render/staticMesh.ts` to declare that their geometry and world bounds stay fixed during a frame's render passes. The transparency renderer tests these meshes once against the frame's frustum before preparing materials and pass lists. Their derived world-space sphere is reused only while the actual world matrix and geometry sphere are unchanged; parent moves, direct matrix changes and geometry edits invalidate it. Changes between frames still update normally; callbacks on these meshes may update uniforms but must preserve world bounds. General meshes retain Three.js culling on each pass. Temporary culling/material state and the original hierarchy are restored even if rendering throws. Frustum visibility remains entirely a display concern.
+The display keeps bounds with each uploaded mesh. Once per frame, Rust intersects camera-relative boxes with the WebGPU frustum and builds draw lists shared by the opaque and transparency passes. The high part of the eye position travels separately from the view matrix, which includes the residual translation for sub-block camera motion. The main thread retains camera control, overlay admission, curve sampling, ring triangulation and top-map mesh construction. On device loss it opens a fresh canvas using the verified resources for the current render root, restores the cameras and reschedules terrain. A newer resource generation supersedes any in-flight recovery.
 
 Surface-only representations cannot display a height slice below their generated/baked surface. The view contract exposes that capability: chunk scheduling requests full models for such views, and tile scheduling does not load an unusable Top Map representation. Section clipping and actual GPU visibility remain display operations.
 

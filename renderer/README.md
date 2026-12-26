@@ -14,8 +14,8 @@ Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直
 | `data`       | 方块、群系、维度、注册模型与网格契约。原生程序构建时内嵌数据，地图从 `@violet-renderer/data` 读取 |
 | `gpu`        | 原生离屏和浏览器画布共用 wgpu 管线与 WGSL                                                         |
 | `cli`        | 进程协议、设备选择、常驻缓存、PNG 和性能驱动                                                      |
-| `web`、`npm` | 面向 Worker 和 Node 的 CPU 绑定，包名 `@violet-renderer/wasm`，不包含 GPU 后端                    |
-| `viewer`     | 可独立部署的 WebGPU 查看器和命令面板                                                              |
+| `web`、`npm` | Worker 和 Node 共用 CPU 绑定，主线程通过 `@violet-renderer/wasm/display` 单独加载 GPU 绑定        |
+| `viewer`     | 独立查看器和命令面板。启用 `map` feature 时生成流式地图入口                                       |
 
 ## 从存档出图
 
@@ -56,7 +56,7 @@ python -m http.server 9036 --bind 127.0.0.1 --directory viewer/site
 
 打开 <http://127.0.0.1:9036/>，可直接试用内置模型，也可多选同一个 `--prepare` 快照的 `scene.json`、`cells.bin`、`atlas.png`。文件在本机读取。拖动旋转，滚轮缩放，通过[画笔命令](cli/brushes.md)填充、挖球、批量操作或撤销，PNG 可直接下载。命令只使用当前场景调色板。编辑留在内存，切换模型会清空历史。原生 CLI 能同时保留多个场景及其编辑。
 
-画布固定 960 × 720，须在 HTTPS 或 localhost 的 WebGPU 浏览器上使用，设备须支持 `float32-blendable`、四个颜色附件和每采样至少 32 字节的颜色输出。初始化失败会直接报告原因。地图的流式 WebGL 显示不要求 WebGPU。
+独立查看器使用 960 × 720 画布，地图随视口调整分辨率。两者均要求 HTTPS 或 localhost 和 WebGPU，需支持四个颜色附件并允许每采样至少 32 字节的颜色输出。支持 `float32-blendable` 时通过 MAX 混合记录深度范围，否则使用存储缓冲区原子操作。浏览器无法取得设备时会提示原因。原生 CLI 不需要浏览器。见[地图显示测试](bench/display.md)。
 
 ## 在常驻进程中切换建筑
 
