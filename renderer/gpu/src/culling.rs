@@ -22,8 +22,8 @@ pub struct DrawStats {
 
 #[derive(Default)]
 pub struct Bounds {
-    center: Vec3,
-    half: Vec3,
+    pub(crate) center: Vec3,
+    pub(crate) half: Vec3,
 }
 impl Bounds {
     pub fn new(mesh: &Mesh, origin: Vec3) -> Self {

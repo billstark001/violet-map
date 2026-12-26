@@ -4,7 +4,8 @@ mod audit;
 mod browser;
 use crate::{
     culling::{Bounds, Cull, DrawStats, Frustum},
-    pipeline::{Pass, Stage},
+    pipeline::{Material, PHASES, Phase, Pipelines, oit_shader},
+    targets::Targets,
 };
 use anyhow::{Context, Result, ensure};
 #[cfg(target_arch = "wasm32")]
@@ -17,7 +18,7 @@ use std::{
 };
 use violet_core::{
     scene::Scene,
-    world::{Mesh, SectionMesh},
+    world::{Mesh, SectionMesh, Vertex},
 };
 use wgpu::{util::DeviceExt, *};
 
@@ -49,7 +50,8 @@ struct Shared {
     device: Device,
     queue: Queue,
     camera: Buffer,
-    passes: [Pass; 5],
+    pipelines: Pipelines,
+    targets: Targets,
     #[cfg(target_arch = "wasm32")]
     surface: Surface<'static>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -130,7 +132,7 @@ impl Geometry {
     }
 }
 
-fn texture(
+pub(crate) fn texture(
     device: &Device,
     label: &str,
     format: TextureFormat,
@@ -150,70 +152,30 @@ fn texture(
     })
 }
 
-fn make_passes(device: &Device, format: TextureFormat) -> [Pass; 5] {
-    use TextureFormat::{Depth32Float, Rgba8Unorm, Rgba16Float, Rgba32Float};
-    let shader = device.create_shader_module(include_wgsl!("oit.wgsl"));
-    let target = |label: &str, format| {
-        texture(
-            device,
-            label,
-            format,
-            SIZE,
-            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-        )
-        .create_view(&Default::default())
-    };
-    let opaque = target("opaque color", Rgba8Unorm);
-    let depth = target("opaque depth", Depth32Float);
-    let bounds = target("glass bounds", Rgba32Float);
-    let bins = [0; 4].map(|_| target("optical thickness", Rgba16Float));
-    let accumulation = target("glass color sum", Rgba16Float);
-    let inputs = [
-        (2, &depth),
-        (3, &bounds),
-        (4, &bins[0]),
-        (5, &bins[1]),
-        (6, &bins[2]),
-        (7, &bins[3]),
+fn scene_pipelines(device: &Device, format: TextureFormat, atomic: bool) -> Pipelines {
+    let shader = oit_shader(device, include_str!("scene.wgsl"), atomic);
+    let vertices = [
+        Some(VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as u64,
+            step_mode: VertexStepMode::Vertex,
+            attributes: &vertex_attr_array![0=>Uint16x4,1=>Unorm8x4,2=>Float32x2,4=>Unorm8x2,5=>Uint8x2],
+        }),
+        Some(VertexBufferLayout {
+            array_stride: 12,
+            step_mode: VertexStepMode::Instance,
+            attributes: &vertex_attr_array![3=>Float32x3],
+        }),
     ];
-    let pass = |stage, reads: &[(u32, &TextureView)], writes: &[TextureView], z| {
-        Pass::create(device, &shader, stage, reads, writes, z)
-    };
-    [
-        pass(
-            Stage::Opaque,
-            &[],
-            std::slice::from_ref(&opaque),
-            Some(depth.clone()),
-        ),
-        pass(
-            Stage::Bounds,
-            &inputs[..1],
-            std::slice::from_ref(&bounds),
-            None,
-        ),
-        pass(Stage::Bins, &inputs[..2], &bins, None),
-        pass(
-            Stage::Color,
-            &inputs,
-            std::slice::from_ref(&accumulation),
-            None,
-        ),
-        pass(
-            Stage::Composite(format),
-            &[(7, &bins[3]), (8, &accumulation), (9, &opaque)],
-            &[],
-            None,
-        ),
-    ]
+    Pipelines::new(device, format, atomic, &shader, None, &vertices)
 }
 
 pub struct ContextGpu {
+    pub(crate) atomic: bool,
     #[cfg(target_arch = "wasm32")]
-    surface: Surface<'static>,
-    info: AdapterInfo,
-    device: Device,
-    queue: Queue,
+    pub(crate) surface: Surface<'static>,
+    pub(crate) info: AdapterInfo,
+    pub(crate) device: Device,
+    pub(crate) queue: Queue,
     init: Init,
 }
 
@@ -254,6 +216,7 @@ impl ContextGpu {
         let (device, queue) = adapter.request_device(&descriptor).await?;
         let ready = Instant::now();
         Ok(Self {
+            atomic: false,
             info,
             device,
             queue,
@@ -266,6 +229,7 @@ impl ContextGpu {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn device_descriptor(
         adapter: &Adapter,
         info: &AdapterInfo,
@@ -313,6 +277,7 @@ impl ContextGpu {
 impl Gpu {
     pub fn new(context: ContextGpu, scene: &Scene) -> Result<Self> {
         let ContextGpu {
+            atomic,
             #[cfg(target_arch = "wasm32")]
             surface,
             info,
@@ -353,12 +318,14 @@ impl Gpu {
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let passes = make_passes(&device, format);
+        let pipelines = scene_pipelines(&device, format, atomic);
+        let targets = Targets::new(&device, SIZE, atomic);
         let shared = SharedPtr::new(Shared {
             device,
             queue,
             camera,
-            passes,
+            pipelines,
+            targets,
             #[cfg(target_arch = "wasm32")]
             surface,
             #[cfg(not(target_arch = "wasm32"))]
@@ -430,10 +397,13 @@ impl Gpu {
         });
         let atlas_bytes = u64::from(atlas.width) * u64::from(atlas.height) * 4 + sprites.size();
         let view = tex.create_view(&Default::default());
-        let groups = shared
-            .passes
-            .each_ref()
-            .map(|pass| pass.bind(device, &shared.camera, &sprites, &view));
+        let groups = shared.pipelines.bind(
+            device,
+            &shared.targets,
+            &shared.camera,
+            &sprites,
+            Material::Scene(&view),
+        );
         let offsets: Vec<_> = (0..scene.sections())
             .map(|id| scene.origin_of(id).map(|v| v as f32))
             .collect();
@@ -576,9 +546,19 @@ impl Gpu {
                 label: Some("Violet frame"),
             });
         let indices = shared.indices.lock().unwrap().clone();
-        for (step, group) in shared.passes.iter().zip(&self.groups) {
-            let mut pass = step.begin(&mut encoder, group, destination);
-            if step.stage.fullscreen() {
+        let background = Color {
+            r: 213. / 255.,
+            g: 231. / 255.,
+            b: 240. / 255.,
+            a: 1.,
+        };
+        for (step, group) in PHASES.into_iter().zip(&self.groups) {
+            let mut pass = shared
+                .targets
+                .begin(step, &mut encoder, destination, background);
+            pass.set_pipeline(&shared.pipelines.phases[step as usize]);
+            pass.set_bind_group(0, group, &[]);
+            if step == Phase::Composite {
                 pass.draw(0..3, 0..1);
             } else {
                 let Some(indices) = &indices else {
@@ -586,7 +566,7 @@ impl Gpu {
                 };
                 pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
                 pass.set_vertex_buffer(1, self.origins.slice(..));
-                for &(id, geometry) in &draws[usize::from(step.stage != Stage::Opaque)] {
+                for &(id, geometry) in &draws[usize::from(step != Phase::Opaque)] {
                     geometry.draw(&mut pass, id);
                 }
             }

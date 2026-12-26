@@ -1,292 +1,369 @@
-//! The five rendering passes. Only bind resources read by the current pass:
-//! in particular a depth/bin attachment cannot also be sampled while writing it.
-use violet_core::world::Vertex;
+//! Shared phase layout. A scene binds a single group per phase. The map
+//! additionally supplies a material group (atlas, top tile, or overlay).
+use crate::targets::Targets;
 use wgpu::*;
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Stage {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Phase {
     Opaque,
     Bounds,
     Bins,
     Color,
-    // Only the final pass has a per-frame destination (e.g. a canvas).
-    Composite(TextureFormat),
+    Composite,
+    Foreground,
 }
 
-impl Stage {
-    pub fn fullscreen(self) -> bool {
-        matches!(self, Self::Composite(_))
-    }
+pub const PHASES: [Phase; 5] = [
+    Phase::Opaque,
+    Phase::Bounds,
+    Phase::Bins,
+    Phase::Color,
+    Phase::Composite,
+];
 
-    fn entry(self) -> &'static str {
+impl Phase {
+    pub fn entry(self) -> &'static str {
         match self {
-            Self::Opaque => "fs_opaque",
+            Self::Opaque | Self::Foreground => "fs_opaque",
             Self::Bounds => "fs_bounds",
             Self::Bins => "fs_bins",
             Self::Color => "fs_color",
-            Self::Composite(_) => "fs_composite",
+            Self::Composite => "fs_composite",
         }
     }
 
-    fn blending(self) -> Option<BlendState> {
-        let operation = match self {
-            Self::Opaque | Self::Composite(_) => return None,
-            Self::Bounds => BlendOperation::Max,
-            Self::Bins | Self::Color => BlendOperation::Add,
-        };
-        let component = BlendComponent {
-            src_factor: BlendFactor::One,
-            dst_factor: BlendFactor::One,
-            operation,
-        };
-        Some(BlendState {
-            color: component,
-            alpha: component,
-        })
-    }
-
-    fn clear(self) -> Color {
-        match self {
-            Self::Opaque => Color {
-                r: 213.0 / 255.0,
-                g: 231.0 / 255.0,
-                b: 240.0 / 255.0,
-                a: 1.0,
-            },
-            Self::Bounds => Color {
-                r: -1e20,
-                g: 0.0,
-                b: -1.0,
-                a: 0.0,
-            },
-            _ => Color::TRANSPARENT,
-        }
-    }
-}
-
-pub struct Pass {
-    pub stage: Stage,
-    pipeline: RenderPipeline,
-    layout: BindGroupLayout,
-    inputs: Vec<(u32, TextureView)>,
-    targets: Vec<TextureView>,
-    depth: Option<TextureView>,
-}
-
-impl Pass {
-    pub fn create(
-        device: &Device,
-        shader: &ShaderModule,
-        stage: Stage,
-        inputs: &[(u32, &TextureView)],
-        outputs: &[TextureView],
-        depth: Option<TextureView>,
-    ) -> Self {
-        let label = Some(stage.entry());
-        let fullscreen = stage.fullscreen();
-        let mut layout_entries = Vec::new();
-        if !fullscreen {
-            layout_entries.push(BindGroupLayoutEntry {
-                binding: 10,
-                visibility: ShaderStages::VERTEX,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            });
-            layout_entries.push(BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            });
-        }
-        let atlas = (!fullscreen).then_some(1);
-        for binding in atlas.into_iter().chain(inputs.iter().map(|&(id, _)| id)) {
-            let sample_type = if binding == 2 {
-                TextureSampleType::Depth
-            } else {
-                TextureSampleType::Float { filterable: false }
+    pub fn targets(self, format: TextureFormat, atomic: bool) -> Vec<Option<ColorTargetState>> {
+        let op = |operation| {
+            let component = BlendComponent {
+                src_factor: BlendFactor::One,
+                dst_factor: BlendFactor::One,
+                operation,
             };
-            layout_entries.push(BindGroupLayoutEntry {
-                binding,
-                visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Texture {
-                    multisampled: false,
-                    view_dimension: TextureViewDimension::D2,
-                    sample_type,
-                },
-                count: None,
-            });
-        }
-        let group_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label,
-            entries: &layout_entries,
-        });
-        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label,
-            bind_group_layouts: &[Some(&group_layout)],
-            ..Default::default()
-        });
-        let destination = match stage {
-            Stage::Composite(format) => Some(format),
-            _ => None,
-        };
-        let formats = outputs
-            .iter()
-            .map(|target| target.texture().format())
-            .chain(destination)
-            .map(|format| {
-                Some(ColorTargetState {
-                    format,
-                    blend: stage.blending(),
-                    write_mask: ColorWrites::ALL,
-                })
+            Some(BlendState {
+                color: component,
+                alpha: component,
             })
-            .collect::<Vec<_>>();
-        let vertex_layout = [
-            Some(VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: VertexStepMode::Vertex,
-                attributes: &vertex_attr_array![0=>Uint16x4,1=>Unorm8x4,2=>Float32x2,4=>Unorm8x2,5=>Uint8x2],
-            }),
-            Some(VertexBufferLayout {
-                array_stride: 12,
-                step_mode: VertexStepMode::Instance,
-                attributes: &vertex_attr_array![3=>Float32x3],
-            }),
-        ];
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label,
-            layout: Some(&layout),
-            vertex: VertexState {
-                module: shader,
-                entry_point: Some(if fullscreen {
-                    "vs_fullscreen"
-                } else {
-                    "vs_scene"
-                }),
-                buffers: if fullscreen { &[] } else { &vertex_layout },
-                compilation_options: Default::default(),
-            },
-            primitive: PrimitiveState {
-                cull_mode: (!fullscreen).then_some(Face::Back),
+        };
+        let (format, blend) = match self {
+            Self::Opaque => (TextureFormat::Rgba8Unorm, None),
+            Self::Bounds if atomic => (TextureFormat::Rgba16Float, None),
+            Self::Bounds => (TextureFormat::Rgba32Float, op(BlendOperation::Max)),
+            Self::Bins | Self::Color => (TextureFormat::Rgba16Float, op(BlendOperation::Add)),
+            Self::Composite => (format, None),
+            Self::Foreground => (format, Some(BlendState::ALPHA_BLENDING)),
+        };
+        let write_mask = if atomic && self == Self::Bounds {
+            ColorWrites::empty()
+        } else {
+            ColorWrites::ALL
+        };
+        vec![
+            Some(ColorTargetState {
+                format,
+                blend,
+                write_mask
+            });
+            if self == Self::Bins { 4 } else { 1 }
+        ]
+    }
+}
+
+fn oit_source(source: &str, atomic: bool) -> String {
+    let bounds = if atomic {
+        include_str!("bounds_atomic.wgsl")
+    } else {
+        include_str!("bounds.wgsl")
+    };
+    [source, "\n", bounds, "\n", include_str!("oit.wgsl")].concat()
+}
+
+pub(crate) fn oit_shader(device: &Device, source: &str, atomic: bool) -> ShaderModule {
+    device.create_shader_module(ShaderModuleDescriptor {
+        label: Some("Violet OIT"),
+        source: ShaderSource::Wgsl(oit_source(source, atomic).into()),
+    })
+}
+
+fn shared_layout(device: &Device, map: bool, atomic: bool) -> BindGroupLayout {
+    let mut entries = Vec::new();
+    let mut add = |binding, visibility, ty| {
+        entries.push(BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty,
+            count: None,
+        })
+    };
+    let buffer = |ty| BindingType::Buffer {
+        ty,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let texture = |sample_type| BindingType::Texture {
+        sample_type,
+        view_dimension: TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let float = texture(TextureSampleType::Float { filterable: false });
+    add(
+        0,
+        ShaderStages::VERTEX_FRAGMENT,
+        buffer(BufferBindingType::Uniform),
+    );
+    if !map {
+        add(1, ShaderStages::FRAGMENT, float);
+    }
+    add(2, ShaderStages::FRAGMENT, texture(TextureSampleType::Depth));
+    add(
+        3,
+        ShaderStages::FRAGMENT,
+        if atomic {
+            buffer(BufferBindingType::Storage { read_only: false })
+        } else {
+            float
+        },
+    );
+    for id in 4..=7 {
+        add(id, ShaderStages::FRAGMENT, float);
+    }
+    add(
+        10,
+        ShaderStages::VERTEX,
+        buffer(BufferBindingType::Storage { read_only: true }),
+    );
+    if map {
+        add(
+            11,
+            ShaderStages::FRAGMENT,
+            texture(TextureSampleType::Float { filterable: true }),
+        );
+        add(
+            12,
+            ShaderStages::FRAGMENT,
+            BindingType::Sampler(SamplerBindingType::Filtering),
+        );
+    }
+    device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("Violet frame"),
+        entries: &entries,
+    })
+}
+
+pub(crate) struct Pipelines {
+    pub layout: BindGroupLayout,
+    pub phases: [RenderPipeline; 5],
+    #[cfg(target_arch = "wasm32")]
+    pub top: Option<RenderPipeline>,
+}
+
+impl Pipelines {
+    pub fn new(
+        device: &Device,
+        format: TextureFormat,
+        atomic: bool,
+        shader: &ShaderModule,
+        material: Option<&BindGroupLayout>,
+        vertex_layout: &[Option<VertexBufferLayout<'_>>],
+    ) -> Self {
+        let layout = shared_layout(device, material.is_some(), atomic);
+        let layouts = [Some(&layout), material];
+        let make_layout = |n| {
+            device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                label: Some("Violet"),
+                bind_group_layouts: &layouts[..n],
                 ..Default::default()
-            },
-            depth_stencil: depth.as_ref().map(|view| DepthStencilState {
-                format: view.texture().format(),
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(FragmentState {
-                module: shader,
-                entry_point: Some(stage.entry()),
-                targets: &formats,
-                compilation_options: Default::default(),
-            }),
-            multiview_mask: None,
-            cache: None,
+            })
+        };
+        let frame = make_layout(1);
+        let terrain = material.map(|_| make_layout(2));
+        let create = |stage: Phase, bias: DepthBiasState| {
+            let fullscreen = stage == Phase::Composite;
+            let label = Some(stage.entry());
+            let layout = if fullscreen {
+                &frame
+            } else {
+                terrain.as_ref().unwrap_or(&frame)
+            };
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label,
+                layout: Some(layout),
+                vertex: VertexState {
+                    module: shader,
+                    entry_point: Some(if fullscreen {
+                        "vs_fullscreen"
+                    } else {
+                        "vs_scene"
+                    }),
+                    buffers: if fullscreen { &[] } else { vertex_layout },
+                    compilation_options: Default::default(),
+                },
+                primitive: PrimitiveState {
+                    cull_mode: (!fullscreen).then_some(Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: (stage == Phase::Opaque).then_some(DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias,
+                }),
+                multisample: Default::default(),
+                fragment: Some(FragmentState {
+                    module: shader,
+                    entry_point: Some(stage.entry()),
+                    targets: &stage.targets(format, atomic),
+                    compilation_options: Default::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let phases = PHASES.map(|stage| create(stage, DepthBiasState::default()));
+        #[cfg(target_arch = "wasm32")]
+        let top = terrain.as_ref().map(|_| {
+            create(
+                Phase::Opaque,
+                DepthBiasState {
+                    constant: 2,
+                    slope_scale: 1.,
+                    clamp: 0.,
+                },
+            )
         });
         Self {
-            stage,
-            pipeline,
-            layout: group_layout,
-            inputs: inputs
-                .iter()
-                .map(|&(id, view)| (id, view.clone()))
-                .collect(),
-            targets: outputs.to_vec(),
-            depth,
+            layout,
+            phases,
+            #[cfg(target_arch = "wasm32")]
+            top,
         }
     }
 
-    /// Each scene binds its own atlas against the same compiled pipeline.
     pub fn bind(
         &self,
         device: &Device,
+        targets: &Targets,
         camera: &Buffer,
         sprites: &Buffer,
-        atlas: &TextureView,
-    ) -> BindGroup {
-        let mut entries = Vec::with_capacity(self.inputs.len() + 3);
-        if !self.stage.fullscreen() {
-            entries.extend([
-                BindGroupEntry {
-                    binding: 0,
-                    resource: camera.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::TextureView(atlas),
-                },
-                BindGroupEntry {
-                    binding: 10,
-                    resource: sprites.as_entire_binding(),
-                },
-            ]);
-        }
-        entries.extend(self.inputs.iter().map(|(binding, view)| BindGroupEntry {
-            binding: *binding,
-            resource: BindingResource::TextureView(view),
-        }));
-        device.create_bind_group(&BindGroupDescriptor {
-            label: Some(self.stage.entry()),
-            layout: &self.layout,
-            entries: &entries,
+        material: Material<'_>,
+    ) -> [BindGroup; 5] {
+        PHASES.map(|stage| {
+            let mut entries = Vec::with_capacity(11);
+            let mut add = |binding, resource| entries.push(BindGroupEntry { binding, resource });
+            add(0, camera.as_entire_binding());
+            add(10, sprites.as_entire_binding());
+            match material {
+                Material::Scene(atlas) => add(1, BindingResource::TextureView(atlas)),
+                #[cfg(target_arch = "wasm32")]
+                Material::Map(mask, sampler) => {
+                    add(11, BindingResource::TextureView(mask));
+                    add(12, BindingResource::Sampler(sampler));
+                }
+            }
+            // Never bind a live output as a sampled input. Slots not read by
+            // this phase reuse another attachment without writing to it.
+            let opaque = stage == Phase::Opaque;
+            add(
+                2,
+                BindingResource::TextureView(if opaque {
+                    &targets.empty_depth
+                } else {
+                    &targets.depth
+                }),
+            );
+            let spare = if opaque {
+                &targets.bins[0]
+            } else {
+                &targets.opaque
+            };
+            if let Some(buffer) = &targets.atomic {
+                add(3, buffer.as_entire_binding());
+            } else {
+                let bounds = if stage == Phase::Bounds {
+                    spare
+                } else {
+                    targets.bounds.as_ref().unwrap()
+                };
+                add(3, BindingResource::TextureView(bounds));
+            }
+            for (i, bin) in targets.bins.iter().enumerate() {
+                let view = match (stage, i) {
+                    (Phase::Bins, _) => spare,
+                    (Phase::Composite, 0) => &targets.accumulation,
+                    (Phase::Composite, 1) => &targets.opaque,
+                    _ => bin,
+                };
+                add(4 + i as u32, BindingResource::TextureView(view));
+            }
+            device.create_bind_group(&BindGroupDescriptor {
+                label: Some(stage.entry()),
+                layout: &self.layout,
+                entries: &entries,
+            })
         })
     }
+}
 
-    pub fn begin<'a>(
-        &self,
-        encoder: &'a mut CommandEncoder,
-        group: &BindGroup,
-        destination: &TextureView,
-    ) -> RenderPass<'a> {
-        let targets = if self.stage.fullscreen() {
-            std::slice::from_ref(destination)
-        } else {
-            &self.targets
-        };
-        let colors = targets
-            .iter()
-            .map(|view| {
-                Some(RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(self.stage.clear()),
-                        store: StoreOp::Store,
-                    },
-                })
-            })
-            .collect::<Vec<_>>();
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(self.stage.entry()),
-            color_attachments: &colors,
-            depth_stencil_attachment: self.depth.as_ref().map(|view| {
-                RenderPassDepthStencilAttachment {
-                    view,
-                    depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.0),
-                        store: StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }
-            }),
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, group, &[]);
-        pass
+pub(crate) enum Material<'a> {
+    Scene(&'a TextureView),
+    #[cfg(target_arch = "wasm32")]
+    Map(&'a TextureView, &'a Sampler),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+
+    fn validate(name: &str, source: &str) {
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+        // Screen-space annotation widths use noperspective interpolation.
+        let caps = Capabilities::default() | Capabilities::LINEAR_INTERPOLATION;
+        Validator::new(ValidationFlags::all(), caps)
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
+    }
+
+    #[test]
+    fn validate_materials_with_both_depth_paths() {
+        for atomic in [false, true] {
+            validate("native", &oit_source(include_str!("scene.wgsl"), atomic));
+            for (name, material) in [
+                ("map", include_str!("map/terrain.wgsl")),
+                ("overlay", include_str!("overlay.wgsl")),
+            ] {
+                let source = [include_str!("map/camera.wgsl"), "\n", material].concat();
+                validate(name, &oit_source(&source, atomic));
+            }
+        }
+    }
+
+    #[test]
+    fn validate_sky_and_atlas() {
+        validate("sky", include_str!("sky.wgsl"));
+        validate("atlas", include_str!("map/mipmap.wgsl"));
+    }
+
+    #[test]
+    fn scene_size_keeps_aspect_and_pixel_budget() {
+        use crate::targets::bounded_size;
+        for (width, height) in [
+            (1, 1),
+            (1920, 1080),
+            (2048, 1536),
+            (3840, 2160),
+            (1080, 4320),
+        ] {
+            let size = bounded_size(width, height);
+            assert!(size.width * size.height <= 3_145_728);
+            if width * height <= 3_145_728 {
+                assert_eq!((size.width, size.height), (width, height));
+            } else {
+                assert!(size.width * size.height > 3_140_000);
+                assert!((width * size.height).abs_diff(height * size.width) <= width.max(height));
+            }
+        }
     }
 }

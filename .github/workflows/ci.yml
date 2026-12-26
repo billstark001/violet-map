@@ -37,7 +37,7 @@ jobs:
         working-directory: renderer
         run: cargo install wasm-bindgen-cli --version ${{ env.WASM_BINDGEN_VERSION }} --locked
       - run: pnpm --filter @violet-renderer/wasm build
-      - run: cargo test --locked -p violet-core
+      - run: cargo test --locked -p violet-core -p violet-gpu
         working-directory: renderer
       - run: cargo check --target wasm32-unknown-unknown -p violet-viewer --locked
         working-directory: renderer
@@ -94,7 +94,7 @@ jobs:
         working-directory: renderer
         run: cargo install wasm-bindgen-cli --version ${{ env.WASM_BINDGEN_VERSION }} --locked
       - run: pnpm --filter @violet-renderer/wasm build
-      - run: cargo test --locked -p violet-core
+      - run: cargo test --locked -p violet-core -p violet-gpu
         working-directory: renderer
       - run: cargo check --target wasm32-unknown-unknown -p violet-viewer --locked
         working-directory: renderer

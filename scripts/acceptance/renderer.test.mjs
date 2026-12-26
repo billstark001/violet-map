@@ -1,4 +1,4 @@
-// Requires a WebGPU adapter with float32-blendable. Run explicitly on a GPU host.
+// Requires a WebGPU adapter. Run explicitly on a GPU host.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listenForBrowser } from '../helpers/process.mjs';
