@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use glam::{DMat4, DVec3};
 use serde::Deserialize;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Camera {
     pub eye: [f64; 3],
@@ -14,13 +14,17 @@ pub struct Camera {
 }
 
 impl Camera {
-    pub fn orbit(angle: f64) -> Self {
+    pub fn rotated(&self, angle: f64) -> Self {
+        let (sin, cos) = (angle - 0.6).sin_cos();
+        let x = self.eye[0] - self.target[0];
+        let z = self.eye[2] - self.target[2];
         Self {
-            eye: [32. + 110. * angle.sin(), 67., 32. + 110. * angle.cos()],
-            target: [32., 22., 32.],
-            up: None,
-            fov: None,
-            ortho_height: None,
+            eye: [
+                self.target[0] + x * cos + z * sin,
+                self.eye[1],
+                self.target[2] + z * cos - x * sin,
+            ],
+            ..self.clone()
         }
     }
 
@@ -71,7 +75,13 @@ mod tests {
     use super::*;
     #[test]
     fn overhead_and_invalid_camera() {
-        let mut c = Camera::orbit(0.6);
+        let mut c = Camera {
+            eye: [32., 67., 142.],
+            target: [32., 22., 32.],
+            up: None,
+            fov: None,
+            ortho_height: None,
+        };
         c.eye = [32., 120., 32.];
         c.ortho_height = Some(80.);
         assert!(c.matrices().is_ok());

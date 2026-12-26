@@ -1,13 +1,14 @@
 use crate::{
+    atlas::Atlas,
     pipeline::{Pass, Stage},
-    world::{Mesh, SECTION_COUNT, SectionMesh},
+    world::{Mesh, SectionMesh},
 };
 use anyhow::{Context, Result, ensure};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use wgpu::*;
+use wgpu::{util::DeviceExt, *};
 
 pub const WIDTH: u32 = 960;
 pub const HEIGHT: u32 = 720;
@@ -29,6 +30,8 @@ pub struct Gpu {
     output: Texture,
     readback: Buffer,
     sections: Vec<ResidentSection>,
+    origins: Buffer,
+    indices: Option<Buffer>,
 }
 
 #[derive(serde::Serialize)]
@@ -48,46 +51,39 @@ struct ResidentSection {
 }
 struct Geometry {
     vertices: Buffer,
-    indices: Buffer,
     count: u32,
 }
 
 impl Geometry {
     fn update(slot: &mut Option<Self>, mesh: &Mesh, device: &Device, queue: &Queue) {
-        if mesh.indices.is_empty() {
+        if mesh.vertices.is_empty() {
             *slot = None;
             return;
         }
         let vertices = bytemuck::cast_slice(&mesh.vertices);
-        let indices = bytemuck::cast_slice(&mesh.indices);
         // Small edits normally fit the existing buffers. A camera-only frame never enters here.
-        if slot.as_ref().is_none_or(|g| {
-            g.vertices.size() < vertices.len() as u64 || g.indices.size() < indices.len() as u64
-        }) {
-            let allocate = |size: usize, usage| {
-                device.create_buffer(&BufferDescriptor {
-                    label: Some("section geometry"),
-                    size: size.next_power_of_two() as u64,
-                    usage: usage | BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            };
+        if slot
+            .as_ref()
+            .is_none_or(|g| g.vertices.size() < vertices.len() as u64)
+        {
             *slot = Some(Self {
-                vertices: allocate(vertices.len(), BufferUsages::VERTEX),
-                indices: allocate(indices.len(), BufferUsages::INDEX),
+                vertices: device.create_buffer(&BufferDescriptor {
+                    label: Some("section geometry"),
+                    size: vertices.len().next_power_of_two() as u64,
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
                 count: 0,
             });
         }
         let geometry = slot.as_mut().unwrap();
         queue.write_buffer(&geometry.vertices, 0, vertices);
-        queue.write_buffer(&geometry.indices, 0, indices);
-        geometry.count = mesh.indices.len() as u32;
+        geometry.count = mesh.index_count() as u32;
     }
 
-    fn draw(&self, pass: &mut RenderPass<'_>) {
+    fn draw(&self, pass: &mut RenderPass<'_>, id: u32) {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), IndexFormat::Uint32);
-        pass.draw_indexed(0..self.count, 0, 0..1);
+        pass.draw_indexed(0..self.count, 0, id..id + 1);
     }
 }
 
@@ -111,27 +107,41 @@ fn texture(
     })
 }
 
-fn make_passes(device: &Device, queue: &Queue, camera: &Buffer, output: &Texture) -> Vec<Pass> {
+fn make_passes(
+    device: &Device,
+    queue: &Queue,
+    camera: &Buffer,
+    output: &Texture,
+    data: &Atlas,
+) -> Vec<Pass> {
     use TextureFormat::{Depth32Float, Rgba8Unorm, Rgba16Float, Rgba32Float};
     let shader = device.create_shader_module(include_wgsl!("oit.wgsl"));
     let extent = Extent3d {
-        width: 2,
-        height: 1,
+        width: data.width,
+        height: data.height,
         depth_or_array_layers: 1,
     };
     let tex = texture(
         device,
-        "brick and glass",
+        "pack atlas",
         Rgba8Unorm,
         extent,
         TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
     );
     queue.write_texture(
         tex.as_image_copy(),
-        &[204, 183, 151, 255, 43, 130, 168, 150],
-        TexelCopyBufferLayout::default(),
+        &data.pixels,
+        TexelCopyBufferLayout {
+            bytes_per_row: Some(data.width * 4),
+            ..Default::default()
+        },
         extent,
     );
+    let sprites = device.create_buffer_init(&util::BufferInitDescriptor {
+        label: Some("atlas animation table"),
+        contents: bytemuck::cast_slice(&data.table),
+        usage: BufferUsages::STORAGE,
+    });
     let atlas = tex.create_view(&Default::default());
     let target = |label: &str, format| {
         texture(
@@ -159,7 +169,7 @@ fn make_passes(device: &Device, queue: &Queue, camera: &Buffer, output: &Texture
         (7, &bins[3]),
     ];
     let pass = |stage, reads: &[(u32, &TextureView)], writes: &[TextureView], z| {
-        Pass::create(device, &shader, stage, camera, reads, writes, z)
+        Pass::create(device, &shader, stage, (camera, &sprites), reads, writes, z)
     };
     vec![
         pass(
@@ -190,8 +200,15 @@ fn make_passes(device: &Device, queue: &Queue, camera: &Buffer, output: &Texture
     ]
 }
 
-impl Gpu {
-    pub async fn new(name: &str, backends: Backends) -> Result<Self> {
+pub struct ContextGpu {
+    info: AdapterInfo,
+    device: Device,
+    queue: Queue,
+    init: Init,
+}
+
+impl ContextGpu {
+    pub async fn open(name: &str, backends: Backends) -> Result<Self> {
         let start = Instant::now();
         let instance = Instance::new(InstanceDescriptor {
             backends,
@@ -241,9 +258,37 @@ impl Gpu {
             })
             .await?;
         let ready = Instant::now();
+        Ok(Self {
+            info,
+            device,
+            queue,
+            init: Init {
+                instance_ms: crate::ms(start, created),
+                adapter_ms: crate::ms(created, selected),
+                device_ms: crate::ms(selected, ready),
+                pipeline_ms: 0.,
+            },
+        })
+    }
+}
+impl Gpu {
+    pub fn new(context: ContextGpu, scene: &crate::scene::Scene) -> Result<Self> {
+        let atlas = &scene.atlas;
+        let count = scene.sections();
+        let ContextGpu {
+            info,
+            device,
+            queue,
+            mut init,
+        } = context;
+        ensure!(
+            atlas.width.max(atlas.height) <= device.limits().max_texture_dimension_2d,
+            "atlas exceeds device limits"
+        );
+        let ready = Instant::now();
         let camera = device.create_buffer(&BufferDescriptor {
             label: Some("camera"),
-            size: 128,
+            size: 144,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -260,18 +305,20 @@ impl Gpu {
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let passes = make_passes(&device, &queue, &camera, &output);
-        let sections = (0..SECTION_COUNT)
-            .map(|_| ResidentSection::default())
+        let passes = make_passes(&device, &queue, &camera, &output, atlas);
+        init.pipeline_ms = crate::ms(ready, Instant::now());
+        let offsets: Vec<_> = (0..count)
+            .map(|id| scene.origin_of(id).map(|v| v as f32))
             .collect();
+        let origins = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("section origins"),
+            contents: bytemuck::cast_slice(&offsets),
+            usage: BufferUsages::VERTEX,
+        });
+        let sections = (0..count).map(|_| ResidentSection::default()).collect();
         Ok(Self {
             info,
-            init: Init {
-                instance_ms: crate::ms(start, created),
-                adapter_ms: crate::ms(created, selected),
-                device_ms: crate::ms(selected, ready),
-                pipeline_ms: crate::ms(ready, Instant::now()),
-            },
+            init,
             device,
             queue,
             camera,
@@ -279,7 +326,39 @@ impl Gpu {
             output,
             readback,
             sections,
+            origins,
+            indices: None,
         })
+    }
+
+    // Every pass draws the same winding. Grow a single shared index buffer
+    // for the largest section instead of uploading six indices per quad.
+    pub fn reserve_quads(&mut self, batches: &[SectionMesh]) {
+        let n = batches
+            .iter()
+            .flat_map(|b| [b.glass.vertices.len(), b.opaque.vertices.len()])
+            .max()
+            .unwrap_or(0)
+            / 4;
+        if n == 0
+            || self
+                .indices
+                .as_ref()
+                .is_some_and(|b| b.size() >= n as u64 * 24)
+        {
+            return;
+        }
+        let indices: Vec<_> = (0..n.next_power_of_two() as u32)
+            .flat_map(|q| {
+                let v = q * 4;
+                [v, v + 2, v + 1, v, v + 3, v + 2]
+            })
+            .collect();
+        self.indices = Some(self.device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("shared quad indices"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: BufferUsages::INDEX,
+        }));
     }
 
     pub fn replace(&mut self, id: usize, mesh: SectionMesh) {
@@ -303,7 +382,9 @@ impl Gpu {
         (triangles, glass, visibility)
     }
 
-    pub fn submit(&self, matrices: &[[f32; 16]; 2]) -> Result<SubmissionIndex> {
+    pub fn submit(&self, matrices: &[[f32; 16]; 2], lighting: [f32; 4]) -> Result<SubmissionIndex> {
+        self.queue
+            .write_buffer(&self.camera, 128, bytemuck::cast_slice(&lighting));
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(matrices));
         let mut encoder = self
@@ -316,14 +397,19 @@ impl Gpu {
             if step.stage == Stage::Composite {
                 pass.draw(0..3, 0..1);
             } else {
-                for section in &self.sections {
+                let Some(indices) = &self.indices else {
+                    continue;
+                };
+                pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+                pass.set_vertex_buffer(1, self.origins.slice(..));
+                for (id, section) in self.sections.iter().enumerate() {
                     let slot = if step.stage == Stage::Opaque {
                         &section.opaque
                     } else {
                         &section.glass
                     };
                     if let Some(geometry) = slot {
-                        geometry.draw(&mut pass);
+                        geometry.draw(&mut pass, id as u32);
                     }
                 }
             }

@@ -72,7 +72,7 @@ impl Pass {
         device: &Device,
         shader: &ShaderModule,
         stage: Stage,
-        camera: &Buffer,
+        (camera, sprites): (&Buffer, &Buffer),
         inputs: &[(u32, &TextureView)],
         outputs: &[TextureView],
         depth: Option<TextureView>,
@@ -82,6 +82,20 @@ impl Pass {
         let mut entries = Vec::new();
         let mut layout_entries = Vec::new();
         if !fullscreen {
+            entries.push(BindGroupEntry {
+                binding: 10,
+                resource: sprites.as_entire_binding(),
+            });
+            layout_entries.push(BindGroupLayoutEntry {
+                binding: 10,
+                visibility: ShaderStages::VERTEX,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            });
             entries.push(BindGroupEntry {
                 binding: 0,
                 resource: camera.as_entire_binding(),
@@ -142,11 +156,18 @@ impl Pass {
                 })
             })
             .collect::<Vec<_>>();
-        let vertex_layout = [Some(VertexBufferLayout {
-            array_stride: size_of::<Vertex>() as u64,
-            step_mode: VertexStepMode::Vertex,
-            attributes: &vertex_attr_array![0=>Float32x3,1=>Unorm8x4],
-        })];
+        let vertex_layout = [
+            Some(VertexBufferLayout {
+                array_stride: size_of::<Vertex>() as u64,
+                step_mode: VertexStepMode::Vertex,
+                attributes: &vertex_attr_array![0=>Uint16x4,1=>Unorm8x4,2=>Float32x2,4=>Unorm8x2,5=>Uint8x2],
+            }),
+            Some(VertexBufferLayout {
+                array_stride: 12,
+                step_mode: VertexStepMode::Instance,
+                attributes: &vertex_attr_array![3=>Float32x3],
+            }),
+        ];
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label,
             layout: Some(&layout),

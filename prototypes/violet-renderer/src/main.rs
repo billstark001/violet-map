@@ -1,3 +1,12 @@
+mod atlas;
+mod instances;
+mod light;
+mod mesher;
+mod model;
+mod pack;
+mod sample;
+mod scene;
+use rayon::prelude::*;
 mod camera;
 mod gpu;
 mod pipeline;
@@ -7,6 +16,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use camera::Camera;
 use gpu::{Gpu, HEIGHT, WIDTH};
+use scene::Scene;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -14,7 +24,6 @@ use std::{
     io::{self, BufRead, Write},
     time::Instant,
 };
-use world::World;
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -22,7 +31,11 @@ struct Request {
     mode: String,
     angle: f64,
     camera: Option<Camera>,
-    changes: Vec<[usize; 4]>,
+    changes: Vec<[i32; 4]>,
+    ambient: f32,
+    #[serde(rename = "skyDarken")]
+    sky_darken: f32,
+    tick: u32,
     toggle: Option<bool>,
     encode: bool,
 }
@@ -33,6 +46,9 @@ impl Default for Request {
             angle: 0.6,
             camera: None,
             changes: Vec::new(),
+            ambient: 0.18,
+            sky_darken: 1.,
+            tick: 0,
             toggle: None,
             encode: true,
         }
@@ -68,7 +84,7 @@ fn encode_png(rgba: &[u8]) -> Result<Vec<u8>> {
     let mut encoder = png::Encoder::new(&mut bytes, WIDTH, HEIGHT);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::Fast);
+    encoder.set_compression(png::Compression::Fastest);
     let mut writer = encoder.write_header()?;
     writer.write_image_data(rgba)?;
     writer.finish()?;
@@ -83,7 +99,7 @@ struct Plan {
 }
 
 // Reject malformed requests before mutating the world or submitting any GPU work.
-fn prepare(world: &mut World, request: Request) -> Result<Plan> {
+fn prepare(world: &mut Scene, request: Request) -> Result<Plan> {
     ensure!(
         matches!(
             request.mode.as_str(),
@@ -94,9 +110,13 @@ fn prepare(world: &mut World, request: Request) -> Result<Plan> {
     );
     ensure!(request.angle.is_finite(), "Camera angle must be finite");
     let start = Instant::now();
+    ensure!(
+        (0.0..=1.0).contains(&request.ambient) && (0.0..=1.0).contains(&request.sky_darken),
+        "ambient and skyDarken must be in [0,1]"
+    );
     let matrices = match &request.camera {
         Some(camera) => camera.matrices()?,
-        None => Camera::orbit(request.angle).matrices()?,
+        None => world.camera.rotated(request.angle).matrices()?,
     };
     let ids = if request.mode == "set" {
         world.set(&request.changes)?
@@ -105,7 +125,7 @@ fn prepare(world: &mut World, request: Request) -> Result<Plan> {
         world.edit(
             &request.mode,
             request.toggle.unwrap_or(request.mode != "full"),
-        )
+        )?
     };
     Ok(Plan {
         request,
@@ -115,21 +135,29 @@ fn prepare(world: &mut World, request: Request) -> Result<Plan> {
     })
 }
 
-fn render(world: &World, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> Result<Frame> {
+fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> Result<Frame> {
     let Plan {
         request,
         start,
         matrices,
         ids,
     } = plan;
-    let meshes: Vec<_> = ids.iter().map(|&id| world.mesh(id)).collect();
+    let meshes: Vec<_> = if ids.len() < 2 {
+        ids.iter().map(|&id| world.mesh(id)).collect()
+    } else {
+        ids.par_iter().map(|&id| world.mesh(id)).collect()
+    };
     let built = Instant::now();
     let dirty = ids.len();
+    gpu.reserve_quads(&meshes);
     for (id, mesh) in ids.into_iter().zip(meshes) {
         gpu.replace(id, mesh);
     }
     let ready = Instant::now();
-    let submission = gpu.submit(&matrices)?;
+    let submission = gpu.submit(
+        &matrices,
+        [request.ambient, request.sky_darken, request.tick as f32, 0.],
+    )?;
     let submitted = Instant::now();
     let pixels = gpu.pixels(submission)?;
     let read = Instant::now();
@@ -182,6 +210,10 @@ fn main() -> Result<()> {
         wgpu::Backends::VULKAN
     };
     let mut path = None;
+    let mut scene_path = None;
+    let mut relight = false;
+    let mut packs = Vec::new();
+    let mut synthetic = false;
     let mut first_request = Request {
         mode: "full".into(),
         ..Default::default()
@@ -190,9 +222,26 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "violet-renderer [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
+                    "violet-renderer [--scene DIR | --synthetic] [--pack DIR]... [--relight] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
                 );
                 return Ok(());
+            }
+            "--scene" => {
+                scene_path = Some(std::path::PathBuf::from(
+                    args.next().context("Missing scene path")?,
+                ))
+            }
+            "--pack" => packs.push(std::path::PathBuf::from(
+                args.next().context("Missing pack directory")?,
+            )),
+            "--relight" => relight = true,
+            "--synthetic" => synthetic = true,
+            "--tick" => first_request.tick = args.next().context("Missing tick")?.parse()?,
+            "--sky-darken" => {
+                first_request.sky_darken = args.next().context("Missing sky value")?.parse()?
+            }
+            "--ambient" => {
+                first_request.ambient = args.next().context("Missing ambient value")?.parse()?
             }
             "--gpu" => name = args.next().context("Missing GPU name")?,
             "--backend" => {
@@ -215,14 +264,44 @@ fn main() -> Result<()> {
             _ => bail!("Unrecognized option {arg}"),
         }
     }
-    let mut gpu = pollster::block_on(Gpu::new(&name, backend))?;
-    let mut world = World::new();
+    ensure!(
+        !synthetic || scene_path.is_none(),
+        "--scene and --synthetic are mutually exclusive"
+    );
+    let default = std::path::PathBuf::from("results/fixtures/tower");
+    if !synthetic && scene_path.is_none() && default.join("scene.json").exists() {
+        scene_path = Some(default);
+    }
+    let (context, loaded) = rayon::join(
+        || pollster::block_on(gpu::ContextGpu::open(&name, backend)),
+        || -> Result<_> {
+            let t = Instant::now();
+            let world = if let Some(dir) = &scene_path {
+                Scene::load(dir, relight, &packs)
+                    .with_context(|| format!("Reading {}", dir.display()))?
+            } else {
+                ensure!(
+                    !relight && packs.is_empty(),
+                    "--relight and --pack require a scene"
+                );
+                if !synthetic {
+                    eprintln!(
+                        "No prepared tower. Using the two-color regression sample. See --scene."
+                    );
+                }
+                sample::world()
+            };
+            Ok((world, ms(t, Instant::now())))
+        },
+    );
+    let (mut world, load_ms) = loaded?;
+    let mut gpu = Gpu::new(context?, &world)?;
     let init = ms(start, Instant::now());
     let plan = prepare(&mut world, first_request)?;
     let first = render(&world, &mut gpu, plan, path.as_deref())?;
     let (triangles, glass_sections, visibility) = gpu.counts();
     let stats = json!({
-        "blocks":world.blocks(),"triangles":triangles,"gpu":gpu.info.name,"vendor":gpu.info.vendor,
+        "blocks":world.blocks(),"sections":world.sections(),"objects":world.instances.len(),"palette":world.states.len(),"textures":world.textures.len(),"loadMs":load_ms,"triangles":triangles,"gpu":gpu.info.name,"vendor":gpu.info.vendor,
         "device":gpu.info.device,"backend":format!("{:?}",gpu.info.backend),"driver":gpu.info.driver,
         "driverInfo":gpu.info.driver_info,"initMs":init,"width":WIDTH,"height":HEIGHT,
         "glassSections":glass_sections,"visibilitySum":visibility,"bins":16,"init":gpu.init,
@@ -253,13 +332,10 @@ mod tests {
 
     #[test]
     fn full_rebuild_does_not_edit_and_bad_camera_rejects_entire_request() {
-        let mut world = World::new();
+        let mut world = sample::world();
         let initial = world.blocks();
         let request = serde_json::from_str(r#"{"mode":"full"}"#).unwrap();
-        assert_eq!(
-            prepare(&mut world, request).unwrap().ids.len(),
-            world::SECTION_COUNT
-        );
+        assert_eq!(prepare(&mut world, request).unwrap().ids.len(), 48);
         let invalid = serde_json::from_str(
             r#"{"mode":"set","changes":[[42,28,60,0]],"camera":{"eye":[0,0,0],"target":[0,0,0]}}"#,
         )
