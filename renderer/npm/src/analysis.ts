@@ -23,21 +23,6 @@ export function averageTexture(rgba: Uint8Array): Rgb | null {
 /** A job owns its stream and model cache. Call free() at the end of the job. */
 export function createAnalysis(input: AnalysisInput) {
   const { bundle, blockInfo = {}, biomes, avgColors = {}, grass, foliage } = input;
-  const air = { occludes: false, emit: 0, filter: 0, layer: 'cutout', tint: 'none' };
-  const init = {
-    bundle,
-    blockInfo: {
-      ...blockInfo,
-      __default__: { occludes: true, emit: 0, filter: 15, layer: 'opaque', tint: 'none' },
-      'minecraft:air': air,
-      'minecraft:cave_air': air,
-      'minecraft:void_air': air,
-    },
-    biomes: biomes ?? {},
-    atlasIndex: Object.fromEntries(['__missing__', ...Object.keys(avgColors)].map((key) => [key, {}])),
-    avgColors,
-    textureHasAlpha: {},
-    textureAnimationIds: {},
-  };
+  const init = { bundle, blockInfo, biomes: biomes ?? {}, avgColors };
   return new ColumnAnalysis(JSON.stringify(init), grass ?? new Uint8Array(), foliage ?? new Uint8Array());
 }

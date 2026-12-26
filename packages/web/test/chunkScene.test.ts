@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ChunkScene } from '../src/render/chunkScene.js';
-import { SECTION_VISIBILITY_ALL } from '@violet-map/render';
+import { SECTION_VISIBILITY_ALL } from '../src/view/meshBuffers';
 import { chunkKey } from '../src/worker/protocol.js';
 
 test('section visibility revisits independent entrances and stops at a solid neighbor', () => {

@@ -1,5 +1,5 @@
 import { defaultDataUrl } from '@violet-map/core/defaults';
-import type { Rgb } from '@violet-map/render';
+import type { Rgb } from '@violet-renderer/wasm/analysis';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,39 +9,25 @@ import { type AssetBundle, type BlockInfo, type BlockInfoMap } from '@violet-map
 import { PNG } from 'pngjs';
 import { isMissingPath, resolvePath } from './paths.js';
 
-export function averagePngColor(bytes: Uint8Array): Rgb | null {
-  try {
-    const png = PNG.sync.read(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    let n = 0;
-    for (let i = 0; i < png.data.length; i += 4) {
-      const alpha = png.data[i + 3];
-      if (alpha < 32) continue;
-      r += png.data[i];
-      g += png.data[i + 1];
-      b += png.data[i + 2];
-      n++;
-    }
-    return n ? [r / n / 255, g / n / 255, b / n / 255] : null;
-  } catch (error) {
-    throw new Error('invalid texture PNG', { cause: error });
-  }
-}
-
-export async function readTextureAverageColors(assetDirs: string[]): Promise<Map<string, Rgb>> {
+export async function readTextureAverageColors(assetDirs: string[]): Promise<Record<string, Rgb>> {
+  const { averageTexture } = await loadCapability('@violet-renderer/wasm/analysis');
   const { createAssetPack } = await loadCapability('@violet-map/resources/asset-pack');
   const assets = createAssetPack({
     assets: { dirs: assetDirs },
     cache: { textureBytes: 0 },
   });
-  const colors = new Map<string, Rgb>();
+  const colors: Record<string, Rgb> = Object.create(null);
   for (const id of await assets.textureIds()) {
     const texture = await assets.readTextureFile(id);
     if (!texture) continue;
-    const color = averagePngColor(texture.bytes);
-    if (color) colors.set(id, color);
+    try {
+      const { bytes } = texture;
+      const png = PNG.sync.read(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      const color = averageTexture(png.data);
+      if (color) colors[id] = color;
+    } catch (error) {
+      throw new Error('invalid texture PNG: ' + id, { cause: error });
+    }
   }
   return colors;
 }

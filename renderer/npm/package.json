@@ -1,24 +1,21 @@
 {
   "name": "@violet-renderer/wasm",
   "version": "0.1.0",
-  "type": "module",
   "files": [
     "dist",
     "generated"
   ],
+  "type": "module",
   "exports": {
     ".": {
-      "development": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./node": {
-      "development": "./src/node.ts",
       "types": "./dist/node.d.ts",
       "default": "./dist/node.js"
     },
     "./analysis": {
-      "development": "./src/analysis.ts",
       "types": "./dist/analysis.d.ts",
       "default": "./dist/analysis.js"
     }
@@ -27,6 +24,9 @@
     "build:wasm": "cargo build --locked --profile wasm -p violet-wasm --target wasm32-unknown-unknown && wasm-bindgen --target web --out-dir generated --out-name violet ../target/wasm32-unknown-unknown/wasm/violet_wasm.wasm",
     "build": "pnpm run build:wasm && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@violet-renderer/data": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.1.0",

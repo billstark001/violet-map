@@ -3,7 +3,9 @@
   "version": "0.4.0",
   "private": true,
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "renderer/data",
+    "renderer/npm"
   ],
   "type": "module",
   "scripts": {
@@ -22,9 +24,9 @@
     "start:light": "pnpm --filter=@violet-map/server --filter=@violet-map/web --parallel -r run start",
     "start:full": "pnpm --filter=@violet-map/server --filter=@violet-map/web --filter=@violet-map/admin --parallel -r run start",
     "typecheck": "pnpm -r run typecheck && tsc -p scripts/acceptance/tsconfig.json && tsc -p scripts/bench/tsconfig.json",
-    "test": "tsx --no-cache --conditions=development --test --test-concurrency=4 scripts/test/*.test.mjs packages/cli/test/*.test.ts packages/core/test/*.test.ts packages/render/test/*.test.ts packages/storage/test/*.test.ts packages/resources/test/*.test.ts packages/server/test/*.test.ts packages/web/test/*.test.ts packages/admin/test/*.test.ts",
-    "lint": "oxlint --deny-warnings packages scripts/bench",
-    "lint:fix": "oxlint --fix packages scripts/bench",
+    "test": "tsx --no-cache --conditions=development --test --test-concurrency=4 scripts/test/*.test.mjs packages/cli/test/*.test.ts packages/core/test/*.test.ts packages/storage/test/*.test.ts packages/resources/test/*.test.ts packages/server/test/*.test.ts packages/web/test/*.test.ts packages/admin/test/*.test.ts",
+    "lint": "oxlint --deny-warnings packages scripts/bench renderer/npm/src",
+    "lint:fix": "oxlint --fix packages scripts/bench renderer/npm/src",
     "format:raw": "oxfmt .",
     "format": "pnpm run lint:fix && pnpm run format:raw",
     "format:check": "oxfmt --check .",

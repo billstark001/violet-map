@@ -1,13 +1,13 @@
+import type { RenderLayer, MeshBuffers, SectionMesh } from '@violet-renderer/data/mesh';
 import { surfaceRepresentationAllowed } from '../view/representation';
 import type { ViewState } from '../view/state';
 import type { TopClipRange } from '../view/worldGeometry';
-import type { RenderLayer } from '@violet-map/core/assets';
-import { meshByteLength, SECTION_VISIBILITY_ALL, type MeshBuffers } from '@violet-map/render';
+import { meshByteLength, SECTION_VISIBILITY_ALL } from '../view/meshBuffers';
 import * as THREE from 'three';
 import { StaticMesh } from './staticMesh';
 import type { LodStep } from '../view/terrain';
 import { WORLD_MIN_Y, WORLD_MAX_Y } from '../view/worldGeometry';
-import type { TerrainMesh, SectionMesh } from '../view/terrain';
+import type { TerrainMesh } from '../view/terrain';
 import { EMPTY_CHUNK_DISPLAY, type TerrainChunk, type ChunkDisplayState } from '../view/terrain';
 import type { ChunkDisplay } from '../runtime/chunkDisplay';
 import type { TerrainMaterials } from './materials';

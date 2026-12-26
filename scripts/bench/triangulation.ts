@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { pointInRing, triangulateRing } from '../../packages/render/src/overlays.js';
+import { pointInRing, triangulateRing } from '../../packages/web/src/render/overlays.js';
 import type { Vec2 } from '../../packages/core/src/overlayTypes.js';
 import { validateFeature } from '../../packages/core/src/overlays.js';
 

@@ -5,7 +5,6 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { loadAssetBundleFromDirs } from '../src/commands/assetInput.js';
 import { runBakeTopMap } from '../src/commands/bake.js';
-import { loadBiomeColors } from '../src/commands/colorInput.js';
 
 test('top-map bake validates strides before scanning regions', async () => {
   await assert.rejects(runBakeTopMap({ world: '/missing/world', sampleStride: 3 }), /sample stride must evenly divide/);
@@ -17,7 +16,7 @@ test('an explicit malformed biome file reports its path', async (t) => {
   const file = path.join(root, 'biomes.json');
   await fs.writeFile(file, '{broken');
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  await assert.rejects(loadBiomeColors([], file), /invalid JSON in .*biomes\.json/);
+  await assert.rejects(runBakeTopMap({ world: root, biomes: file }), /invalid JSON in .*biomes\.json/);
 });
 
 test('asset scanning finds nested JSON and reports malformed models', async (t) => {
@@ -96,6 +95,8 @@ test('topmap uses effective overrides and complete environment dependencies whil
   const manifest = () => fs.readFile(manifestFile, 'utf8').then(JSON.parse);
   const first = (await manifest()).dimensions['minecraft:overworld'].topMap;
   assert.equal(first.dependency.schemaVersion, 1);
+  assert.equal(first.colorVersion, 5);
+  assert.equal(first.lightVersion, 2);
   assert.equal(first.regions.length, 1);
   assert.equal(first.regions[0].artifact.format, 'topmap-msgpack-v6');
   const tile = path.join(world, '.violet-map/top-map/minecraft%3Aoverworld/topmap/r.0.0.msgpack');
@@ -103,7 +104,17 @@ test('topmap uses effective overrides and complete environment dependencies whil
   await runBakeTopMap(options);
   assert.equal((await fs.stat(tile)).mtimeMs, before.mtimeMs);
   const { decode } = await import('@msgpack/msgpack');
-  assert.equal((decode(await fs.readFile(tile)) as any).schema, 6);
+  const payload = decode(await fs.readFile(tile)) as {
+    schema: number;
+    heights: Uint8Array;
+    colors: Uint8Array;
+    lights: Uint8Array;
+  };
+  assert.equal(payload.schema, 6);
+  // One solid section followed by a missing column, sampled on a 16-block grid.
+  assert.deepEqual([...payload.heights.subarray(0, 4)], [15, 0, 0, 128]);
+  assert.deepEqual([...payload.colors.subarray(0, 8)], [166, 186, 173, 255, 0, 0, 0, 0]);
+  assert.deepEqual([...payload.lights.subarray(0, 4)], [15, 0, 0, 0]);
   const { loadServerConfig } = await import('../../server/src/configuration.js');
   const { createServices } = await import('../../server/src/services.js');
   const services = await createServices(

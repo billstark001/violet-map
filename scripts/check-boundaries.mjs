@@ -3,14 +3,13 @@ import path from 'node:path';
 import ts from 'typescript';
 
 const allowed = {
-  core: [],
-  render: ['core'],
+  core: ['data'],
   storage: ['core'],
-  resources: ['core', 'storage'],
+  resources: ['core', 'storage', 'data'],
   server: ['core', 'storage', 'resources'],
-  web: ['core', 'render'],
+  web: ['core', 'wasm', 'data'],
   admin: ['core'],
-  cli: ['core', 'render', 'storage', 'server', 'resources'],
+  cli: ['core', 'wasm', 'storage', 'server', 'resources'],
 };
 
 function files(dir) {
@@ -26,6 +25,9 @@ function files(dir) {
 }
 
 const violations = [];
+function dependency(name) {
+  return name.match(/^@violet-map\/([^/]+)/)?.[1] ?? name.match(/^@violet-renderer\/([^/]+)/)?.[1];
+}
 
 function checkViewerImport(file, name, node, fail) {
   const scope = file.slice('packages/web/src/'.length).split('/')[0];
@@ -52,12 +54,7 @@ function checkViewerImport(file, name, node, fail) {
     ['scheduling', 'view'].includes(scope) &&
     !local &&
     !/^@violet-map\/core(?:\/|$)/.test(name) &&
-    !(
-      scope === 'view' &&
-      /^@violet-map\/render(?:\/|$)/.test(name) &&
-      ts.isImportDeclaration(node) &&
-      node.importClause?.isTypeOnly
-    )
+    !(name === '@violet-renderer/data/mesh' && ts.isImportDeclaration(node) && node.importClause?.isTypeOnly)
   )
     fail('runtime dependency in pure viewer decision/contract ' + name);
   if (
@@ -118,8 +115,13 @@ for (const [owner, dependencies] of Object.entries(allowed)) {
       if (specifier && !ts.isStringLiteralLike(specifier)) fail('module specifier must be statically checkable');
       if (specifier && ts.isStringLiteralLike(specifier)) {
         const name = specifier.text;
+        if (
+          name.startsWith('.') &&
+          path.resolve(path.dirname(file), name).startsWith(path.resolve('renderer') + path.sep)
+        )
+          fail('cross-package relative import ' + name);
         const target =
-          name.match(/^@violet-map\/([^/]+)/)?.[1] ??
+          dependency(name) ??
           (name.startsWith('.')
             ? path
                 .resolve(path.dirname(file), name)
@@ -128,7 +130,7 @@ for (const [owner, dependencies] of Object.entries(allowed)) {
                 .match(/\/packages\/([^/]+)\//)?.[1]
             : undefined);
         if (target && target !== owner && !dependencies.includes(target)) fail(`forbidden dependency ${name}`);
-        if (owner === 'cli' && ['render', 'storage', 'server', 'resources'].includes(target)) {
+        if (owner === 'cli' && ['wasm', 'storage', 'server', 'resources'].includes(target)) {
           if (
             ts.isImportDeclaration(node) &&
             !node.importClause?.isTypeOnly &&
@@ -157,14 +159,16 @@ for (const [owner, dependencies] of Object.entries(allowed)) {
           if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly) fail(`static optional runtime import ${name}`);
         }
         if (target && target !== owner && name.startsWith('.')) fail(`cross-package relative import ${name}`);
-        if (owner === 'web') checkViewerImport(file, name, node, fail);
+        if (owner === 'web') {
+          checkViewerImport(file, name, node, fail);
+          if (target === 'wasm' && (!file.includes('/worker/') || name !== '@violet-renderer/wasm'))
+            fail('renderer WASM belongs in the mesh worker');
+        }
         if (owner === 'core' && /^(?:node:)?(?:fs|path)(?:\/|$)|^@aws-sdk\//.test(name))
           fail(`platform implementation ${name}`);
         if (owner === 'storage' && generatorDependency.test(name)) fail(`resource generator dependency ${name}`);
         if (owner === 'resources' && /^(?:node:)?sqlite$/.test(name) && !file.endsWith('/catalog/sqlite.ts'))
           fail('SQLite must remain in its explicit catalog sub-entry');
-        if (owner === 'render' && /^(node:|(?:fs|path|buffer)(?:\/|$)|three(?:\/|$)|@aws-sdk\/)/.test(name))
-          fail(`platform implementation ${name}`);
         if (
           ['web', 'admin'].includes(owner) &&
           /^(node:|@aws-sdk\/|pg$|drizzle-orm(?:\/|$)|@electric-sql\/)/.test(name)
@@ -176,19 +180,12 @@ for (const [owner, dependencies] of Object.entries(allowed)) {
           fail(`React compatibility/runtime dependency in native Preact viewer: ${name}`);
       }
       if (
-        ['render', 'resources'].includes(owner) &&
+        owner === 'resources' &&
         ts.isPropertyAccessExpression(node) &&
         ts.isIdentifier(node.expression) &&
         ['document', 'window', 'navigator', 'process'].includes(node.expression.text)
       )
         fail(`platform global ${node.expression.text}`);
-      if (
-        owner === 'render' &&
-        ts.isNewExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        ['Worker', 'Image', 'OffscreenCanvas'].includes(node.expression.text)
-      )
-        fail(`browser implementation ${node.expression.text}`);
       if (owner === 'web' && /^packages\/web\/src\/(?:scheduling|view)\//.test(file)) {
         if (
           ts.isIdentifier(node) &&
@@ -220,14 +217,13 @@ if (
 )
   violations.push('CLI required project dependencies must be exactly core');
 
-for (const name of ['render', 'storage', 'server', 'resources'])
-  if (!cli.peerDependenciesMeta?.[`@violet-map/${name}`]?.optional)
-    violations.push(`CLI ${name} peer must be optional`);
+for (const name of ['@violet-renderer/wasm', '@violet-map/storage', '@violet-map/server', '@violet-map/resources'])
+  if (!cli.peerDependenciesMeta?.[name]?.optional) violations.push(`CLI ${name} peer must be optional`);
 
 for (const [owner, dependencies] of Object.entries(allowed)) {
   const metadata = JSON.parse(fs.readFileSync(`packages/${owner}/package.json`, 'utf8'));
   for (const name of Object.keys(metadata.dependencies ?? {})) {
-    const target = name.match(/^@violet-map\/([^/]+)/)?.[1];
+    const target = dependency(name);
     if (target && !dependencies.includes(target)) violations.push(`${owner}: forbidden manifest dependency ${name}`);
     if (owner === 'storage' && generatorDependency.test(name))
       violations.push(`storage: resource generator manifest dependency ${name}`);

@@ -1,4 +1,4 @@
-//! Rust port of packages/render/src/mesher/full.ts for baked palette models.
+//! Section mesh generation for baked palette models.
 //! All world queries and texture metadata come from the active scene.
 mod fluid;
 mod geometry;

@@ -13,7 +13,7 @@ import {
   sampleCurve,
   triangulateRing,
   type Projection,
-} from '../src/overlays.js';
+} from '../src/render/overlays.js';
 import type { AreaFeature, CurveFeature, Vec3, MediaFeature, MediaVersion } from '@violet-map/core/overlays';
 
 const curve: CurveFeature = {

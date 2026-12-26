@@ -3,6 +3,6 @@ import { loadCapability } from '../capabilities.js';
 
 export async function runProfileMca(input: ProfileInput) {
   profileOptions(input);
-  await loadCapability('@violet-map/render');
+  await loadCapability('@violet-renderer/wasm/analysis');
   return (await import('./profileMcaImplementation.js')).runProfileMca(input);
 }

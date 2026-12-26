@@ -1,6 +1,7 @@
+import type { MeshBuffers } from '@violet-renderer/data/mesh';
 import type { PreparedTopMapTile } from '@violet-map/core/formats/top-map';
-import { meshByteLength, type MeshBuffers } from '@violet-map/render';
-import { buildTopMapMesh } from '@violet-map/render/top-map/mesh';
+import { meshByteLength } from '../view/meshBuffers';
+import { buildTopMapMesh } from './topMapMesh';
 import * as THREE from 'three';
 import { StaticMesh } from './staticMesh';
 import type { TopMapDisplay, TopMapTileDisplay } from '../runtime/topMapDisplay';

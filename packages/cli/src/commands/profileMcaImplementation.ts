@@ -2,24 +2,13 @@ import { profileOptions, type ProfileInput, type ProfileOptions } from './profil
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { buildMesherResources, ensureLight, makeNeighborhood, profileFullColumn, profileLodColumn } from './meshing.js';
-import { infoGetter, makeColorOf } from './colorInput.js';
+import { getRegionChunkRecord } from '@violet-map/core/region';
+import { loadCapability } from '../capabilities.js';
 import { loadAssetBundleFromDirs, loadBlockInfo } from './assetInput.js';
-import { loadRegionColumns, type ColumnEntry } from './worldInput.js';
-import { printSummaryTable, summarize, timed, type MeshStats, type TimedMeshStats } from './report.js';
+import { printSummaryTable, summarize, timed, type TimedMeshStats } from './report.js';
 import { resolvePath } from './paths.js';
 
-function selectColumns(entries: Map<string, ColumnEntry>, opts: ProfileOptions) {
-  return [...entries.values()]
-    .map((entry) => entry.col)
-    .filter((col) => [...col.sections.values()].some((section) => !section.isEmpty))
-    .sort((a, b) => {
-      const da = (a.x - opts.centerX) ** 2 + (a.z - opts.centerZ) ** 2;
-      const db = (b.x - opts.centerX) ** 2 + (b.z - opts.centerZ) ** 2;
-      return da - db;
-    })
-    .slice(0, opts.limit);
-}
+const { createAnalysis } = await loadCapability('@violet-renderer/wasm/analysis');
 
 export async function runProfileMca(input: ProfileInput) {
   const opts = profileOptions(input);
@@ -28,20 +17,38 @@ export async function runProfileMca(input: ProfileInput) {
     loadBlockInfo(opts.blockInfo),
     opts.assetDirs.length ? loadAssetBundleFromDirs(opts.assetDirs) : Promise.resolve({ blockstates: {}, models: {} }),
   ]);
-  const infoOf = infoGetter(blockInfo);
-  const res = buildMesherResources(bundle, infoOf);
-  const colorOf = makeColorOf(infoOf);
+  const analysis = createAnalysis({ bundle, blockInfo });
+  try {
+    await profile(opts, analysis, setupStart);
+  } finally {
+    analysis.free();
+  }
+}
+
+async function profile(opts: ProfileOptions, analysis: ReturnType<typeof createAnalysis>, setupStart: number) {
   const parseStart = performance.now();
-  const entries = await loadRegionColumns(opts.region);
+  const bytes = await fs.readFile(opts.region);
+  const entries = new Map<string, { x: number; z: number; occupied: number }>();
+  for (let i = 0; i < 1024; i++) {
+    const record = getRegionChunkRecord(bytes, i % 32, i >> 5);
+    if (!record) continue;
+    const [x, z, occupied] = analysis.stage(record.payload);
+    entries.set(`${x},${z}`, { x, z, occupied });
+  }
   const parseMs = performance.now() - parseStart;
+  const distance = ({ x, z }: { x: number; z: number }) => (x - opts.centerX) ** 2 + (z - opts.centerZ) ** 2;
+  const columns = [...entries.values()]
+    .filter(({ occupied }) => occupied)
+    .sort((a, b) => distance(a) - distance(b))
+    .slice(0, opts.limit);
   const lightStart = performance.now();
-  for (const entry of entries.values()) ensureLight(entry, infoOf, opts.hasSkyLight);
+  analysis.prepare(Int32Array.from(columns.flatMap(({ x, z }) => [x, z])), opts.hasSkyLight);
   const lightMs = performance.now() - lightStart;
   const setupMs = performance.now() - setupStart;
-  const columns = selectColumns(entries, opts);
 
   console.log(`region: ${opts.region}`);
   console.log(`columns parsed: ${entries.size}, selected: ${columns.length}, rounds: ${opts.rounds}`);
+  console.log('WASM: light includes selected columns and neighbors, height reads cached values in batches of 256');
   console.log(`setup: ${setupMs.toFixed(2)}ms (parse ${parseMs.toFixed(2)}ms, light ${lightMs.toFixed(2)}ms)`);
   if (!opts.assetDirs.length) console.log('assets: none supplied; full mesh uses missing-cube fallback models');
 
@@ -53,26 +60,17 @@ export async function runProfileMca(input: ProfileInput) {
   };
 
   for (let round = 0; round < opts.rounds; round++) {
-    for (const col of columns) {
-      const hood = makeNeighborhood(entries, col);
-      const full = timed(() => profileFullColumn(res, hood, col));
-      addSample('full', { ...full.value, ms: full.ms });
-
-      const height = timed<MeshStats>(() => {
-        const total: MeshStats = { vertices: 0, indices: 0, sections: 0 };
-        for (let z = 0; z < 16; z++) {
-          for (let x = 0; x < 16; x++) {
-            col.heightAt(x, z);
-            total.vertices++;
-          }
+    for (const { x, z } of columns) {
+      for (const step of [0, 1, 2, 4, 8]) {
+        const {
+          value: [vertices, indices, sections],
+          ms,
+        } = timed(() => analysis.mesh(x, z, step));
+        addSample(step === 0 ? 'full' : `lod${step}`, { vertices, indices, sections, ms });
+        if (step === 0) {
+          const height = timed(() => analysis.heights(x, z));
+          addSample('height', { vertices: height.value.length, indices: 0, sections: 0, ms: height.ms });
         }
-        return total;
-      });
-      addSample('height', { ...height.value, ms: height.ms });
-
-      for (const step of [1, 2, 4, 8]) {
-        const lod = timed(() => profileLodColumn(col, step, colorOf, opts.hasSkyLight, hood, infoOf));
-        addSample(`lod${step}`, { ...lod.value, ms: lod.ms });
       }
     }
   }
@@ -88,6 +86,8 @@ export async function runProfileMca(input: ProfileInput) {
       `${JSON.stringify(
         {
           region: opts.region,
+          engine: '@violet-renderer/wasm',
+          measurements: { light: 'prepare selected columns and neighbors', height: 'read 256 cached heights' },
           options: opts,
           setup: { totalMs: setupMs, parseMs, lightMs, columns: entries.size, selected: columns.length },
           summaries,

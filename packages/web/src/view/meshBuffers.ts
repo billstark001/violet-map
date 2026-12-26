@@ -1,4 +1,7 @@
-import type { MeshBuffers } from './types.js';
+import type { MeshBuffers } from '@violet-renderer/data/mesh';
+
+/** All off-diagonal bits of the 6×6 portal connectivity matrix. */
+export const SECTION_VISIBILITY_ALL = 2 ** 36 - 1 - [0, 7, 14, 21, 28, 35].reduce((n, bit) => n + 2 ** bit, 0);
 
 /**
  * Encoded attribute bytes approximate GPU upload size. Retained bytes count

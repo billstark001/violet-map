@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { packIndices } from '../../packages/render/src/meshPacking.js';
+import { packIndices } from '../../packages/web/src/render/meshPacking.js';
 
 const loop = (values: Uint32Array) => {
   const output = new Uint16Array(values.length);
@@ -9,9 +9,9 @@ const loop = (values: Uint32Array) => {
 const reports = [];
 
 for (const length of [6144, 98_304, 393_216]) {
-  const backing = Uint32Array.from({ length: length + 8 }, (_, i) => i % 65_536);
+  const backing = Uint32Array.from({ length: length + 8 }, (_, i) => i % 65_535);
   const values = backing.subarray(4, length + 4);
-  const operations = { loop: () => loop(values), native: () => packIndices(values, 65_536) };
+  const operations = { loop: () => loop(values), native: () => packIndices(values, 65_535) };
   const timings = { loop: [] as number[], native: [] as number[] };
   for (let round = 0; round < 40; round++) {
     const names = Object.keys(operations) as (keyof typeof operations)[];

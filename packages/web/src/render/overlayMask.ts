@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OVERLAY_RENDER_LIMITS } from './overlayLimits';
-import { areaMaskLayout, type MaskLayout } from '@violet-map/render/overlays';
+import { areaMaskLayout, type MaskLayout } from './overlays';
 import type { SharedUniforms } from './materials';
 
 /** A world-XZ compositing atlas, sampled by every terrain material at the actual surface position. */

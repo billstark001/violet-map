@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { initNode } from '@violet-renderer/wasm/node';
 
 function chunkNbt(blockEntityY?: number): ArrayBuffer {
   const bytes: number[] = [];
@@ -74,6 +75,7 @@ test('worker reports meshing failures and renders objects outside stored section
   });
   Object.assign(globalThis, { self: worker });
   try {
+    await initNode();
     await import('../src/worker/meshWorker.js');
     const send = (data: unknown) => worker.onmessage!({ data });
     send({
@@ -137,6 +139,21 @@ test('worker reports meshing failures and renders objects outside stored section
       | undefined;
     assert.ok(mesh, 'expected a full mesh result');
     assert.ok(mesh.sections.some((section) => section.sy === 2 && section.layers.specialOpaque));
+    assert.ok(
+      !mesh.sections.some((section) => section.sy === 1),
+      'a detached entity must not create portal nodes in the gap',
+    );
+    send({ type: 'drop', key });
+    send({ type: 'mesh', key, version: 10 });
+    assert.ok(
+      messages.some(
+        (m) =>
+          m.type === 'meshResult' &&
+          m.version === 10 &&
+          'profile' in m &&
+          (m.profile as { missingInput?: boolean }).missingInput,
+      ),
+    );
   } finally {
     Object.assign(globalThis, { self: previousSelf });
   }

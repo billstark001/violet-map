@@ -1,10 +1,12 @@
-import { parseChunkColumn } from '@violet-map/core/domain';
-import { parseNbt } from '@violet-map/core/nbt';
 import { canonicalJson, ResourceError } from '@violet-map/core/resources';
 import { sha256 } from '@violet-map/storage';
 import type { WorldSource } from './sources/worldChunks.js';
 
-export const TOPMAP_GENERATOR = 'topmap-v6-colors4-light1-dependencies1';
+// The v6 wire format stays compatible. Invalidate both tile actions and
+// existing manifests when CPU sampling rules or color/light profiles change.
+export const TOPMAP_COLOR_VERSION = 5;
+export const TOPMAP_LIGHT_VERSION = 2;
+export const TOPMAP_GENERATOR = `topmap-v6-rust1-colors${TOPMAP_COLOR_VERSION}-light${TOPMAP_LIGHT_VERSION}-dependencies1`;
 
 export interface TopMapDependencies {
   schemaVersion: 1;
@@ -22,7 +24,7 @@ export async function prepareTopMapRegion(
   columns = false,
 ) {
   const dependencies: { cx: number; cz: number; digest: string | null }[] = [];
-  const entries = new Map<string, { col: ReturnType<typeof parseChunkColumn>; litSky: boolean; litBlock: boolean }>();
+  const entries = new Map<string, { cx: number; cz: number; data: Uint8Array }>();
   let inputBytes = 0;
   // Two decoded columns at a time preserve the work bound even for maximum
   // sized NBT inputs, while sharing layout/header/revision probes.
@@ -37,8 +39,9 @@ export async function prepareTopMapRegion(
         inputBytes += chunk.data.byteLength;
         if (inputBytes > 64 * 1024 ** 2)
           throw new ResourceError('RESOURCE_BUSY', 'topmap region exceeds terrain input budget');
-        const col = parseChunkColumn(parseNbt(chunk.data));
-        entries.set(`${cx},${cz}`, { col, litSky: col.hasStoredSkyLight, litBlock: col.hasStoredBlockLight });
+        // Keep precisely the bytes used for this digest. The renderer can
+        // decode each column once, after the cache check, and release it.
+        entries.set(`${cx},${cz}`, { cx, cz, data: chunk.data });
       }
     }
   }
@@ -65,6 +68,11 @@ export function topMapParameters(
 
 export function topMapEnvironment(assets: string, blocks: unknown, biomes: unknown) {
   return sha256(
-    canonicalJson({ assets, blocks: JSON.parse(JSON.stringify(blocks)), biomes: JSON.parse(JSON.stringify(biomes)) }),
+    canonicalJson({
+      generator: TOPMAP_GENERATOR,
+      assets,
+      blocks: JSON.parse(JSON.stringify(blocks)),
+      biomes: JSON.parse(JSON.stringify(biomes)),
+    }),
   );
 }

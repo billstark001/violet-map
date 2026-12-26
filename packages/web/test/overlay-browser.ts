@@ -1,4 +1,4 @@
-import { TOP_MAP_POSITION_OFFSET, TOP_MAP_POSITION_SCALE } from '@violet-map/render/top-map/mesh';
+import { TOP_MAP_POSITION_OFFSET, TOP_MAP_POSITION_SCALE } from '../src/render/topMapMesh';
 import * as THREE from 'three';
 import {
   createMaterials,

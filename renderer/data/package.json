@@ -4,9 +4,13 @@
   "files": [
     "assets",
     "*.json",
-    "*.tsv"
+    "*.tsv",
+    "*.d.ts"
   ],
   "exports": {
+    "./mesh": {
+      "types": "./mesh.d.ts"
+    },
     "./*": "./*"
   }
 }

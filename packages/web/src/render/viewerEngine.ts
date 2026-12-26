@@ -8,7 +8,7 @@ import { schedulerTuningForPreset, type SchedulerPreset } from '../scheduling/pr
 import { type WorldCapabilities } from '@violet-map/core/contracts';
 import type { BiomeMap, DimensionMap } from '@violet-map/core/domain';
 import { ResourceError } from '@violet-map/core/resources';
-import { hexToRgb } from '@violet-map/render';
+
 import * as THREE from 'three';
 import { fetchWorldCapabilities } from '../api';
 import type { BuiltAtlas } from '../atlas';
@@ -1021,4 +1021,8 @@ export class ViewerController {
     if (this.engine) disposeEngine(this.engine);
     this.engine = null;
   }
+}
+
+function hexToRgb(hex: number) {
+  return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 }

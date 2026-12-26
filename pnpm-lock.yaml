@@ -109,9 +109,6 @@ importers:
       '@types/yauzl':
         specifier: ^3.4.0
         version: 3.4.0
-      '@violet-map/render':
-        specifier: workspace:*
-        version: link:../render
       '@violet-map/resources':
         specifier: workspace:*
         version: link:../resources
@@ -121,6 +118,9 @@ importers:
       '@violet-map/storage':
         specifier: workspace:*
         version: link:../storage
+      '@violet-renderer/wasm':
+        specifier: workspace:*
+        version: link:../../renderer/npm
       tsx:
         specifier: ^4.23.0
         version: 4.23.0
@@ -150,19 +150,6 @@ importers:
       '@types/pako':
         specifier: ^2.0.4
         version: 2.0.4
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-
-  packages/render:
-    dependencies:
-      '@violet-map/core':
-        specifier: workspace:*
-        version: link:../core
-      earcut:
-        specifier: ^3.2.4
-        version: 3.2.4
-    devDependencies:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -301,9 +288,15 @@ importers:
       '@violet-map/core':
         specifier: workspace:*
         version: link:../core
-      '@violet-map/render':
+      '@violet-renderer/data':
         specifier: workspace:*
-        version: link:../render
+        version: link:../../renderer/data
+      '@violet-renderer/wasm':
+        specifier: workspace:*
+        version: link:../../renderer/npm
+      earcut:
+        specifier: ^3.2.4
+        version: 3.2.4
       i18next:
         specifier: ^26.3.4
         version: 26.3.4(typescript@6.0.3)
@@ -333,6 +326,10 @@ importers:
   renderer/data: {}
 
   renderer/npm:
+    dependencies:
+      '@violet-renderer/data':
+        specifier: workspace:*
+        version: link:../data
     devDependencies:
       '@types/node':
         specifier: ^26.1.0

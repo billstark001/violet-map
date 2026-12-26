@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildTopMapMesh } from '@violet-map/render/top-map/mesh';
+import { buildTopMapMesh } from '../src/render/topMapMesh';
 import {
   prepareTopMapTile,
   TOP_MAP_SCHEMA,

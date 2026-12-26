@@ -75,8 +75,6 @@ const float32Create = (capacity: number) => new Float32Array(capacity);
 
 const uint32Create = (capacity: number) => new Uint32Array(capacity);
 
-const uint16Create = (capacity: number) => new Uint16Array(capacity);
-
 export class Float32Writer extends TypedArrayWriter<Float32Array> {
   constructor(capacity: number) {
     super(float32Create, capacity);
@@ -86,12 +84,6 @@ export class Float32Writer extends TypedArrayWriter<Float32Array> {
 export class Uint32Writer extends TypedArrayWriter<Uint32Array> {
   constructor(capacity: number) {
     super(uint32Create, capacity);
-  }
-}
-
-export class Uint16Writer extends TypedArrayWriter<Uint16Array> {
-  constructor(capacity: number) {
-    super(uint16Create, capacity);
   }
 }
 

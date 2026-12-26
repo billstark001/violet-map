@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { meshByteLength } from '../src/meshBuffers.js';
+import { meshByteLength } from '../src/view/meshBuffers.js';
 
 test('mesh memory distinguishes encoded attributes from unique retained backing allocations', () => {
   const backing = new ArrayBuffer(4096);

@@ -10,9 +10,9 @@ export function packNormalizedUint16(values: Float32Array): Uint16Array {
   return out;
 }
 
-/** Pack valid zero-based indices; 65536 vertices still fit in an unsigned short. */
+/** WebGL2 reserves 0xffff for primitive restart. */
 export function packIndices(values: Uint32Array, vertexCount: number): Uint16Array | Uint32Array {
-  if (vertexCount > 65536) return values;
+  if (vertexCount >= 65536) return values;
   return new Uint16Array(values);
 }
 

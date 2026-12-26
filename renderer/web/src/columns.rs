@@ -13,8 +13,13 @@ fn set(obj: &Object, name: &str, value: impl Into<JsValue>) {
     Reflect::set(obj, &name.into(), &value.into()).unwrap_throw();
 }
 
+// WebGL2 reserves 0xffff as the fixed primitive-restart index.
+fn short_indices(vertices: usize) -> bool {
+    vertices <= u16::MAX as usize
+}
+
 fn index_buffer(dst: &Object, vertices: usize, indices: &[u32]) {
-    if vertices <= 65536 {
+    if short_indices(vertices) {
         let small: Vec<u16> = indices.iter().map(|&n| n as u16).collect();
         set(dst, "indices", Uint16Array::from(&small[..]));
     } else {
@@ -87,7 +92,7 @@ impl Layer {
         let indices = (0..n as u32)
             .step_by(4)
             .flat_map(|b| [b, b + 2, b + 1, b, b + 3, b + 2]);
-        if n <= 65536 {
+        if short_indices(n) {
             let packed: Vec<_> = indices.map(|i| i as u16).collect();
             set(&attrs, "indices", Uint16Array::from(&packed[..]));
         } else {
@@ -196,6 +201,7 @@ impl ColumnRenderer {
         self.stream.bounds(key).is_some()
     }
 
+    #[wasm_bindgen(unchecked_return_type = "import('@violet-renderer/data/mesh').SectionMesh[]")]
     pub fn mesh(&mut self, key: &str) -> Result<Array, JsError> {
         let result = Array::new();
         let Some((cx, cz, low, high, _)) = self.stream.bounds(key) else {
@@ -229,6 +235,9 @@ impl ColumnRenderer {
         Ok(result)
     }
 
+    #[wasm_bindgen(
+        unchecked_return_type = "import('@violet-renderer/data/mesh').MeshBuffers | null"
+    )]
     pub fn lod(&mut self, key: &str, step: usize) -> Result<JsValue, JsError> {
         if !matches!(step, 1 | 2 | 4 | 8) {
             return Err(JsError::new("invalid LOD step"));
@@ -255,4 +264,10 @@ impl ColumnRenderer {
         set(&obj, "bounds", bounds);
         Ok(obj.into())
     }
+}
+
+#[test]
+fn restart_index_is_never_a_vertex() {
+    assert!(short_indices(65_535));
+    assert!(!short_indices(65_536));
 }

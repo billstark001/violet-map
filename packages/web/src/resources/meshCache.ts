@@ -1,7 +1,7 @@
 import { LOD_STEPS, type LodStep, type TerrainMesh } from '../view/terrain';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { LruCache } from '@violet-map/core/cache';
-import { meshByteLength } from '@violet-map/render';
+import { meshByteLength } from '../view/meshBuffers';
 
 const DB_NAME = 'violet-map-mesh-cache';
 const STORE = 'meshes';
@@ -69,7 +69,7 @@ function database() {
     const invalidate = () => {
       if (dbPromise === pending || dbPromise === ready) dbPromise = undefined;
     };
-    const opening = openDB<MeshCacheDb>(DB_NAME, 8, {
+    const opening = openDB<MeshCacheDb>(DB_NAME, 9, {
       upgrade(db) {
         // Cached meshes are disposable: replace the schema instead of keeping
         // old formats or scanning large geometry records for accounting.

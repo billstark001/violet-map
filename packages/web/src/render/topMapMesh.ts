@@ -1,7 +1,7 @@
-import { packNormalizedUint8, packIndices, packNormalizedUint16, boundsOfPositions } from '../meshPacking.js';
+import type { MeshBuffers } from '@violet-renderer/data/mesh';
+import { packNormalizedUint8, packIndices, packNormalizedUint16, boundsOfPositions } from './meshPacking.js';
 import { TOP_MAP_MISSING_HEIGHT, type PreparedTopMapTile } from '@violet-map/core/formats/top-map';
-import { type MeshBuffers } from '@violet-map/render';
-import { Float32Writer, Uint32Writer } from '../utils.js';
+import { Float32Writer, Uint32Writer } from './utils.js';
 
 export const TOP_MAP_POSITION_SCALE = [512, 4096, 512] as const;
 export const TOP_MAP_POSITION_OFFSET = [0, -2048, 0] as const;

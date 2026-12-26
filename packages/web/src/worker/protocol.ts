@@ -1,7 +1,7 @@
-import type { SectionMesh, LodStep } from '../view/terrain';
+import type { MeshBuffers, SectionMesh } from '@violet-renderer/data/mesh';
+import type { LodStep } from '../view/terrain';
 import type { AssetBundle, AtlasIndex, BlockInfoMap, TextureAlphaMap } from '@violet-map/core/assets';
 import type { BiomeMap, DimensionDef } from '@violet-map/core/domain';
-import type { MeshBuffers } from '@violet-map/render';
 
 export interface WorkerInit {
   type: 'init';

@@ -41,7 +41,17 @@ pub fn average_rgba(bytes: &[u8]) -> Result<Option<[f64; 3]>> {
 }
 
 impl Analysis {
-    pub fn new(init: Value, grass: &[u8], foliage: &[u8]) -> Result<Self> {
+    pub fn new(mut init: Value, grass: &[u8], foliage: &[u8]) -> Result<Self> {
+        let block_info = init
+            .get_mut("blockInfo")
+            .and_then(Value::as_object_mut)
+            .context("analysis requires blockInfo")?;
+        // Unknown solid states occlude in offline terrain analysis. Air variants
+        // are already interned as state zero by Stream.
+        block_info.insert(
+            "__default__".into(),
+            serde_json::json!({"occludes":true,"filter":15,"layer":"opaque"}),
+        );
         let colors = Palette::new(&init);
         Ok(Self {
             stream: Stream::new(init, grass, foliage)?,

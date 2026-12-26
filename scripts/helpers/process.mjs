@@ -1,3 +1,6 @@
+import net from 'node:net';
+import { once } from 'node:events';
+import { randomInt } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
@@ -103,4 +106,26 @@ export function waitForProcessOutput(child, pattern, label, timeoutMs = 15_000) 
     child.once('error', onError);
     child.once('close', onClose);
   });
+}
+
+// A system-assigned port can be blocked by Chrome (e.g. 6000 on Windows).
+// Bind directly above the browser's restricted range, retrying OS reservations.
+export async function listenForBrowser(server) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      server.listen(randomInt(12000, 65536), '127.0.0.1');
+      await once(server, 'listening');
+      return;
+    } catch (error) {
+      if (attempt >= 15 || !['EADDRINUSE', 'EACCES'].includes(error.code)) throw error;
+    }
+  }
+}
+
+export async function freePort() {
+  const server = net.createServer();
+  await listenForBrowser(server);
+  const port = server.address().port;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
 }

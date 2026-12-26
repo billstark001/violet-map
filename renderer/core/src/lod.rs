@@ -9,7 +9,7 @@ use faces::{Dir::*, Faces, Tile};
 use shape::EPS;
 use std::{borrow::Cow, ops::Range};
 
-/// Browser MeshBuffers before narrowing indices for <= 65,536 vertices.
+/// Browser MeshBuffers before narrowing indices for up to 65,535 vertices.
 pub struct Mesh {
     pub positions: Vec<u16>,
     pub colors: Vec<u8>,

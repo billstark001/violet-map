@@ -1,5 +1,4 @@
 import { performance } from 'node:perf_hooks';
-import type { MeshBuffers, SectionMeshes } from '@violet-map/render';
 
 export interface MeshStats {
   vertices: number;
@@ -19,28 +18,6 @@ export interface Summary extends MeshStats {
   p50Ms: number;
   p95Ms: number;
   maxMs: number;
-}
-
-export function meshStats(mesh: MeshBuffers | null | undefined): MeshStats {
-  if (!mesh) return { vertices: 0, indices: 0, sections: 0 };
-  return { vertices: mesh.positions.length / 3, indices: mesh.indices.length, sections: 1 };
-}
-
-export function sectionStats(sections: SectionMeshes): MeshStats {
-  const total: MeshStats = { vertices: 0, indices: 0, sections: 0 };
-  for (const mesh of Object.values(sections)) {
-    total.vertices += mesh.positions.length / 3;
-    total.indices += mesh.indices.length;
-  }
-  if (total.vertices > 0) total.sections = 1;
-  return total;
-}
-
-export function addStats(a: MeshStats, b: MeshStats): MeshStats {
-  a.vertices += b.vertices;
-  a.indices += b.indices;
-  a.sections += b.sections;
-  return a;
 }
 
 export function percentile(values: number[], p: number): number {

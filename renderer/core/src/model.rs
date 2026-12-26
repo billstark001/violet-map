@@ -1,5 +1,5 @@
-//! Bake resource-pack block states and registered entity models. Keep the same
-//! face order, winding and UV convention as packages/render/src/model.ts.
+//! Bake resource-pack block states and registered entity models. Face order,
+//! winding and UV orientation are shared by native and browser meshes.
 use glam::DVec3;
 use serde_json::{Value, json};
 use std::borrow::Cow;

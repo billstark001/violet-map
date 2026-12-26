@@ -1,12 +1,25 @@
 // Optional capability probe only. No resources are bound, rendered or read back.
-// Run from the workspace with node prototypes/violet-renderer/bench/webgpu-probe.mjs.
+// Run from the workspace with node scripts/bench/webgpu-probe.mjs.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { chromium } from 'playwright';
-import { deadline } from './drivers.mjs';
 
-const code = readFileSync(new URL('../src/oit.wgsl', import.meta.url), 'utf8');
+async function deadline(task, ms, name) {
+  let timer;
+  try {
+    return await Promise.race([
+      task,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(name + ' timed out after ' + ms + ' ms')), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const code = readFileSync(new URL('../../renderer/gpu/src/oit.wgsl', import.meta.url), 'utf8');
 const result = {
   scope: 'Unmodified WGSL compilation and pipeline creation only. No drawing or pixel comparison.',
   shaderSha256: createHash('sha256').update(code).digest('hex'),
@@ -162,7 +175,10 @@ try {
 } finally {
   server.close();
   server.closeAllConnections();
-  mkdirSync(new URL('../results/', import.meta.url), { recursive: true });
-  writeFileSync(new URL('../results/webgpu-probe.json', import.meta.url), JSON.stringify(result, null, 2) + '\n');
+  mkdirSync(new URL('../../renderer/results/', import.meta.url), { recursive: true });
+  writeFileSync(
+    new URL('../../renderer/results/webgpu-probe.json', import.meta.url),
+    JSON.stringify(result, null, 2) + '\n',
+  );
   console.log(JSON.stringify(result, null, 2));
 }

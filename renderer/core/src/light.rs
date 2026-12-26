@@ -1,4 +1,4 @@
-//! Scene-wide propagation and the column-local reference from packages/render/src/light.ts.
+//! Scene-wide propagation and independent light channels for streamed columns.
 use crate::scene::Scene;
 mod world;
 

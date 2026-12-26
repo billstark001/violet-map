@@ -8,8 +8,7 @@ const entries = {
   '@violet-map/resources/asset-pack': () => import('@violet-map/resources/asset-pack'),
   '@violet-map/resources/top-map-bake': () => import('@violet-map/resources/top-map-bake'),
   '@violet-map/resources': () => import('@violet-map/resources'),
-  '@violet-map/render': () => import('@violet-map/render'),
-  '@violet-map/render/top-map/sample': () => import('@violet-map/render/top-map/sample'),
+  '@violet-renderer/wasm/analysis': () => import('@violet-renderer/wasm/analysis'),
   '@violet-map/storage': () => import('@violet-map/storage'),
   '@violet-map/storage/local': () => import('@violet-map/storage/local'),
   '@violet-map/storage/s3': () => import('@violet-map/storage/s3'),
@@ -28,16 +27,24 @@ export async function loadCapability<K extends keyof typeof entries>(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ERR_MODULE_NOT_FOUND') throw error;
     const name = entry.split('/').slice(0, 2).join('/');
-    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       version: string;
+      peerDependencies?: Record<string, string>;
     };
+    const peer = manifest.peerDependencies?.[name];
+    const range =
+      peer && !peer.startsWith('workspace:')
+        ? peer
+        : name === '@violet-renderer/wasm'
+          ? '^0.1.0'
+          : '^' + manifest.version;
     throw new Error(
       name +
         ' is required: this command requires ' +
         name +
-        ` installed alongside @violet-map/cli (compatible ^${version}). Install with npm install ` +
+        ` installed alongside @violet-map/cli (compatible ${range}). Install with npm install ` +
         name +
-        `@^${version} in the same npm project as @violet-map/cli.`,
+        `@${range} in the same npm project as @violet-map/cli.`,
     );
   }
   return (await entries[entry]()) as Awaited<ReturnType<(typeof entries)[K]>>;

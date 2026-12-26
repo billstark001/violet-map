@@ -15,6 +15,19 @@ test('relocated CLI works without render/storage/server, TS sources, tsx, or nat
   const manifest = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.deepEqual(manifest.bin, { 'violet-map': './dist/cli.js' });
   assert.equal(manifest.peerDependenciesMeta['@violet-map/server'].optional, true);
+  assert.equal(manifest.peerDependenciesMeta['@violet-renderer/wasm'].optional, true);
+  async function installRendererPackage(folder) {
+    const source = new URL(`../../../renderer/${folder}/`, import.meta.url);
+    const metadata = JSON.parse(await fs.readFile(new URL('package.json', source), 'utf8'));
+    const destination = path.join(root, 'node_modules', metadata.name);
+    await fs.mkdir(destination, { recursive: true });
+    for await (const file of fs.glob(metadata.files, { cwd: source })) {
+      await fs.cp(new URL(file, source), path.join(destination, file), { recursive: true });
+    }
+    await fs.writeFile(path.join(destination, 'package.json'), JSON.stringify(metadata));
+    return destination;
+  }
+  await installRendererPackage('data');
   await fs.cp(new URL('../dist/', import.meta.url), path.join(root, 'dist'), { recursive: true });
   await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module', version: manifest.version }));
   for (const name of Object.keys(manifest.dependencies)) {
@@ -24,10 +37,10 @@ test('relocated CLI works without render/storage/server, TS sources, tsx, or nat
       const core = new URL('../../core/', import.meta.url);
       await fs.mkdir(destination);
       await fs.cp(new URL('dist/', core), path.join(destination, 'dist'), { recursive: true });
-      await fs.cp(new URL('data-defaults/', core), path.join(destination, 'data-defaults'), { recursive: true });
       const metadata = JSON.parse(await fs.readFile(new URL('package.json', core), 'utf8'));
       await fs.writeFile(path.join(destination, 'package.json'), JSON.stringify(metadata));
       for (const dependency of Object.keys(metadata.dependencies)) {
+        if (dependency === '@violet-renderer/data') continue;
         const dependencyPath = path.join(destination, 'node_modules', dependency);
         await fs.mkdir(path.dirname(dependencyPath), { recursive: true });
         await fs.symlink(
@@ -223,7 +236,8 @@ test('relocated CLI works without render/storage/server, TS sources, tsx, or nat
     ['profile', 'list'],
   ])
     await run(command);
-  await assert.rejects(run(['bake-topmap', archive]), /requires @violet-map\/render/);
+  await assert.rejects(run(['bake-topmap', archive]), /requires @violet-renderer\/wasm.*wasm@\^0\.1\.0/);
+  await assert.rejects(run(['profile-mca', 'r.0.0.mca']), /requires @violet-renderer\/wasm/);
   await assert.rejects(
     run([
       'world',
@@ -245,12 +259,10 @@ test('relocated CLI works without render/storage/server, TS sources, tsx, or nat
     const destination = path.join(root, 'node_modules/@violet-map', name);
     await fs.mkdir(destination);
     await fs.cp(new URL('dist/', source), path.join(destination, 'dist'), { recursive: true });
-    if (name === 'resources')
-      await fs.cp(new URL('data-defaults/', source), path.join(destination, 'data-defaults'), { recursive: true });
     const metadata = JSON.parse(await fs.readFile(new URL('package.json', source), 'utf8'));
     await fs.writeFile(path.join(destination, 'package.json'), JSON.stringify(metadata));
     for (const dependency of Object.keys(metadata.dependencies)) {
-      if (dependency.startsWith('@violet-map/')) continue;
+      if (dependency.startsWith('@violet-map/') || dependency.startsWith('@violet-renderer/')) continue;
       const nested = path.join(destination, 'node_modules', dependency);
       await fs.mkdir(path.dirname(nested), { recursive: true });
       await fs.symlink(
@@ -261,17 +273,17 @@ test('relocated CLI works without render/storage/server, TS sources, tsx, or nat
     }
     return destination;
   }
-  await installCapability('render');
+  const renderer = await installRendererPackage('npm');
   await assert.rejects(run(['bake-topmap', archive]), /requires @violet-map\/resources/);
   await installCapability('storage');
   await installCapability('resources');
   await run(['bake-topmap', archive, '--out', path.join(root, 'topmap')]);
-  const renderEntry = path.join(root, 'node_modules/@violet-map/render/dist/index.js');
+  const renderEntry = path.join(renderer, 'dist/analysis.js');
   const originalRender = await fs.readFile(renderEntry, 'utf8');
   await fs.appendFile(renderEntry, '\nthrow new Error("installed render implementation failed");\n');
   await assert.rejects(run(['bake-topmap', archive]), (error) => {
     assert.match(error.stderr, /installed render implementation failed/);
-    assert.doesNotMatch(error.stderr, /requires @violet-map\/render/);
+    assert.doesNotMatch(error.stderr, /requires @violet-renderer\/wasm/);
     return true;
   });
   await fs.writeFile(renderEntry, originalRender);
