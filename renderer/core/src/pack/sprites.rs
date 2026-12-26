@@ -297,14 +297,27 @@ fn pack(doc: &mut Value, sprites: BTreeMap<String, Arc<Sprite>>) -> Result<Atlas
         let mut rects = Vec::new();
         for frame in &s.frames {
             let (x, y) = positions.next().context("incomplete atlas layout")?;
-            for v in 0..s.h + 2 * PAD {
-                let src_y = v.saturating_sub(PAD).min(s.h - 1);
-                for u in 0..s.w + 2 * PAD {
-                    let src_x = u.saturating_sub(PAD).min(s.w - 1);
-                    let from = 4 * (src_y * s.w + src_x);
-                    let to = 4 * ((y + v) * size + x + u);
-                    pixels[to..to + 4].copy_from_slice(&frame[from..from + 4]);
-                }
+            // Copy whole scanlines. Replicate the two edge texels and the
+            // padded top/bottom rows without clamping every output pixel.
+            let width = 4 * (s.w + 2 * PAD);
+            let start = |v: usize| 4 * ((y + v) * size + x);
+            for (v, src) in frame.chunks_exact(4 * s.w).enumerate() {
+                let from = start(v + PAD);
+                let dest = &mut pixels[from..from + width];
+                dest[..4 * PAD]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .fill(src[..4].try_into().unwrap());
+                dest[4 * PAD..width - 4 * PAD].copy_from_slice(src);
+                dest[width - 4 * PAD..]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .fill(src[src.len() - 4..].try_into().unwrap());
+            }
+            for v in 0..PAD {
+                pixels.copy_within(start(PAD)..start(PAD) + width, start(v));
+                let bottom = start(PAD + s.h - 1);
+                pixels.copy_within(bottom..bottom + width, start(PAD + s.h + v));
             }
             let uv = |n: usize| (n + PAD) as f64 / size as f64;
             rects.push(json!({"u0":uv(x),"v0":uv(y),"u1":uv(x+s.w),"v1":uv(y+s.h)}));
@@ -502,7 +515,7 @@ mod tests {
             times: vec![1],
         };
         let mut doc = json!({});
-        let next = pack(
+        let mut next = pack(
             &mut doc,
             BTreeMap::from([
                 ("test:old".to_string(), Arc::new(old)),
@@ -512,6 +525,22 @@ mod tests {
         let restored = Sprite::existing(&next, &doc["atlas"]["test:old"], &mut budget)?;
         assert_eq!(restored.frames, [vec![1, 2, 3, 0], vec![4, 5, 6, 255]]);
         assert_eq!(restored.times, [3, 2]);
+        // "new" sorts before "old" in the packed atlas. An existing mesh
+        // still addresses the animated tile at zero after registration.
+        let (lookup, textures) = next.extend_index(
+            &doc["atlas"],
+            &json!({"test:old":true}),
+            &std::collections::HashMap::from([("test:old".to_owned(), 0)]),
+        )?;
+        assert_eq!(lookup["test:old"], 0);
+        assert_eq!(lookup["test:new"], 1);
+        assert!(textures[0].animated && textures[0].alpha);
+        assert!(!textures[1].animated && !textures[1].alpha);
+        let start = next.table[0][0] as usize;
+        assert_eq!(next.table[0][1], 5.);
+        assert_eq!(next.table[start], next.table[start + 2]);
+        assert_ne!(next.table[start + 2], next.table[start + 3]);
+        assert_eq!(next.table[start + 3], next.table[start + 4]);
         assert_eq!(budget, 0);
         assert!(Sprite::existing(&atlas, &rect, &mut budget).is_err());
         let bad = json!({"u0":0.5,"u1":1.1,"v0":0,"v1":1});

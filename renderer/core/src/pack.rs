@@ -272,6 +272,29 @@ pub fn apply_all(doc: &mut Value, atlas: &mut Atlas, paths: &[PathBuf]) -> Resul
 }
 
 impl Sources {
+    /// Resolve only the incoming block states. The lookup texture still has
+    /// the exact same sorted shelf layout as a cold load of the full union.
+    pub(crate) fn extend_cached(
+        &self,
+        doc: &mut Value,
+        current: &std::collections::HashMap<String, u32>,
+        cache: &mut Cache,
+    ) -> Result<Option<Atlas>> {
+        let remaining = AtomicU64::new(8 * 1024 * 1024);
+        let mut names = merge(doc, self, &remaining, cache)?;
+        if names.iter().all(|name| current.contains_key(name)) {
+            return Ok(None);
+        }
+        names.extend(current.keys().cloned());
+        sprites::overlay(
+            doc,
+            &Atlas::empty(),
+            self,
+            names,
+            &remaining,
+            &mut cache.sprites,
+        )
+    }
     pub fn apply_all(&self, doc: &mut Value, atlas: &mut Atlas) -> Result<()> {
         self.apply_cached(doc, atlas, &mut Cache::default())
     }

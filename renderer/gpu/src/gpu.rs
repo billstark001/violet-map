@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use violet_core::{
+    atlas::Atlas,
     scene::Scene,
     world::{Mesh, SectionMesh, Vertex},
 };
@@ -42,6 +43,14 @@ pub struct Gpu {
     atlas_bytes: u64,
     sections: Vec<ResidentSection>,
     origins: Buffer,
+}
+
+/// A previous atlas and its animation table, retained by their bind groups.
+/// Drop it to commit a replacement, or restore it without another upload.
+pub struct AtlasBinding {
+    owner: SharedPtr<Shared>,
+    groups: [BindGroup; 5],
+    bytes: u64,
 }
 
 /// One renderer for every scene in a session. No references back
@@ -357,17 +366,23 @@ impl Gpu {
         )
     }
 
-    fn bind_scene(
-        shared: SharedPtr<Shared>,
-        info: AdapterInfo,
-        init: Init,
-        scene: &Scene,
-    ) -> Result<Self> {
+    fn bind_atlas(shared: &Shared, atlas: &Atlas) -> Result<([BindGroup; 5], u64)> {
         let device = &shared.device;
-        let atlas = &scene.atlas;
+        let limits = device.limits();
         ensure!(
-            atlas.width.max(atlas.height) <= device.limits().max_texture_dimension_2d,
-            "atlas exceeds device limits"
+            atlas.width != 0
+                && atlas.height != 0
+                && atlas.width.max(atlas.height) <= limits.max_texture_dimension_2d,
+            "invalid atlas dimensions"
+        );
+        ensure!(
+            atlas.pixels.len() as u64 == u64::from(atlas.width) * u64::from(atlas.height) * 4,
+            "invalid atlas pixel count"
+        );
+        let table_size = std::mem::size_of_val(atlas.table.as_slice()) as u64;
+        ensure!(
+            table_size > 0 && table_size <= limits.max_storage_buffer_binding_size,
+            "invalid atlas animation table size"
         );
         let extent = Extent3d {
             width: atlas.width,
@@ -404,6 +419,38 @@ impl Gpu {
             &sprites,
             Material::Scene(&view),
         );
+        Ok((groups, atlas_bytes))
+    }
+
+    /// Replace only the texture and sprite lookup. Retained meshes require
+    /// stable sprite IDs, even when repacking moves their UV rectangles.
+    pub fn replace_atlas(&mut self, atlas: &Atlas) -> Result<AtlasBinding> {
+        let (groups, bytes) = Self::bind_atlas(&self.shared, atlas)?;
+        Ok(AtlasBinding {
+            owner: self.shared.clone(),
+            groups: std::mem::replace(&mut self.groups, groups),
+            bytes: std::mem::replace(&mut self.atlas_bytes, bytes),
+        })
+    }
+
+    /// Panics if the saved binding belongs to another device or render target set.
+    pub fn restore_atlas(&mut self, previous: AtlasBinding) {
+        assert!(
+            SharedPtr::ptr_eq(&self.shared, &previous.owner),
+            "cannot restore an atlas from another renderer"
+        );
+        self.groups = previous.groups;
+        self.atlas_bytes = previous.bytes;
+    }
+
+    fn bind_scene(
+        shared: SharedPtr<Shared>,
+        info: AdapterInfo,
+        init: Init,
+        scene: &Scene,
+    ) -> Result<Self> {
+        let (groups, atlas_bytes) = Self::bind_atlas(&shared, &scene.atlas)?;
+        let device = &shared.device;
         let offsets: Vec<_> = (0..scene.sections())
             .map(|id| scene.origin_of(id).map(|v| v as f32))
             .collect();

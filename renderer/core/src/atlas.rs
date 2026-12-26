@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{collections::HashMap, io::BufReader, path::Path};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Texture {
     pub alpha: bool,
     pub animated: bool,
@@ -27,6 +28,47 @@ fn rect(v: &Value) -> Result<[f32; 4]> {
 }
 
 impl Atlas {
+    pub(crate) fn empty() -> Self {
+        Self {
+            width: 1,
+            height: 1,
+            pixels: vec![0; 4],
+            table: Vec::new(),
+        }
+    }
+    /// Repacking changes the UV rectangles in the table, never the sprite
+    /// numbers in an installed vertex buffer. Keep the canonical order for
+    /// allocating animation ticks, then permute only the header/texture slots.
+    pub(crate) fn extend_index(
+        &mut self,
+        source: &Value,
+        alpha: &Value,
+        existing: &HashMap<String, u32>,
+    ) -> Result<(HashMap<String, u32>, Vec<Texture>)> {
+        let (mut lookup, mut textures) = self.index(source, alpha)?;
+        ensure!(
+            existing.keys().all(|id| lookup.contains_key(id)),
+            "repacked atlas dropped a sprite"
+        );
+        let mut next = existing.len();
+        let headers = self.table[..textures.len()].to_vec();
+        let original = textures.clone();
+        for (from, id) in source.as_object().unwrap().keys().enumerate() {
+            let slot = match existing.get(id) {
+                Some(&i) => i as usize,
+                None => {
+                    let i = next;
+                    next += 1;
+                    i
+                }
+            };
+            ensure!(slot < textures.len(), "invalid resident sprite index");
+            lookup.insert(id.clone(), slot as u32);
+            self.table[slot] = headers[from];
+            textures[slot] = original[from];
+        }
+        Ok((lookup, textures))
+    }
     pub(crate) fn valid_size(width: u32, height: u32) -> bool {
         (1..=8192).contains(&width) && (1..=8192).contains(&height)
     }

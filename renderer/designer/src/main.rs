@@ -1,4 +1,5 @@
 //! Snapshot-based command host. No GPU or Java process for generation/export.
+mod materials;
 mod preview;
 use anyhow::{Context, Result, bail, ensure};
 use preview::Preview;
@@ -308,7 +309,7 @@ impl Editor {
             }
             Rollback => {
                 self.book.rollback()?;
-                self.preview.rollback();
+                self.preview.rollback(&self.base);
                 self.tools = self.prior_tools.take().unwrap_or_default();
             }
             Undo => self.book.undo()?,

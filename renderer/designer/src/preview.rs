@@ -5,28 +5,29 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::Arc,
     time::Instant,
 };
-use violet_core::{atlas::Atlas, light::Lighting, ms, scene::Scene, source::Cache};
+use violet_core::{
+    atlas::Atlas,
+    light::Lighting,
+    ms,
+    scene::Scene,
+    source::{Cache, SpriteIndex},
+};
 use violet_design::{Base, Projection, state_text};
 use violet_gpu::gpu::Gpu;
 use violet_renderer::{Request, discovery::Discovery, render, validate_frame};
 
-struct Resident {
-    world: Scene,
-    gpu: Gpu,
-    ids: HashMap<String, i32>,
-    extra: Arc<BTreeSet<String>>,
-    last: Projection,
-}
+use crate::materials::Resident;
+
 pub struct Preview {
     scene: PathBuf,
     packs: Vec<PathBuf>,
     device: String,
     cache: Cache,
-    extra: Arc<BTreeSet<String>>,
-    before: Option<Arc<BTreeSet<String>>>,
+    extra: BTreeSet<String>,
+    transaction: bool,
+    opened_in_transaction: bool,
     current: Option<Resident>,
 }
 impl Preview {
@@ -40,24 +41,36 @@ impl Preview {
             scene,
             packs,
             device,
-            extra: Arc::new(extra),
-            before: None,
+            extra,
+            transaction: false,
+            opened_in_transaction: false,
             current: None,
             cache: Cache::default(),
         }
     }
     pub fn begin(&mut self) {
-        self.before = Some(self.extra.clone());
+        self.transaction = true;
     }
     pub fn commit(&mut self) {
-        self.before = None;
-    }
-    pub fn rollback(&mut self) {
-        // A newly packed texture can shift UVs even for unchanged blocks.
-        // Restore the old palette lazily, retaining the device and pack cache.
-        if let Some(prior) = self.before.take() {
-            self.extra = prior;
+        if let Some(scene) = &mut self.current {
+            scene.commit();
         }
+        self.transaction = false;
+        self.opened_in_transaction = false;
+    }
+    pub fn rollback(&mut self, base: &Base) {
+        // A transaction that was itself the first draw has no prior atlas.
+        // A broken checkpoint can always be discarded: the Book owns edits.
+        if self.opened_in_transaction
+            || self
+                .current
+                .as_mut()
+                .is_some_and(|scene| scene.rollback(base).is_err())
+        {
+            self.current = None;
+        }
+        self.transaction = false;
+        self.opened_in_transaction = false;
     }
     fn open(&mut self, base: &Base, view: &Projection) -> Result<Resident> {
         let mut doc: Value =
@@ -69,7 +82,7 @@ impl Preview {
         }
         // An invalid camera or an unavailable model must not poison the next
         // preview. Only the last successful draw contributes persistent IDs.
-        let mut extra = (*self.extra).clone();
+        let mut extra = self.extra.clone();
         for (_, block) in view.rows(base) {
             if !ids.contains_key(block) {
                 extra.insert(block.to_owned());
@@ -99,24 +112,15 @@ impl Preview {
             self.cache.refresh_assets(&mut doc, &self.packs)?
         };
         let world = Scene::build_cached(&doc, &bytes, atlas, Lighting::World, &mut self.cache)?;
-        let gpu = if let Some(old) = &self.current {
-            old.gpu.for_scene(&world)?
+        let index = SpriteIndex::from_document(&doc)?;
+        let backend = if cfg!(target_os = "macos") {
+            wgpu::Backends::METAL
         } else {
-            let backend = if cfg!(target_os = "macos") {
-                wgpu::Backends::METAL
-            } else {
-                wgpu::Backends::VULKAN
-            };
-            let (context, _, _) = Discovery::Auto.open(&self.device, backend)?;
-            Gpu::new(context, &world)?
+            wgpu::Backends::VULKAN
         };
-        Ok(Resident {
-            world,
-            gpu,
-            ids,
-            extra: Arc::new(extra),
-            last: view.clone(),
-        })
+        let (context, _, _) = Discovery::Auto.open(&self.device, backend)?;
+        let gpu = Gpu::new(context, &world)?;
+        Ok(Resident::new(world, gpu, ids, index, view))
     }
     pub fn draw(
         &mut self,
@@ -127,22 +131,7 @@ impl Preview {
         full: bool,
     ) -> Result<Value> {
         let start = Instant::now();
-        let mut writes = Vec::new();
-        let mut rebuild = self
-            .current
-            .as_ref()
-            .is_none_or(|r| !Arc::ptr_eq(&r.extra, &self.extra));
-        if !rebuild && let Some(last) = &self.current {
-            for ([x, y, z], block) in view.diff(base, &last.last)? {
-                if let Some(&id) = last.ids.get(block) {
-                    writes.push([x, y, z, id]);
-                } else {
-                    rebuild = true;
-                    break;
-                }
-            }
-        }
-        let diff = Instant::now();
+        let rebuild = self.current.is_none();
         let mut fresh = if rebuild {
             Some(self.open(base, view)?)
         } else {
@@ -150,15 +139,36 @@ impl Preview {
         };
         let resident = fresh.as_mut().or(self.current.as_mut()).unwrap();
         let mut plan = validate_frame(&resident.world, request)?;
+        let prepared = Instant::now();
+        let changes = if rebuild {
+            vec![]
+        } else {
+            view.diff(base, &resident.last)?
+        };
+        // A deferred rollback may already have reverted CPU cells while the
+        // GPU and the client still refer to the previous successful frame.
+        let changed = if rebuild {
+            view.len()
+        } else if let Some(previous) = &resident.displayed {
+            view.diff(base, previous)?.len()
+        } else {
+            changes.len()
+        };
+        let missing = changes
+            .iter()
+            .filter_map(|&(_, s)| (!resident.ids.contains_key(s)).then_some(s))
+            .collect::<BTreeSet<_>>();
+        let registered = missing.len();
+        let diff = Instant::now();
+        let atlas_changed =
+            resident.register(&mut self.cache, &self.packs, missing, self.transaction)?;
         let ready = Instant::now();
-        // open() has applied the entire projection. Even a valid prefix of
-        // old IDs is meaningless after the palette has been rebuilt.
-        if !rebuild {
-            plan.ids = resident.world.set(&writes)?;
-        }
-        if rebuild || full {
-            plan.ids = (0..resident.world.sections()).collect();
-        }
+        let writes = changes
+            .into_iter()
+            .map(|([x, y, z], s)| [x, y, z, resident.ids[s]])
+            .collect::<Vec<_>>();
+        let dirty = resident.world.set(&writes)?;
+        plan.ids = resident.dirty(dirty, rebuild || full);
         let mesh = Instant::now();
         plan.start = mesh;
         let frame = render(
@@ -179,13 +189,16 @@ impl Preview {
         };
         let metadata = json!({
             "adapter":resident.gpu.info.name,"mode":if rebuild{"rebuild"}else if full{"full"}else{"incremental"},
-            "changed":if rebuild{view.len()}else{writes.len()},"dirty":frame.dirty,"sections":resident.world.sections(),
-            "diffMs":ms(start,diff),"prepareMs":ms(diff,ready),"relightMs":ms(ready,mesh),
+            "changed":changed,"dirty":frame.dirty,"sections":resident.world.sections(),
+            "registered":registered,"atlasChanged":atlas_changed || resident.reverted,
+            "diffMs":ms(prepared,diff),"prepareMs":ms(start,prepared),"materialMs":ms(diff,ready),"relightMs":ms(ready,mesh),
             "times":frame.times,"totalMs":ms(start,Instant::now()),"image":path,"output":frame.output
         });
         resident.last = view.clone();
+        resident.displayed = None;
+        resident.reverted = false;
         if let Some(fresh) = fresh {
-            self.extra = fresh.extra.clone();
+            self.opened_in_transaction = self.transaction;
             self.current = Some(fresh);
         }
         Ok(metadata)

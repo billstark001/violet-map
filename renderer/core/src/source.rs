@@ -39,12 +39,7 @@ impl Cache {
     }
 
     fn build_atlas(&mut self, doc: &mut Value) -> Result<Atlas> {
-        let mut atlas = Atlas {
-            width: 1,
-            height: 1,
-            pixels: vec![0; 4],
-            table: Vec::new(),
-        };
+        let mut atlas = Atlas::empty();
         self.packs.apply_cached(doc, &mut atlas, &mut self.assets)?;
         Ok(atlas)
     }
@@ -71,6 +66,9 @@ impl Cache {
         out
     }
 }
+
+mod materials;
+pub use materials::{MaterialAddition, SpriteIndex, SpriteSet};
 
 /// Bound both entry count and payload size. Reset a full table as a unit,
 /// so warm reads need no LRU mutation or locking inside parallel iterators.

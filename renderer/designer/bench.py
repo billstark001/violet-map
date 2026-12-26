@@ -168,8 +168,8 @@ def frame_samples(old, new, palette, template, reference, target, count, idle=0)
 
 
 def palette_check(command, images, work):
-    # First apply an already-resident roof material, then introduce a missing
-    # state in a later tile. ID numbers may shift when rebuilding the atlas.
+    # Mix an already-resident roof material with a missing state in another
+    # tile. Compare on-demand registration and a fresh preloaded process.
     plan_path = work / "palette.json"
     result = {}
     for preload in (False, True):
@@ -178,21 +178,28 @@ def palette_check(command, images, work):
             original = digest(png_bytes(ask(editor, op="preview", frame=frame)["result"]))
             if not preload:
                 assert original == images["default"]
+            start = perf_counter()
             ask(editor, op="begin")
             ask(editor, op="params", values={"hall_roof": "brick"})
             ask(editor, op="layer", name="test", group="trial")
             ask(editor, op="set", layer="test", at=[194, 100, 350], state="acacia_button")
+            shot = ask(editor, op="preview", frame=frame)["result"]
+            elapsed = ms(start)
+            mode = "preloaded" if preload else "registration"
+            assert shot["mode"] == "incremental" and shot["dirty"] < shot["sections"]
+            assert shot["registered"] == (0 if preload else 1)
+            result[mode] = dict(ms=shot["totalMs"], wallMs=elapsed, dirty=shot["dirty"],
+                                registered=shot["registered"], atlasChanged=shot["atlasChanged"],
+                                materialMs=shot["materialMs"], hash=digest(png_bytes(shot)))
             if not preload:
                 ask(editor, op="export", path=str(plan_path), layer="test")
-            shot = ask(editor, op="preview", frame=frame)["result"]
-            mode = "incremental" if preload else "rebuild"
-            assert shot["mode"] == mode
-            result[mode] = dict(ms=shot["totalMs"], dirty=shot["dirty"], hash=digest(png_bytes(shot)))
+            start = perf_counter()
             ask(editor, op="rollback")
             restored = ask(editor, op="preview", frame=frame)["result"]
+            result[mode]["rollbackWallMs"] = ms(start)
             assert digest(png_bytes(restored)) == original
             result[mode]["rollbackMs"] = restored["totalMs"]
-    assert result["rebuild"]["hash"] == result["incremental"]["hash"]
+    assert result["registration"]["hash"] == result["preloaded"]["hash"]
     return result
 
 
