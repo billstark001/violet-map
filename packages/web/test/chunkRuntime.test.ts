@@ -886,4 +886,24 @@ test('resource refresh ignores replacement entries, newer IO and out-of-order re
   await older;
   assert.equal(entry.contentDigest, 'f'.repeat(64));
   assert.deepEqual(queued, ['fetch']);
+
+  for (const mode of ['disposed', 'superseded', 'current']) {
+    const { manager } = fixture();
+    const failure = new Error('refresh failed');
+    let fail!: () => void;
+    globalThis.fetch = async () =>
+      new Promise<Response>((_, reject) => {
+        fail = () => reject(failure);
+      });
+    const refresh = manager.refreshResources();
+    await nextTurn();
+    if (mode === 'disposed') {
+      manager.disposed = true;
+      manager.requests.abort();
+    }
+    if (mode === 'superseded') manager.refreshSeq++;
+    fail();
+    if (mode === 'current') await assert.rejects(refresh, /refresh failed/);
+    else await refresh;
+  }
 });

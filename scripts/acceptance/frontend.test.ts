@@ -334,7 +334,7 @@ test('three origins: static prefixes, CORS pixels/WebGPU, uploads, capabilities 
   });
   await viewer.waitForFunction((canvas) => !canvas.isConnected, originalCanvas);
   await viewer.locator('#viewport canvas').waitFor();
-  assert.equal(await viewer.getByRole('alert').count(), 0);
+  assert.deepEqual(await viewer.getByRole('alert').allTextContents(), [], 'unexpected viewer errors after recovery');
   await viewer.screenshot({ path: path.join(root, 'viewer.png') });
   assert.deepEqual(errors, [], 'camera persistence must tolerate restricted history without interrupting the viewer');
 });

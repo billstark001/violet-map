@@ -1127,13 +1127,22 @@ export class ChunkRuntime {
     const selected = new Map(
       [...this.chunks].map(([key, entry]) => [key, { entry, resolution: entry.resolution, request: entry.ioRequest }]),
     );
-    const rows = await resolveChunks(
-      this.opts.world,
-      this.opts.dimension,
-      [...selected.values()].map(({ entry }) => ({ cx: entry.cx, cz: entry.cz })),
-      this.requests.signal,
-    );
-    if (this.disposed || seq !== this.refreshSeq) return;
+    const obsolete = () => this.disposed || seq !== this.refreshSeq;
+    let rows: ResolvedChunk[];
+    try {
+      rows = await resolveChunks(
+        this.opts.world,
+        this.opts.dimension,
+        [...selected.values()].map(({ entry }) => ({ cx: entry.cx, cz: entry.cz })),
+        this.requests.signal,
+      );
+    } catch (error) {
+      // Replacing a canvas aborts its old terrain requests. A stale failure
+      // must not surface as an initialization error on the replacement.
+      if (obsolete()) return;
+      throw error;
+    }
+    if (obsolete()) return;
     for (const row of rows) {
       const key = this.key(row.cx, row.cz);
       const snapshot = selected.get(key);
