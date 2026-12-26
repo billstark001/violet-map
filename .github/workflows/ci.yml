@@ -4,63 +4,33 @@ on:
   push:
   pull_request:
 
-env:
-  WASM_BINDGEN_VERSION: '0.2.131'
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  native:
+  workspace:
+    name: ${{ matrix.check }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            check: verify
+            postgres: postgres:17
+          - os: windows-latest
+            check: native (windows-latest)
+          - os: macos-latest
+            check: native (macos-latest)
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: rustup target add wasm32-unknown-unknown
-        working-directory: renderer
-      - uses: actions/cache@v4
-        id: bindgen
-        with:
-          path: ~/.cargo/bin/wasm-bindgen*
-          key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}
-      - if: steps.bindgen.outputs.cache-hit != 'true'
-        working-directory: renderer
-        run: cargo install wasm-bindgen-cli --version ${{ env.WASM_BINDGEN_VERSION }} --locked
-      - run: pnpm --filter @violet-renderer/wasm build
-      - run: cargo test --locked -p violet-core -p violet-gpu
-        working-directory: renderer
-      - run: cargo check --target wasm32-unknown-unknown -p violet-viewer --locked
-        working-directory: renderer
-      - run: pnpm boundary:check
-      - run: pnpm lint
-      - run: pnpm format:check
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
-      - run: pnpm --filter @violet-map/cli test:artifact
-      - run: pnpm --filter @violet-map/server test:db:artifact
-      - run: pnpm test:production
-      - run: pnpm test:release
-      - run: pnpm bench:resources --smoke
-      - run: pnpm exec playwright install chromium
-      - run: pnpm test:frontend
-      - run: pnpm test:overlays
-      - run: pnpm test:transparency
-  verify:
-    runs-on: ubuntu-latest
+    timeout-minutes: 40
     services:
       postgres:
-        image: postgres:17
+        # An empty image disables the service on the two non-Linux runners.
+        image: ${{ matrix.postgres || '' }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -70,22 +40,36 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      TEST_DATABASE_URL: ${{ matrix.postgres && 'postgresql://postgres:postgres@127.0.0.1:5432/postgres' || '' }}
+      WASM_BINDGEN_VERSION: '0.2.131'
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: 12
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+
+      # Catch source-only failures before compiling Rust.
+      - run: pnpm version:check
+      - run: pnpm boundary:check
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: cargo fmt --all --check
+        working-directory: renderer
+      - run: pnpm --filter @violet-map/server db:check
+        if: runner.os == 'Linux'
+
       - run: rustup target add wasm32-unknown-unknown
         working-directory: renderer
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v5
         id: bindgen
         with:
           path: ~/.cargo/bin/wasm-bindgen*
@@ -93,27 +77,46 @@ jobs:
       - if: steps.bindgen.outputs.cache-hit != 'true'
         working-directory: renderer
         run: cargo install wasm-bindgen-cli --version ${{ env.WASM_BINDGEN_VERSION }} --locked
-      - run: pnpm --filter @violet-renderer/wasm build
-      - run: cargo test --locked -p violet-core -p violet-gpu
+      - uses: actions/cache/save@v5
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: ${{ steps.bindgen.outputs.cache-primary-key }}
+
+      # The workspace build produces the Worker and map WASM bindings once.
+      - run: pnpm build
+      - run: pnpm build:viewer
+      - run: cargo test --workspace --locked
         working-directory: renderer
-      - run: cargo check --target wasm32-unknown-unknown -p violet-viewer --locked
-        working-directory: renderer
-      - run: pnpm version:check
-      - run: pnpm boundary:check
-      - run: pnpm lint
-      - run: pnpm format:check
-      - run: pnpm --filter @violet-map/server db:check
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm build
       - run: pnpm --filter @violet-map/server test:db:artifact
       - run: pnpm --filter @violet-map/cli test:artifact
       - run: pnpm test:production
       - run: pnpm test:release
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm bench:resources --smoke
+        if: runner.os != 'Linux'
+
+      - run: pnpm exec playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      - run: pnpm test:viewer
       - run: pnpm test:overlays
       - run: pnpm test:transparency
-      - run: VITE_BASE_PATH=/map/ pnpm --filter @violet-map/web build
-      - run: VITE_BASE_PATH=/console/ pnpm --filter @violet-map/admin build
+      - name: Build prefixed web and admin sites
+        if: runner.os == 'Linux'
+        run: |
+          VITE_BASE_PATH=/map/ pnpm --filter @violet-map/web build
+          VITE_BASE_PATH=/console/ pnpm --filter @violet-map/admin build
       - run: pnpm test:frontend
+
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
       - run: pnpm test:containers

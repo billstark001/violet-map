@@ -64,7 +64,9 @@ For a coordinated release, run `pnpm version:set <version>` (for example, `pnpm 
 
 ## CI/CD
 
-`.github/workflows/ci.yml` installs immutable dependencies, runs lint, formatting, type checks, and focused Node tests, then builds all packages on pushes and pull requests. The tests cover storage consistency, map processing, CLI parsing/configuration/secrets, API authorization, shared world-sync logins, and direct management on PGlite/PostgreSQL. Relocated CLI tests run built JavaScript without server, TypeScript sources, tsx, or a native keyring, then exercise optional direct access after adding server.
+`.github/workflows/ci.yml` checks Linux, Windows and macOS on pushes and pull requests. Source checks run before compilation. Each runner builds the workspace and standalone viewer, runs the Rust and Node tests, checks relocated artifacts and exercises the browser with Playwright Chromium and SwiftShader. The software adapter is for isolated CI fixtures only. Use ordinary browser defaults for hardware benchmarks.
+
+All three platforms exercise PGlite. Linux also checks PostgreSQL 17, database migrations and prefixed web and admin sites. Windows and macOS run the resource smoke benchmark. A separate Linux job builds and tests the production containers from a fresh checkout. Relocated CLI tests run built JavaScript without server, TypeScript sources, tsx, or a native keyring, then exercise optional direct access after adding server.
 
 `.github/workflows/world-sync.yml` is manually dispatched. Configure repository secrets for either destination:
 
