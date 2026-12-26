@@ -98,12 +98,18 @@ jobs:
       - run: pnpm bench:resources --smoke
         if: runner.os != 'Linux'
 
+      # ANGLE also needs a Vulkan driver for shared canvas surfaces. Hosted
+      # Linux runners can have a loader without any system driver manifests.
+      - name: Select Chrome's bundled SwiftShader driver
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        run: |
+          driver=/opt/google/chrome/vk_swiftshader_icd.json
+          test -r "$driver"
+          echo "VK_DRIVER_FILES=$driver" >> "$GITHUB_ENV"
+
       # Report independent browser failures together, even when an earlier suite failed.
       - run: pnpm test:viewer
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          # Include GPU-process diagnostics for the first Linux canvas.
-          DEBUG: ${{ runner.os == 'Linux' && 'pw:browser' || '' }}
       - run: pnpm test:overlays
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: pnpm test:transparency
