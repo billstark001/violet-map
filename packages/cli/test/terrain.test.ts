@@ -13,7 +13,7 @@ const { comp, int, byte, string, list, writeUncompressed } = createRequire(
   new URL('../../core/package.json', import.meta.url),
 )('prismarine-nbt');
 
-function region(rx: number, rz: number, slots: number[], privateTag = 'never shared', version = 5023) {
+function region(rx: number, rz: number, slots: number[], privateTag = 'never shared', version = 5023, block?: string) {
   const file = Buffer.alloc((slots.length + 2) * 4096);
   for (const [index, slot] of slots.entries()) {
     const raw = writeUncompressed(
@@ -21,7 +21,14 @@ function region(rx: number, rz: number, slots: number[], privateTag = 'never sha
         DataVersion: int(version),
         xPos: int(rx * 32 + (slot & 31)),
         zPos: int(rz * 32 + (slot >> 5)),
-        sections: list(comp([{ Y: byte(0) }])),
+        sections: list(
+          comp([
+            {
+              Y: byte(0),
+              ...(block ? { block_states: comp({ palette: list(comp([{ Name: string(block) }])) }) } : {}),
+            },
+          ]),
+        ),
         attachment: string(privateTag),
       }),
     );
@@ -157,4 +164,77 @@ test('reject incomplete input, unexpected files, altered output and aliased path
   await fs.writeFile(output(exported), original);
   await assert.rejects(exportWorldTerrain(opts), /modified/);
   await assert.rejects(readTerrainDigests(opts), /modified/);
+});
+
+test('managed map carries forward verified tiles, reuses empty regions, and only bakes invalidated input', async (t) => {
+  const { bakePublishedTerrain } = await import('../src/commands/bakeImplementation.js');
+  const { root, opts, write, output } = await fixture(t);
+  const assets = path.join(root, 'assets');
+  await fs.mkdir(assets);
+  const stone = region(-1, 0, [0], 'never shared', 5023, 'minecraft:stone');
+  await write(sourceFile, stone);
+  const nether = await write('DIM-1/region/r.2.0.mca', region(2, 0, [0]));
+  let sky = false;
+  const gameData = {
+    readDimensions: async () => ({
+      'minecraft:the_nether': {
+        hasSkyLight: sky,
+        ambientLight: 0,
+        sky: 'none' as const,
+        defaultBiome: 'minecraft:nether_wastes',
+      },
+    }),
+    readBiomes: async () => ({}),
+    buildBlockInfo: async () => ({}),
+  };
+  const bake = async () => {
+    const { regionDigests } = await exportWorldTerrain(opts);
+    return bakePublishedTerrain({ ...opts, regionDigests, gameData, assetDirs: [assets] });
+  };
+  const folder = output('.violet-map/top-map');
+  const manifest = path.join(folder, 'manifest.json');
+  const tile = path.join(folder, 'minecraft%3Aoverworld/topmap/r.-1.0.msgpack');
+  const first = await bake();
+  assert.equal(first.baked, 2);
+  assert.equal(first.empty, 1);
+  const before = await fs.readFile(manifest, 'utf8');
+  const data = JSON.parse(before);
+  assert.equal(data.dimensions['minecraft:the_nether'].topMap.dependency.hasSkyLight, false);
+  assert.equal(data.dimensions['minecraft:overworld'].topMap.regions.length, 1);
+  const originalTile = await fs.readFile(tile);
+  assert.equal(first.outputBytes, originalTile.length);
+  assert.deepEqual(await bake(), { baked: 0, reused: 2, removed: 0, empty: 1, outputBytes: 0 });
+  assert.equal(await fs.readFile(manifest, 'utf8'), before);
+  sky = true;
+  const skyChange = await bake();
+  assert.equal(skyChange.baked, 1);
+  assert.equal(skyChange.reused, 1);
+  assert.equal(skyChange.outputBytes, 0);
+  await write(sourceFile, region(-1, 0, [0, 1], 'never shared', 5023, 'minecraft:stone'));
+  await exportWorldTerrain(opts);
+  assert.deepEqual(await fs.readFile(tile), originalTile);
+  const changed = await bake();
+  assert.equal(changed.baked, 1);
+  assert.equal(changed.reused, 1);
+  await fs.writeFile(path.join(assets, 'pack.mcmeta'), '{}');
+  assert.equal((await bake()).baked, 2);
+  await fs.unlink(nether);
+  assert.deepEqual(await bake(), { baked: 0, reused: 1, removed: 1, empty: 0, outputBytes: 0 });
+  assert.equal('minecraft:the_nether' in JSON.parse(await fs.readFile(manifest, 'utf8')).dimensions, false);
+
+  const extra = path.join(folder, 'other.json');
+  await fs.writeFile(extra, '{}');
+  await assert.rejects(bake(), /unmanaged top-map file/);
+  await fs.unlink(extra);
+  const link = path.join(folder, 'link');
+  await fs.symlink(assets, link, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(bake(), /unmanaged top-map file/);
+  await fs.unlink(link);
+  const prior = await fs.readFile(manifest, 'utf8');
+  await fs.writeFile(tile, 'not our map');
+  await assert.rejects(bake(), /modified top-map tile/);
+  await write(sourceFile, stone);
+  await assert.rejects(exportWorldTerrain(opts), /modified top-map tile/);
+  assert.equal(await fs.readFile(manifest, 'utf8'), prior);
+  assert.ok(!(await fs.readdir(path.join(opts.stateDir, 'top-map'))).some((name) => name.startsWith('tiles-')));
 });

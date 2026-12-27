@@ -10,7 +10,8 @@ import {
   VANILLA_DIMENSION_IDS,
 } from '@violet-map/core/domain';
 import { parseRegionFileName } from '@violet-map/core/region';
-import { directory, disjoint } from './terrainPaths.js';
+import { managedMap } from './managedMap.js';
+import { directory, disjoint, installSnapshot } from './terrainPaths.js';
 import type { TerrainRegionIndex, TerrainRegionJob, TerrainRegionResult } from './terrainRegion.js';
 
 interface TerrainOptions {
@@ -117,7 +118,11 @@ const marker = '.violet-map/identity.json';
 
 // The private index authorizes replacing only our own filtered output. A missing
 // identity, extra file (including a loose override), or link is a hard error.
-async function managedWorld(state: string, dest: string, world: string): Promise<WorldIndex | undefined> {
+async function managedWorld(
+  state: string,
+  dest: string,
+  world: string,
+): Promise<(WorldIndex & { map: Awaited<ReturnType<typeof managedMap>> }) | undefined> {
   const saved = await fs.readFile(indexPath(state, world), 'utf8').catch(missing);
   const existing = await fs.lstat(dest).catch(missing);
   if (!existing && !saved) return;
@@ -131,10 +136,14 @@ async function managedWorld(state: string, dest: string, world: string): Promise
   for (const file of expected) {
     for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) dirs.add(dir);
   }
+  let map: Awaited<ReturnType<typeof managedMap>> = null;
   const check = async (prefix: string) => {
     for (const entry of await list(path.join(dest, prefix))) {
       const key = prefix + entry.name;
-      if (entry.isDirectory() && dirs.has(key)) await check(key + '/');
+      if (entry.isDirectory() && key === '.violet-map/top-map') {
+        map = await managedMap(path.join(dest, key), path.dirname(state), world);
+        if (!map) throw new Error('top-map directory disappeared');
+      } else if (entry.isDirectory() && dirs.has(key)) await check(key + '/');
       else if (!entry.isFile() || !expected.delete(key))
         throw new Error('unmanaged file in terrain world ' + world + ': ' + key);
     }
@@ -143,7 +152,7 @@ async function managedWorld(state: string, dest: string, world: string): Promise
   if (expected.size) throw new Error('missing terrain file in ' + world);
   const identity = JSON.parse(await fs.readFile(path.join(dest, marker), 'utf8'));
   if (identity.schema !== 1 || identity.id !== index.id) throw new Error('terrain identity mismatch for ' + world);
-  return index;
+  return { ...index, map };
 }
 
 /** Verify other managed worlds before supplying their region digests to a multi-world publication. */
@@ -176,30 +185,6 @@ async function filter(jobs: TerrainRegionJob[]) {
     return jobs.map(filterRegion);
   }
   return runTerrainWorkers<TerrainRegionJob, TerrainRegionResult>('terrainRegion', jobs);
-}
-
-async function install(staging: string, dest: string, prior: boolean, file: string, index: WorldIndex) {
-  const pending = file + '.' + randomUUID();
-  const backup = staging + '.prior';
-  await fs.writeFile(pending, JSON.stringify(index), { flag: 'wx' });
-  try {
-    if (prior) await fs.rename(dest, backup);
-    try {
-      await fs.rename(staging, dest);
-      try {
-        await fs.rename(pending, file);
-      } catch (error) {
-        await fs.rename(dest, staging);
-        throw error;
-      }
-    } catch (error) {
-      if (prior) await fs.rename(backup, dest);
-      throw error;
-    }
-    if (prior) await fs.rm(backup, { recursive: true });
-  } finally {
-    await fs.rm(pending, { force: true });
-  }
 }
 
 export async function exportWorldTerrain(opts: TerrainOptions & { from: string; world: string }) {
@@ -286,8 +271,15 @@ export async function exportWorldTerrain(opts: TerrainOptions & { from: string; 
       await fs.link(job.priorFile, job.outputFile);
     }
     await fs.mkdir(path.join(staging, '.violet-map'));
+    await prior?.map?.verifyTiles();
+    for (const relative of prior?.map?.files ?? []) {
+      const file = path.join('.violet-map', 'top-map', relative);
+      const next = path.join(staging, file);
+      await fs.mkdir(path.dirname(next), { recursive: true });
+      await fs.link(path.join(dest, file), next);
+    }
     await fs.writeFile(path.join(staging, marker), JSON.stringify({ schema: 1, id: index.id }), { flag: 'wx' });
-    await install(staging, dest, !!prior, indexPath(state, world), index);
+    await installSnapshot(staging, dest, !!prior, indexPath(state, world), index);
     return result;
   } finally {
     await fs.rm(staging, { recursive: true, force: true });
