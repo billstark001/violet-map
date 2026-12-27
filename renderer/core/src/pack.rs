@@ -86,7 +86,7 @@ fn references(v: &Value, models: &mut Vec<String>, textures: &mut BTreeSet<Strin
             for (key, item) in fields {
                 match key.as_str() {
                     "model" if item.is_string() => models.push(id(item.as_str().unwrap())),
-                    "texture" | "flowTexture" => texture(item, textures),
+                    "texture" | "flowTexture" | "overlayTexture" => texture(item, textures),
                     "textureByBlock" => {
                         if let Some(choices) = item.as_object() {
                             for value in choices.values() {
@@ -191,8 +191,8 @@ fn merge(
         remaining,
         &mut cache.states,
     )?;
-    for name in names {
-        if let Some(v) = states.get(&name) {
+    for name in &names {
+        if let Some(v) = states.get(name) {
             references(v, &mut models, &mut textures);
         }
     }
@@ -211,7 +211,7 @@ fn merge(
         );
     }
     for (client, definitions) in cache.renderers.iter().flatten() {
-        for kind in ["entities", "blockEntities"] {
+        for kind in ["entities", "blockEntities", "blocks"] {
             if let Some(defs) = definitions.data.get(kind) {
                 let entries = defs
                     .as_object()
@@ -224,6 +224,12 @@ fn merge(
                 }
             }
         }
+    }
+    // Static parts belong to a block state, even in terrain-only input with
+    // no entity records. Do not pack every wood, dye and statue into a
+    // selection that only needs a single chest.
+    if fresh && let Some(table) = bundle["renderers"]["blocks"].as_object_mut() {
+        table.retain(|name, _| names.binary_search(name).is_ok());
     }
     // The offline preparer keeps registrations only for entities present
     // in the selected region. Match it so unused renderer skins do not move UVs.
@@ -407,6 +413,30 @@ mod tests {
                 "{name} atlas image differs"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_pack_keeps_block_parts_without_entities() -> Result<()> {
+        let mut doc = json!({
+            "palette":[{"name":"minecraft:conduit"}], "atlas":{}, "blockEntities":[],
+            "bundle":crate::resources::builtin()?,
+            "blockInfo":{"minecraft:water":{"fluid":{"overlayTexture":"block/water_overlay"}}}
+        });
+        let refs = merge(
+            &mut doc,
+            &Sources::default(),
+            &AtomicU64::new(0),
+            &mut Cache::default(),
+        )?;
+        assert_eq!(
+            refs,
+            BTreeSet::from([
+                "minecraft:entity/conduit/base".to_string(),
+                "minecraft:block/water_overlay".to_string(),
+            ])
+        );
+        assert_eq!(doc["bundle"]["models"].as_object().unwrap().len(), 1);
         Ok(())
     }
 

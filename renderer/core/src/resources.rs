@@ -14,15 +14,15 @@ const BIOMES: &str = include_str!("../../data/biomes.json");
 const GRASS: &str = "assets/minecraft/textures/colormap/grass.png";
 const FOLIAGE: &str = "assets/minecraft/textures/colormap/foliage.png";
 
-fn builtin() -> Result<Value> {
-    let mut bundle = json!({"models":{},"blockstates":{},"renderers":{"entities":{},"blockEntities":{}},"textureAnimations":{}});
+pub(crate) fn builtin() -> Result<Value> {
+    let mut bundle = json!({"models":{},"blockstates":{},"renderers":{"entities":{},"blockEntities":{},"blocks":{}},"textureAnimations":{}});
     for &(path, body) in DEFAULTS {
         let (ns, path) = path
             .split_once('/')
             .context("expected namespaced default")?;
         let value: Value = serde_json::from_str(body)?;
         if path == "violet_map/renderers" {
-            for k in ["entities", "blockEntities"] {
+            for k in ["entities", "blockEntities", "blocks"] {
                 if let Some(entries) = value[k].as_object() {
                     bundle["renderers"][k]
                         .as_object_mut()
@@ -35,6 +35,34 @@ fn builtin() -> Result<Value> {
         }
     }
     Ok(bundle)
+}
+
+// The native path prepares a new bundle for each selection and palette
+// extension. Copy only referenced static parts before applying pack overlays.
+fn palette_bundle(builtin: &Value, palette: &Value) -> Value {
+    let mut selected = json!({
+        "blockstates":{}, "models":{}, "textureAnimations":{},
+        "renderers":{"blocks":{}, "blockEntities":{}, "entities":{}}
+    });
+    let regs = &builtin["renderers"]["blocks"];
+    for state in palette.as_array().into_iter().flatten() {
+        let Some(name) = state["name"].as_str() else {
+            continue;
+        };
+        let Some(parts) = regs[name].as_array() else {
+            continue;
+        };
+        if !selected["renderers"]["blocks"][name].is_null() {
+            continue;
+        }
+        selected["renderers"]["blocks"][name] = regs[name].clone();
+        for id in parts.iter().filter_map(|part| part["model"].as_str()) {
+            if selected["models"][id].is_null() {
+                selected["models"][id] = builtin["models"][id].clone();
+            }
+        }
+    }
+    selected
 }
 
 // Only '*' is special in the project's ordered override patterns.
@@ -219,7 +247,7 @@ impl Cache {
         doc["dataVersion"] = self.version["id"].clone();
         doc["clientDataVersion"] = self.version["world_version"].clone();
         registry(doc)?;
-        doc["bundle"] = self.builtin.clone();
+        doc["bundle"] = palette_bundle(&self.builtin, &doc["palette"]);
         doc["atlas"] = json!({});
         doc["textureHasAlpha"] = json!({});
         let defs = &self.defs;
@@ -270,6 +298,18 @@ impl Cache {
 mod tests {
     use super::*;
     #[test]
+    fn palette_selects_static_skins_without_any_object_records() {
+        let bundle = palette_bundle(
+            &builtin().unwrap(),
+            &json!([{"name":"minecraft:air"}, {"name":"minecraft:chest"}]),
+        );
+        assert_eq!(bundle["renderers"]["blocks"].as_object().unwrap().len(), 1);
+        assert_eq!(bundle["models"].as_object().unwrap().len(), 3);
+        assert!(bundle["models"]["minecraft:violet_map/block_entity/chest"]["quads"].is_array());
+        assert!(bundle["models"]["minecraft:violet_map/block_entity/conduit"].is_null());
+    }
+
+    #[test]
     fn override_order_and_defaults() {
         assert!(matches("mod:*wood*_door", "mod:lightwood_x_door"));
         assert!(!matches("mod:*wood*_door", "mod:door_wood"));
@@ -286,6 +326,6 @@ mod tests {
         d["palette"][0]["properties"]["waterlogged"] = json!("true");
         registry(&mut d).unwrap();
         assert!(d["blockInfo"]["minecraft:water"]["fluid"].is_object());
-        assert!(builtin().unwrap()["renderers"]["blockEntities"]["minecraft:chest"].is_object());
+        assert!(builtin().unwrap()["renderers"]["blocks"]["minecraft:chest"].is_array());
     }
 }

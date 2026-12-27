@@ -226,21 +226,6 @@ pub(crate) fn resolve_objects(
             let Some(model) = rule.get("model").as_str().filter(|s| !s.is_empty()) else {
                 continue;
             };
-            // 26.3 packs draw signs as ordinary block models. Overlaying the
-            // old wooden board also samples a now-absent entity texture.
-            // Detect geometry, not the save version: older packs only supply
-            // particle sprites, and custom entity registrations still apply.
-            if (model.starts_with("minecraft:violet_map/block_entity/sign_")
-                || model.starts_with("minecraft:violet_map/block_entity/hanging_sign_"))
-                && state.is_some_and(|s| {
-                    let missing = ids.get("__missing__").copied();
-                    s.variants
-                        .iter()
-                        .any(|v| v.quads.iter().any(|q| Some(q.texture) != missing))
-                })
-            {
-                continue;
-            }
             let yaw = if is_block {
                 None
             } else {
@@ -269,52 +254,6 @@ pub(crate) fn resolve_objects(
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn sign_boards_are_drawn_once_with_both_pack_layouts() {
-        use crate::{atlas::Atlas, light::Lighting};
-        let mut doc = json!({
-            "origin":[0,0,0], "size":[16,16,16],
-            "camera":{"eye":[1,1,1], "target":[0,0,0]},
-            "biomes":[{"grass":[1,1,1],"foliage":[1,1,1],"water":[1,1,1]}],
-            "palette":[{"name":"minecraft:air"},{"name":"minecraft:birch_sign","properties":{"rotation":"4"}}],
-            "blockEntities":[{"id":"minecraft:sign","position":[0,0,0]}],
-            "atlas":{
-                "__missing__":{"u0":0,"v0":0,"u1":0.5,"v1":1},
-                "minecraft:block/birch_sign":{"u0":0.5,"v0":0,"u1":1,"v1":1}
-            },
-            "bundle":{
-                "blockstates":{"minecraft:birch_sign":{"variants":{"rotation=4":{"model":"test:board"}}}},
-                "models":{"test:board":{"textures":{"particle":"minecraft:block/birch_planks"}}}
-            }
-        });
-        doc["bundle"]["renderers"] = serde_json::from_str(include_str!(
-            "../../data/assets/minecraft/violet_map/renderers.json"
-        ))
-        .unwrap();
-        let mut cells = vec![0; 4096 * 4];
-        cells[0] = 1;
-        let build = |doc: &Value| {
-            let atlas = Atlas {
-                width: 2,
-                height: 1,
-                pixels: vec![255; 8],
-                table: vec![],
-            };
-            Scene::build(doc, &cells, atlas, Lighting::Stored).unwrap()
-        };
-        assert_eq!(build(&doc).instances.len(), 1);
-        doc["bundle"]["models"]["test:board"]["elements"] = json!([{
-            "from":[0,8,7],"to":[16,16,9],
-            "faces":{"south":{"texture":"minecraft:block/birch_sign"}}
-        }]);
-        let scene = build(&doc);
-        assert_eq!(scene.states[1].variants[0].quads[0].texture, 1);
-        assert!(scene.instances.is_empty());
-        doc["bundle"]["renderers"]["blockEntities"]["minecraft:sign"]["model"] =
-            json!("test:overlay");
-        assert_eq!(build(&doc).instances.len(), 1);
-    }
 
     #[test]
     fn first_variant_overrides_only_its_fields() {
