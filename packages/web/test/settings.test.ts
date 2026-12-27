@@ -12,6 +12,45 @@ function memory(initial: string) {
   };
 }
 
+test('mobile defaults ignore old desktop values and URL overrides leave both saved profiles intact', () => {
+  const storage = memory(
+    JSON.stringify({ world: 'old', viewDistance: 8, lodDistance: 12, schedulerPreset: 'medium', alwaysFast: true }),
+  );
+  const mobile = createSettingsStore('', storage, true);
+  const first = mobile.state.peek();
+  assert.deepEqual(
+    [
+      first.viewDistance,
+      first.lodDistance,
+      first.schedulerPreset,
+      first.frameRate,
+      first.idleThrottle,
+      first.renderScale,
+    ],
+    [4, 8, 'low', '30', true, 'auto'],
+  );
+  assert.equal(first.alwaysFast, true);
+  mobile.update({ viewDistance: 5, renderScale: '0.75', frameRate: '60' });
+  mobile.persist(true);
+  const desktop = createSettingsStore('', storage);
+  assert.equal(desktop.state.peek().viewDistance, 8);
+  assert.equal(desktop.state.peek().frameRate, 'native');
+  assert.equal(desktop.state.peek().idleThrottle, false);
+  desktop.update({ viewDistance: 11, world: 'new' });
+  desktop.persist(true);
+  const shared = createSettingsStore('?viewDistance=7&renderScale=1.25&frameRate=bad', storage, true);
+  assert.equal(shared.state.peek().viewDistance, 7);
+  assert.equal(shared.state.peek().renderScale, '1.25');
+  assert.equal(shared.state.peek().frameRate, '30');
+  shared.persist(true);
+  const saved = createSettingsStore('', storage, true).state.peek();
+  assert.equal(saved.world, 'new');
+  assert.equal(saved.viewDistance, 5);
+  assert.equal(saved.renderScale, '0.75');
+  assert.equal(saved.frameRate, '60');
+  assert.equal(createSettingsStore('', storage).state.peek().viewDistance, 11);
+});
+
 test('settings tolerate malformed storage and clamp invalid numeric and enum state', () => {
   for (const raw of ['null', '[]', '42', '{bad']) {
     const store = createSettingsStore(

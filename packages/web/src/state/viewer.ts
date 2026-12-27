@@ -32,6 +32,7 @@ export function setTouchKey(code: string, down: boolean) {
 export const settings = createSettingsStore(
   typeof location === 'undefined' ? '' : location.search,
   browserStorage('localStorage'),
+  mobileViewer,
 );
 export const worlds = signal<WorldInfo[]>([]);
 export const worldsLoading = signal(false);
@@ -39,6 +40,8 @@ export const worldsLoaded = signal(false);
 export const worldsError = signal<string | null>(null);
 export const viewerReady = signal(false);
 export const viewerError = signal<string | null>(null);
+export const frameStats = signal<ViewerDiagnosticSnapshot['frames']['active'] | null>(null);
+export const idleFrames = signal(false);
 export const stats = signal<ViewerStatsPayload>({
   ...EMPTY_CHUNK_SCHEDULER_STATS,
   pos: [0, 0, 0],
@@ -72,6 +75,12 @@ export const activeOverlayMap = computed(() =>
     ? settings.state.value.overlayMapId
     : overlayMaps.value[0],
 );
+
+const reportFrames: NonNullable<ViewerOptions['onFrameStats']> = (next) => {
+  idleFrames.value = next.idle;
+  frameStats.value = next.idle ? next.resting : next.active;
+};
+
 const viewerCallbacks: Pick<ViewerOptions, 'onStats' | 'onOverlayStatus' | 'onDiagnosticSnapshotProvider'> = {
   onStats: (next) => {
     stats.value = next;
@@ -87,6 +96,12 @@ const viewerCallbacks: Pick<ViewerOptions, 'onStats' | 'onOverlayStatus' | 'onDi
 export const viewerOptions = computed<ViewerOptions>(() => ({
   ...settings.state.value,
   ...viewerCallbacks,
+  onFrameStats:
+    !diagnosticCollapsed.value &&
+    (settings.state.value.diagnosticDetail === 'detailed' ||
+      (mobileViewer && settings.state.value.diagnosticDetail !== 'off'))
+      ? reportFrames
+      : undefined,
   overlayMapId: activeOverlayMap.value,
   cameraTarget: cameraTarget.value,
 }));

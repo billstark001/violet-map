@@ -48,6 +48,10 @@ export class TopMapRuntime {
 
   private readonly scheduler: TopMapScheduler;
 
+  get loading() {
+    return this.manifestAbort !== null || this.tileRequests.size > 0;
+  }
+
   constructor(
     private readonly display: TopMapDisplay,
     residentLimit: number,
