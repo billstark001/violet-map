@@ -103,8 +103,14 @@ Install optional peers alongside `@violet-map/cli`. Use the CLI's release line f
 | `profile-mca` | `@violet-renderer/wasm` |
 | `bake-topmap` | `@violet-renderer/wasm`, `@violet-map/resources`, `@violet-map/storage` |
 | `world sync` | `@violet-map/storage` |
-| [`world publish`](world-storage.md) | `@violet-map/server`, `@violet-map/resources`, `@violet-map/storage` |
-| Explicit database administration and local resource management | `@violet-map/server` |
+| [`world publish`](world-storage.md), explicit database administration and local resource management | `@violet-map/server` |
+
+For a standalone publisher, install the CLI and server in the same project. The server brings in the resources and storage packages. This command runs locally and does not require starting an API process.
+
+```sh
+npm install @violet-map/cli@0.5.0 @violet-map/server@0.5.0
+npx violet-map world publish --from /saves/village --world village --server-config publisher.yaml
+```
 
 Asset directories resolve from explicit `--assets-dir`, then `ASSETS_DIRS`, then `assets` under the invocation directory. Shared biome/dimension/block defaults are packaged in core; no CLI command searches server source directories.
 

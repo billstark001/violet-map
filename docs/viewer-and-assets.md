@@ -90,6 +90,7 @@ Only registered entities are rendered. There are deliberately no built-in legacy
 ## Limits
 
 - Rendering targets modern (1.18+) `sections` / `block_states` chunk layouts.
+- When a section stores a biome sample for every block, terrain export keeps the central sample of each 4×4×4 cell. Small biome boundaries can look different on the map.
 - Biome tinting is sampled per block; radius blending is not implemented.
 - Fluid surfaces approximate vanilla flow.
 
