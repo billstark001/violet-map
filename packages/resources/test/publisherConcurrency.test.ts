@@ -218,7 +218,8 @@ test('public HTTP verification waits for work capacity, cancels queued reads and
       started.resolve();
       await release.promise;
     }
-    return new Response(fetches === 3 ? new Uint8Array(4) : payload, {
+    if (fetches === 2) return new Response(null, { status: 503 });
+    return new Response(fetches === 4 ? new Uint8Array(4) : payload, {
       headers: {
         'cache-control': 'public, max-age=31536000, immutable',
         'access-control-allow-origin': '*',
@@ -237,8 +238,9 @@ test('public HTTP verification waits for work capacity, cancels queued reads and
   assert.equal(fetches, 1);
   release.resolve();
   await Promise.all([first, surviving]);
-  assert.equal(fetches, 2);
+  assert.equal(fetches, 3);
   await assert.rejects(target.verify(ref), { code: 'RESOURCE_INTEGRITY_FAILED' });
+  assert.equal(target.metrics.verifyGet, 4, 'the transient retry is counted, the canceled queue entry is not');
   assert.equal(work.bytes, 0);
   assert.equal(work.queuedTasks, 0);
 });

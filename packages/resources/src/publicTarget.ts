@@ -70,9 +70,14 @@ export class PublicTarget {
       try {
         for (const origin of this.origins.length ? this.origins : ['*']) {
           signal.throwIfAborted();
-          this.metrics.verifyGet++;
           await verifyPublicArtifact(ref, this.url(this.key(ref)), {
             origin: origin === '*' ? 'https://violet-resource-verification.invalid' : origin,
+            onAttempt: () => {
+              // Drain an already-started anonymous GET, but never start a
+              // retry after the publication was canceled.
+              signal.throwIfAborted();
+              this.metrics.verifyGet++;
+            },
           });
         }
       } finally {
