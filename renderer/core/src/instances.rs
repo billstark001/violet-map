@@ -109,11 +109,30 @@ impl<'a> Rule<'a> {
     }
 }
 
+// Read triples in place. Never pad truncated arrays or ignore a fourth axis.
+fn triple<T>(value: &Value, number: impl Fn(&Value) -> Option<T>) -> Option<[T; 3]> {
+    let [x, y, z] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    Some([number(x)?, number(y)?, number(z)?])
+}
+
+fn position_component(value: &Value) -> Option<f32> {
+    // Match serde's direct integer conversions, even outside f64's exact range.
+    if let Some(n) = value.as_i64() {
+        Some(n as f32)
+    } else if let Some(n) = value.as_u64() {
+        Some(n as f32)
+    } else {
+        value.as_f64().map(|n| n as f32)
+    }
+}
+
 fn vector(value: &Value, default: [f64; 3]) -> Result<[f64; 3]> {
     if value.is_null() {
         return Ok(default);
     }
-    let v: [f64; 3] = serde_json::from_value(value.clone())?;
+    let v = triple(value, Value::as_f64).context("expected three numeric transform components")?;
     ensure!(
         v.iter().all(|n| n.is_finite()),
         "non-finite instance transform"
@@ -198,7 +217,7 @@ pub(crate) fn resolve_objects(
             if base["model"].as_str().is_none_or(str::is_empty) {
                 continue;
             }
-            let position: [f32; 3] = serde_json::from_value(object["position"].clone())
+            let position = triple(&object["position"], position_component)
                 .with_context(|| format!("invalid {kind}[{i}] position"))?;
             ensure!(
                 position.iter().all(|v| v.is_finite()),
@@ -254,6 +273,29 @@ pub(crate) fn resolve_objects(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn borrowed_vectors_match_json_decoding() {
+        for value in [
+            json!([1.25, -5, 0.0]),
+            json!([u64::MAX, i64::MIN, 9007199791611905_u64]),
+            json!([12, 0, 1e70]),
+            json!([2, 3]),
+            json!([2, 3, 4, 5]),
+            json!([2, "3", 4]),
+            json!([false, 3, 4]),
+            Value::Null,
+        ] {
+            assert_eq!(
+                triple(&value, position_component),
+                serde_json::from_value::<[f32; 3]>(value.clone()).ok()
+            );
+            assert_eq!(
+                triple(&value, Value::as_f64),
+                serde_json::from_value::<[f64; 3]>(value).ok()
+            );
+        }
+    }
 
     #[test]
     fn first_variant_overrides_only_its_fields() {

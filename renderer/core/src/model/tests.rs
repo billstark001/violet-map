@@ -339,3 +339,19 @@ fn particle_only_chest_has_a_rotated_latch_and_banner_uses_dye_color() {
     assert!(red[0].quads.iter().any(|q| q.color[0] > q.color[1]));
     assert!(red[0].quads.iter().any(|q| q.color == [255; 3]));
 }
+
+#[test]
+fn conduit_frame_visits_each_ring_position_once_in_xyz_order() {
+    let mut expected = Vec::new();
+    for x in -2i32..=2 {
+        for y in -2i32..=2 {
+            for z in -2i32..=2 {
+                if [x, y, z].contains(&0) && [x.abs(), y.abs(), z.abs()].contains(&2) {
+                    expected.push([x - 17, y + 2, z + 15]);
+                }
+            }
+        }
+    }
+    assert_eq!(expected.len(), 42);
+    assert!(Conduit::frame([-17, 2, 15]).eq(expected));
+}

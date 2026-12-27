@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn height_candidates_preserve_stable_order() {
+    for guess in 0usize..=32 {
+        for words in 0..=65 {
+            let mut reference: Vec<usize> = (1..=16)
+                .filter(|width| 256usize.div_ceil(64 / width) == words)
+                .collect();
+            reference.sort_by_key(|width| width.abs_diff(guess));
+            assert!(height_widths(guess, words).eq(reference));
+        }
+    }
+}
+
+#[test]
 fn packed_indices_and_light_use_java_order() {
     let indices = unpack::<14>(&[(13 << 55) | 3 | (15 << 60), 22 | (11 << 5)], 5);
     assert_eq!(
@@ -107,14 +120,14 @@ fn reject_bad_selection_before_reading_files() {
 }
 
 #[test]
-#[ignore = "requires VIOLET_MCA_TEST_SAVE and the matching local TypeScript fixture"]
+#[ignore = "requires VIOLET_MCA_TEST_SAVE and a matching TypeScript or --prepare fixture"]
 fn compare_local_fixture() -> Result<()> {
     let save = std::env::var("VIOLET_MCA_TEST_SAVE")?;
     let path = std::env::var("VIOLET_MCA_TEST_FIXTURE")
         .unwrap_or_else(|_| "../results/fixtures/real".into());
     let dir = Path::new(&path);
-    let expected: Value = serde_json::from_slice(&std::fs::read(dir.join("scene.json"))?)?;
-    let (doc, cells) = read(
+    let mut expected: Value = serde_json::from_slice(&std::fs::read(dir.join("scene.json"))?)?;
+    let (mut doc, cells) = read(
         Path::new(&save),
         serde_json::from_value(expected["origin"].clone())?,
         serde_json::from_value(expected["size"].clone())?,
@@ -126,6 +139,15 @@ fn compare_local_fixture() -> Result<()> {
         None,
         "first differing cell byte"
     );
+    // Raw compact palettes omit default properties. Prepared snapshots and
+    // streamed columns expand them when binding the client registry.
+    if doc["worldDataVersion"].as_i64().is_some_and(|v| v >= 5023) {
+        for source in [&mut doc, &mut expected] {
+            for state in source["palette"].as_array_mut().unwrap() {
+                crate::resources::fill_defaults(state)?;
+            }
+        }
+    }
     // Pass both sides through the same JSON parser before comparing positions.
     let serialized: Value = serde_json::from_slice(&serde_json::to_vec(&doc)?)?;
     for (field, value) in serialized.as_object().unwrap() {
@@ -135,7 +157,7 @@ fn compare_local_fixture() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires VIOLET_MCA_TEST_SAVE and matching local TypeScript fixture"]
+#[ignore = "requires VIOLET_MCA_TEST_SAVE and a matching TypeScript or --prepare fixture"]
 fn stream_matches_fixture_interior_and_halos() -> Result<()> {
     let save = std::path::PathBuf::from(std::env::var("VIOLET_MCA_TEST_SAVE")?);
     let modern = save.join("dimensions/minecraft/overworld");

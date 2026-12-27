@@ -14,7 +14,8 @@ violet-gpu = { path = "gpu" }
 violet-design = { path = "design" }
 wasm-bindgen = "=0.2.131"
 js-sys = "0.3"
-anyhow = "1"
+# Browser modules use error chains, but cannot capture std backtraces.
+anyhow = { version = "1", default-features = false }
 base64 = "0.22"
 bytemuck = { version = "1", features = ["derive"] }
 flate2 = "1"

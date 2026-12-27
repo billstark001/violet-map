@@ -22,13 +22,15 @@ impl Conduit {
 
     /// The union of three perpendicular 5×5 rings contains 42 positions.
     pub(crate) fn frame([x, y, z]: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
-        (-2i32..=2).flat_map(move |i| {
-            (-2i32..=2).flat_map(move |j| {
-                (-2i32..=2).filter_map(move |k| {
-                    ((i == 0 || j == 0 || k == 0) && i.abs().max(j.abs()).max(k.abs()) == 2)
-                        .then_some([x + i, y + j, z + k])
-                })
-            })
+        (0i32..125).filter_map(move |index| {
+            let i = index / 25 - 2;
+            let j = index / 5 % 5 - 2;
+            let k = index % 5 - 2;
+            ((i == 0 || j == 0 || k == 0) && i.abs().max(j.abs()).max(k.abs()) == 2).then_some([
+                x + i,
+                y + j,
+                z + k,
+            ])
         })
     }
 
@@ -82,7 +84,11 @@ impl Baker<'_> {
             })
         };
         Some(Box::new(Conduit {
-            materials: serde_json::from_value(frame["materials"].clone()).ok()?,
+            materials: frame["materials"]
+                .as_array()?
+                .iter()
+                .map(|v| v.as_str().map(str::to_owned))
+                .collect::<Option<_>>()?,
             active,
             hunting,
             closed: pose(active)?,
