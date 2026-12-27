@@ -78,6 +78,41 @@ fn tower_matches_browser_lod() {
 }
 
 #[test]
+fn dark_section_can_have_a_sunlit_top_at_the_section_boundary() -> anyhow::Result<()> {
+    use crate::{
+        mca::{Column, Section, air},
+        stream::Stream,
+    };
+    let init = json!({"blockInfo":{"minecraft:stone":{"occludes":true, "filter":15}}});
+    let mut stream = Stream::new(init.clone(), &[], &[])?;
+    let mut palette = Palette::new(&init);
+    let mut col = Column::default();
+    col.sections.insert(
+        -1,
+        Section {
+            states: vec![json!({"name":"minecraft:stone","properties":{}})],
+            sky: vec![0; 2048],
+            ..Default::default()
+        },
+    );
+    col.sections.insert(
+        0,
+        Section {
+            states: vec![air()],
+            sky: vec![255; 2048],
+            ..Default::default()
+        },
+    );
+    stream.put_column("0,0", 0, 0, true, col, false)?;
+    let scene = stream.prepare("0,0")?.unwrap();
+    assert!(!scene.section_has_sky(-1));
+    let ground = mesh(scene, 0, 0, 16, true, &mut palette).unwrap();
+    assert_eq!(ground.max[1], 0.);
+    assert_eq!(&ground.lights[..2], &[255, 0]);
+    Ok(())
+}
+
+#[test]
 fn partial_heights_neighbor_clipping_and_negative_y() {
     let mut scene = world();
     scene.origin = [-16, -16, -16];

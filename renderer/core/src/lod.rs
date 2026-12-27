@@ -137,10 +137,20 @@ pub fn mesh(
     let mut faces = Faces::new();
     for section_y in rows.clone().step_by(16) {
         let sy = section_y >> 4;
-        if !scene.section_nonempty(sy) || (has_sky && !scene.section_has_sky(sy)) {
+        if !scene.section_nonempty(sy) {
             continue;
         }
-        for y in section_y..section_y + 16 {
+        // SkyLight is zero inside a solid roof. Its top face can still
+        // sample daylight in the next section, even if this one is dark.
+        let start = if has_sky && !scene.section_has_sky(sy) {
+            if !scene.section_has_sky(sy + 1) {
+                continue;
+            }
+            section_y + 15
+        } else {
+            section_y
+        };
+        for y in start..section_y + 16 {
             let plane = ((y - rows.start) as usize + 1) * PLANE;
             for &tile in &tiles {
                 for z in tile.z0..tile.z1 {
