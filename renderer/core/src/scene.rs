@@ -227,8 +227,7 @@ pub struct Cell {
     pub light: u8,
 }
 
-/// CardinalLighting profiles are selected by the dimension, independently
-/// of the presence of sky light (both the Nether and the End lack it).
+/// The dimension selects cardinal shading separately from sky lighting.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum CardinalLighting {

@@ -14,7 +14,11 @@ use light::{DELTA, Point, Shading};
 use output::{Greedy, Surface, normalize_uv};
 
 fn constant_tint(quad: &Quad) -> [f32; 3] {
-    quad.color.map(|v| f32::from(v) / 255.)
+    if quad.color == [255; 3] {
+        [1.; 3]
+    } else {
+        quad.color.map(|v| f32::from(v) / 255.)
+    }
 }
 
 const HALO: usize = 18 * 18 * 18;
@@ -46,7 +50,7 @@ fn choose(variants: &[Variant], p: [i32; 3]) -> usize {
 struct Entry<'a> {
     id: usize,
     state: &'a State,
-    solid: bool,
+    base_light: Point,
     cubes: Vec<Option<[u8; 6]>>,
 }
 
@@ -77,7 +81,7 @@ impl<'a> Entry<'a> {
         Self {
             id,
             state,
-            solid,
+            base_light: Point::base(state, solid),
             cubes,
         }
     }
@@ -109,11 +113,11 @@ impl<'a> Neighborhood<'a> {
                     }
                     let key = remap[id];
                     cells.push(key);
-                    points.push(Point::new(
-                        &scene.states[id],
-                        palette[key as usize].solid,
-                        scene.light(p),
-                    ));
+                    let mut point = palette[key as usize].base_light;
+                    let [sky, block] = scene.light(p);
+                    point.sky = point.sky.max(sky);
+                    point.block = point.block.max(block);
+                    points.push(point);
                 }
             }
         }
@@ -168,7 +172,7 @@ impl<'a> Neighborhood<'a> {
         if let Some(fluid) = &state.fluid {
             self.emit_fluid(out, cell, local, world, fluid);
         }
-        let full = entry.solid && state.fluid.is_none();
+        let full = entry.base_light.solid && state.fluid.is_none();
         if full
             && DELTA
                 .iter()

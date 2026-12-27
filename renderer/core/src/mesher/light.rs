@@ -32,18 +32,15 @@ pub(super) struct Point {
 }
 
 impl Point {
-    pub(super) fn new(state: &State, solid: bool, [sky, block]: [u8; 2]) -> Self {
+    /// Per-palette lower bounds. Only the two light nibbles vary per cell.
+    pub(super) fn base(state: &State, solid: bool) -> Self {
         let info = state.lighting;
         Self {
             solid,
             blocked: !info.light_permeable,
             shade: info.shade,
-            sky: if info.emissive { 15 } else { sky },
-            block: if info.emissive {
-                15
-            } else {
-                block.max(state.emit)
-            },
+            sky: if info.emissive { 15 } else { 0 },
+            block: if info.emissive { 15 } else { state.emit },
         }
     }
 }

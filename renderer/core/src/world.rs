@@ -40,7 +40,29 @@ impl Scene {
         std::array::from_fn(|i| self.origin[i] + 16 * offsets[i] as i32)
     }
     pub fn mesh(&self, id: usize) -> SectionMesh {
-        crate::mesher::mesh(self, self.origin_of(id))
+        let origin = self.origin_of(id);
+        // Dense snapshots have no section occupancy flags. Avoid constructing
+        // the 18³ light neighborhood for air above terrain. Editable cells
+        // and independent instances are checked on every rebuild.
+        let [width, _, depth] = self.size;
+        let first = self.index(origin).unwrap();
+        let empty = (0..16).all(|y| {
+            (0..16).all(|z| {
+                let offset = first + (y * depth + z) * width;
+                self.cells[offset..offset + 16].iter().all(|c| c.state == 0)
+            })
+        });
+        if empty
+            && !self.instances.iter().any(|instance| {
+                (0..3).all(|i| (0.0..16.0).contains(&(instance.position[i] - origin[i] as f32)))
+            })
+        {
+            return SectionMesh {
+                visibility: crate::mesher::VISIBILITY_ALL,
+                ..Default::default()
+            };
+        }
+        crate::mesher::mesh(self, origin)
     }
 
     pub fn blocks(&self) -> usize {
@@ -162,6 +184,27 @@ impl Scene {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dense_empty_section_keeps_instances_and_detects_new_cells() {
+        let mut world = crate::sample::world();
+        for cell in &mut world.cells {
+            cell.state = 0;
+        }
+        let mesh = world.mesh(0);
+        assert_eq!(mesh.visibility, crate::mesher::VISIBILITY_ALL);
+        assert_eq!(mesh.opaque.index_count(), 0);
+        world.instances.push(crate::scene::Instance {
+            position: [2., 4., 8.],
+            layer: crate::scene::Layer::Opaque,
+            quads: world.states[1].variants[0].quads.clone(),
+            block: None,
+        });
+        assert_eq!(world.mesh(0).opaque.index_count(), 36);
+        assert_eq!(world.mesh(1).opaque.index_count(), 0);
+        let index = world.index([15, 31, 15]).unwrap();
+        world.cells[index].state = 1;
+        assert_eq!(world.mesh(1).opaque.index_count(), 36);
+    }
 
     #[test]
     fn sample_mesh_geometry_visibility_and_vertex_brightness() {
