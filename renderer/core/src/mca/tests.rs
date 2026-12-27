@@ -172,7 +172,7 @@ fn stream_matches_fixture_interior_and_halos() -> Result<()> {
                 .map(|c| c.decode())
                 .transpose()?
                 .unwrap_or_default();
-            stream.put(&key, cx, cz, true, &raw, &side)?;
+            stream.put(&key, [cx, cz], true, Default::default(), &raw, &side)?;
             keys.push((key, cx, cz));
         }
     }

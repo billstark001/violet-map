@@ -46,7 +46,14 @@ fn raw_gzip_zlib_and_optional_sidecar() -> Result<()> {
     zlib.write_all(raw)?;
     let mut stream = Stream::new(init(), &[], &[])?;
     for payload in [raw.to_vec(), gz.finish()?, zlib.finish()?] {
-        let report = stream.put(CENTER, -1, 0, true, &payload, b"invalid")?;
+        let report = stream.put(
+            CENTER,
+            [-1, 0],
+            true,
+            CardinalLighting::Default,
+            &payload,
+            b"invalid",
+        )?;
         assert_eq!(report["surfaceY"], 0);
         assert_eq!(report["biome"], "minecraft:plains");
         assert_eq!(stream.len(), 1);
@@ -59,10 +66,28 @@ fn raw_gzip_zlib_and_optional_sidecar() -> Result<()> {
     }
     assert!(
         stream
-            .put(CENTER, -1, 0, true, &raw[..raw.len() - 1], &[])
+            .put(
+                CENTER,
+                [-1, 0],
+                true,
+                CardinalLighting::Default,
+                &raw[..raw.len() - 1],
+                &[]
+            )
             .is_err()
     );
-    assert!(stream.put(CENTER, -1, 0, true, b"\x0a\0\0\0", &[]).is_err());
+    assert!(
+        stream
+            .put(
+                CENTER,
+                [-1, 0],
+                true,
+                CardinalLighting::Default,
+                b"\x0a\0\0\0",
+                &[]
+            )
+            .is_err()
+    );
     assert_eq!(stream.prepare(CENTER)?.unwrap().block([-16, -16, 0]), 1);
     Ok(())
 }
@@ -148,9 +173,10 @@ fn biome_sampling_and_channel_separation() -> Result<()> {
 fn outside_models_keep_scalar_nbt_and_use_current_atlas() -> Result<()> {
     let mut stream = Stream::new(init(), &[], &[])?;
     let bytes=b"\x0a\0\0\x09\0\x08sections\x0a\0\0\0\x01\x01\0\x01Y\0\0\x09\0\x0eblock_entities\x0a\0\0\0\x01\x08\0\x02id\0\x0btest:marker\x03\0\x01x\xff\xff\xff\xff\x03\0\x01y\0\0\0\x20\x03\0\x01z\0\0\0\0\x01\0\x04kind\x02\0\0";
-    stream.put(CENTER, -1, 0, false, bytes, &[])?;
+    stream.put(CENTER, [-1, 0], false, CardinalLighting::Nether, bytes, &[])?;
     assert_eq!(stream.bounds(CENTER), Some((-1, 0, 0, 2, false)));
     let scene = stream.prepare(CENTER)?.unwrap();
+    assert_eq!(scene.cardinal, CardinalLighting::Nether);
     assert!(!scene.section_nonempty(0));
     assert!(scene.section_nonempty(2));
     assert_eq!(scene.instances.len(), 1);

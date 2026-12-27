@@ -10,7 +10,7 @@ use crate::{
     light::Lighting,
     mca::{self, Column, bits, nibble, unpack},
     model::{self, Baker},
-    scene::{Biome, Cell, Instance, Scene, State},
+    scene::{Biome, CardinalLighting, Cell, Instance, Scene, State},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -60,6 +60,7 @@ impl Scene {
 }
 
 struct Loaded {
+    cardinal: CardinalLighting,
     cx: i32,
     cz: i32,
     sky: bool,
@@ -99,6 +100,7 @@ impl Stream {
         let mut baker = Baker::new(&bundle, &ids);
         let air = State::parse(&mca::air(), &info, &ids, &textures, &mut baker, true)?;
         let scene = Scene {
+            cardinal: CardinalLighting::default(),
             origin: [0; 3],
             size: [0; 3],
             cells: Vec::new(),
@@ -182,9 +184,9 @@ impl Stream {
     pub fn put(
         &mut self,
         key: &str,
-        cx: i32,
-        cz: i32,
+        [cx, cz]: [i32; 2],
         sky: bool,
+        cardinal: CardinalLighting,
         chunk: &[u8],
         entities: &[u8],
     ) -> Result<Value> {
@@ -196,6 +198,7 @@ impl Stream {
             col.entities.extend(sidecar.entities);
         }
         let mut report = self.put_column(key, cx, cz, sky, col, false)?;
+        self.columns.get_mut(key).unwrap().cardinal = cardinal;
         // Retain the old worker's conservative accounting for the scheduler.
         report["estimatedColumnBytes"] = json!(
             report["estimatedColumnBytes"].as_u64().unwrap()
@@ -383,6 +386,7 @@ impl Stream {
             "surfaceY":surface,"biome":self.biome_names[biome as usize],
             "estimatedColumnBytes":h*256*std::mem::size_of::<Cell>()+2048});
         let loaded = Loaded {
+            cardinal: CardinalLighting::default(),
             cx,
             cz,
             sky,
@@ -439,6 +443,7 @@ impl Stream {
         let center = self.columns.get_mut(key).unwrap();
         scene.instances = std::mem::take(&mut center.instances);
         scene.stream_sections = Some(center.sections);
+        scene.cardinal = center.cardinal;
         self.active = Some(key.to_owned());
         Ok(Some(scene))
     }

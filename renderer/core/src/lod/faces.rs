@@ -1,6 +1,7 @@
 //! Deterministic direction → XZ plane → height order, matching the two
 //! insertion-ordered maps in the browser LOD accumulator.
 use super::Mesh;
+use crate::scene::CardinalLighting;
 
 #[derive(Clone, Copy)]
 pub(super) enum Dir {
@@ -101,7 +102,7 @@ impl Faces {
         }
     }
 
-    pub fn finish(self) -> Option<Mesh> {
+    pub fn finish(self, cardinal: CardinalLighting) -> Option<Mesh> {
         if self.count == 0 {
             return None;
         }
@@ -119,7 +120,7 @@ impl Faces {
         {
             for plane in planes {
                 for face in plane.faces {
-                    mesh.quad(dir, plane.tile, face);
+                    mesh.quad(dir, plane.tile, face, cardinal);
                 }
             }
         }
@@ -137,32 +138,18 @@ fn pack16(v: f64) -> u16 {
 }
 
 impl Mesh {
-    fn quad(&mut self, dir: Dir, tile: Tile, face: Bucket) {
+    fn quad(&mut self, dir: Dir, tile: Tile, face: Bucket, cardinal: CardinalLighting) {
         let [x0, x1, z0, z1] = [tile.x0, tile.x1, tile.z0, tile.z1].map(|v| v as f32);
         let [y0, y1] = face.y;
-        let (corners, shade) = match dir {
-            Up => ([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 1.),
-            Down => (
-                [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]],
-                0.5,
-            ),
-            North => (
-                [[x1, y1, z0], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0]],
-                0.8,
-            ),
-            South => (
-                [[x0, y1, z1], [x1, y1, z1], [x1, y0, z1], [x0, y0, z1]],
-                0.8,
-            ),
-            West => (
-                [[x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [x0, y0, z0]],
-                0.6,
-            ),
-            East => (
-                [[x1, y1, z1], [x1, y1, z0], [x1, y0, z0], [x1, y0, z1]],
-                0.6,
-            ),
+        let (corners, side) = match dir {
+            Down => ([[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]], 0),
+            Up => ([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], 1),
+            North => ([[x1, y1, z0], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0]], 2),
+            South => ([[x0, y1, z1], [x1, y1, z1], [x1, y0, z1], [x0, y0, z1]], 3),
+            West => ([[x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [x0, y0, z0]], 4),
+            East => ([[x1, y1, z1], [x1, y1, z0], [x1, y0, z0], [x1, y0, z1]], 5),
         };
+        let shade = f64::from(cardinal.by_face(side));
         let count = f64::from(face.count);
         let color = face.color.map(|v| pack8(v / count * shade));
         let light = face.light.map(|v| pack8(v / count));

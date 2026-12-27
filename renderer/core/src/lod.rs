@@ -195,7 +195,7 @@ pub fn mesh(
             }
         }
     }
-    faces.finish()
+    faces.finish(scene.cardinal)
 }
 
 #[cfg(test)]

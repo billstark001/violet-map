@@ -82,6 +82,9 @@ pub struct State {
     pub tinted: bool,
     /// Number of completely covered rows from the low edge of each face.
     pub cover: [u8; 6],
+    pub(crate) water_overlay: bool,
+    pub(crate) fluid_solid: bool,
+    pub(crate) lighting: crate::vanilla::Properties,
     pub fluid: Option<Fluid>,
     pub filter: u8,
     pub emit: u8,
@@ -116,7 +119,7 @@ impl State {
                 .or_else(|| props["level"].as_u64().and_then(|n| u8::try_from(n).ok()))
                 .unwrap_or(0);
             Fluid::parse(name, level, &meta["fluid"], ids)
-        } else if meta["waterlogged"] == true || props["waterlogged"] == "true" {
+        } else if crate::vanilla::holds_water(name, props) || meta["waterlogged"] == true {
             Fluid::parse(
                 "minecraft:water",
                 0,
@@ -131,21 +134,25 @@ impl State {
         } else {
             baker.bake(p)
         };
-        let level = |k: &str| meta[k].as_u64().unwrap_or(0).min(15) as u8;
+        let lighting = crate::vanilla::resolve(name, props, meta);
+        let vanilla = crate::vanilla::block(name);
         Ok(Self {
             name: name.to_owned(),
             properties: props.clone(),
             cover: cover::coverage(&variants, textures),
             variants,
-            occludes: meta["occludes"] == true,
+            water_overlay: vanilla.is_some_and(|b| b.water_overlay),
+            fluid_solid: vanilla.map_or(meta["occludes"] == true, |b| b.solid),
+            lighting,
+            occludes: lighting.solid_render,
             cull_same: meta["cullSameBlock"] == true,
             layer: Layer::of(&meta["layer"], Layer::Cutout),
             tinted: meta["tint"].as_str().is_some_and(|t| t != "none")
                 || !meta["fixedTint"].is_null(),
             tint: Tint::parse(meta, props),
             fluid,
-            filter: level("filter"),
-            emit: level("emit"),
+            filter: lighting.filter,
+            emit: lighting.emit,
         })
     }
 }
@@ -218,7 +225,28 @@ pub struct Cell {
     pub light: u8,
 }
 
+/// CardinalLighting profiles are selected by the dimension, independently
+/// of the presence of sky light (both the Nether and the End lack it).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CardinalLighting {
+    #[default]
+    Default,
+    Nether,
+}
+
+impl CardinalLighting {
+    #[inline]
+    pub fn by_face(self, dir: usize) -> f32 {
+        (match self {
+            Self::Default => [0.5, 1., 0.8, 0.8, 0.6, 0.6],
+            Self::Nether => [0.9, 0.9, 0.8, 0.8, 0.6, 0.6],
+        })[dir]
+    }
+}
+
 pub struct Scene {
+    pub cardinal: CardinalLighting,
     pub origin: [i32; 3],
     pub size: [usize; 3],
     pub cells: Vec<Cell>,
@@ -340,6 +368,11 @@ impl Scene {
             )?);
         }
         let mut s = Self {
+            cardinal: doc
+                .get("cardinalLight")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()?
+                .unwrap_or_default(),
             origin,
             size,
             cells,

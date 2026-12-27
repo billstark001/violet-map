@@ -4,6 +4,7 @@ use js_sys::{Array, Object, Reflect, Uint8Array, Uint16Array, Uint32Array};
 use serde_json::Value;
 use violet_core::{
     lod, mesher,
+    scene::CardinalLighting,
     stream::Stream,
     world::{SectionMesh, Vertex},
 };
@@ -177,17 +178,24 @@ impl ColumnRenderer {
             palette,
         })
     }
+    #[allow(clippy::too_many_arguments)] // scalar flags cross the JS boundary without allocation
     pub fn put(
         &mut self,
         key: &str,
         cx: i32,
         cz: i32,
         sky: bool,
+        nether_cardinal: bool,
         chunk: &[u8],
         entities: &[u8],
     ) -> Result<String, JsError> {
+        let cardinal = if nether_cardinal {
+            CardinalLighting::Nether
+        } else {
+            CardinalLighting::Default
+        };
         self.stream
-            .put(key, cx, cz, sky, chunk, entities)
+            .put(key, [cx, cz], sky, cardinal, chunk, entities)
             .map(|v| v.to_string())
             .map_err(error)
     }
