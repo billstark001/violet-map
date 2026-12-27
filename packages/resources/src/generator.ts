@@ -276,6 +276,9 @@ export class ResourceGenerator {
           generation,
           mediaType,
           format,
+          // These actions already hold the exact output as source input.
+          // Chunks still require MessagePack encoding and atlas actions have related files.
+          preparedBytes: encodeInput ? undefined : fixed,
           maxBytes,
           workBytes,
           async generate(signal) {

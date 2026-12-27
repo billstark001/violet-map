@@ -1,4 +1,5 @@
 import { ResourceError, type ArtifactRef } from '@violet-map/core/resources';
+import { WorkLimiter } from '@violet-map/core/async';
 import type { ObjectReader } from '@violet-map/core/storage';
 import {
   ContentAddressedStorage,
@@ -9,9 +10,16 @@ import {
 import type { PublicationStore } from './publication.js';
 import { ByteBudget } from './budget.js';
 
+export const MAX_PUBLIC_IO = 8;
+
 export class PublicTarget {
   private readonly cas: ContentAddressedStorage;
   private readonly url: (key: string) => string;
+  private readonly verifications = new WorkLimiter(
+    MAX_PUBLIC_IO,
+    MAX_PUBLIC_IO,
+    () => new ResourceError('RESOURCE_BUSY', 'public verification queue exhausted', true),
+  );
   readonly metrics = { put: 0, uploadedBytes: 0, verifyGet: 0 };
   constructor(
     private readonly reader: ObjectReader,
@@ -49,19 +57,24 @@ export class PublicTarget {
       this.metrics.uploadedBytes += bytes.byteLength;
     }
   }
-  async verify(ref: ArtifactRef): Promise<void> {
-    const release = this.work.reserve(ref.bytes * 2);
-    try {
-      // Verify the real public channel before commit; no authenticated source credentials are used.
-      for (const origin of this.origins.length ? this.origins : ['*']) {
-        this.metrics.verifyGet++;
-        await verifyPublicArtifact(ref, this.url(publicObjectKey(ref)), {
-          origin: origin === '*' ? 'https://violet-resource-verification.invalid' : origin,
-        });
+  async verify(ref: ArtifactRef, signal = new AbortController().signal): Promise<void> {
+    signal.throwIfAborted();
+    return this.verifications.run(async () => {
+      // Generation and public verification share a work budget. Never hold an
+      // upload lease while waiting here, or a large object could block itself.
+      const release = await this.work.waitReserve(ref.bytes * 2, MAX_PUBLIC_IO, signal);
+      try {
+        for (const origin of this.origins.length ? this.origins : ['*']) {
+          signal.throwIfAborted();
+          this.metrics.verifyGet++;
+          await verifyPublicArtifact(ref, this.url(publicObjectKey(ref)), {
+            origin: origin === '*' ? 'https://violet-resource-verification.invalid' : origin,
+          });
+        }
+      } finally {
+        release();
       }
-    } finally {
-      release();
-    }
+    });
   }
   async exists(ref: ArtifactRef): Promise<boolean> {
     const info = await this.reader.stat(publicObjectKey(ref));

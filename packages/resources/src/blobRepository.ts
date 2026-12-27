@@ -22,6 +22,8 @@ export interface PreparedResource {
   maxBytes: number;
   workBytes: number;
   maxArtifacts?: number;
+  /** Single-file pass-through actions can reuse their admitted bytes on a known action hit. */
+  preparedBytes?: Uint8Array;
   related?(bytes: Uint8Array): readonly ArtifactRef[];
   generate(
     signal: AbortSignal,
@@ -272,7 +274,8 @@ export class BlobRepository {
           }
           return this.options.readPublishedDerived ? this.options.readPublishedDerived(ref) : null;
         };
-        const primary = await load(known);
+        const primary = action.preparedBytes ?? (await load(known));
+        if (action.preparedBytes) verifyArtifact(known, action.preparedBytes);
         if (primary) {
           const refs = action.related?.(primary) ?? [];
           let sum = known.bytes;

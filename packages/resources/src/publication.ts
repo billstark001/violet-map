@@ -272,15 +272,22 @@ export class PublicationStore {
     }
     return index;
   }
-  async entry(manifest: PublicationManifest, selector: import('@violet-map/core/resources').ResourceSelector) {
-    if (selector.kind !== 'chunk') return this.entries(manifest, manifest.entries).get(selectorKey(selector));
+  region(manifest: PublicationManifest, world: string, dimension: string, rx: number, rz: number) {
     let regions = this.regionIndexes.get(manifest);
     if (!regions) {
       regions = new Map(manifest.regions.map((r) => [canonicalJson([r.world, r.dimension, r.rx, r.rz]), r]));
       this.regionIndexes.set(manifest, regions);
     }
-    const region = regions.get(
-      canonicalJson([selector.world, selector.dimension, Math.floor(selector.cx / 32), Math.floor(selector.cz / 32)]),
+    return regions.get(canonicalJson([world, dimension, rx, rz]));
+  }
+  async entry(manifest: PublicationManifest, selector: import('@violet-map/core/resources').ResourceSelector) {
+    if (selector.kind !== 'chunk') return this.entries(manifest, manifest.entries).get(selectorKey(selector));
+    const region = this.region(
+      manifest,
+      selector.world,
+      selector.dimension,
+      Math.floor(selector.cx / 32),
+      Math.floor(selector.cz / 32),
     );
     if (!region) return undefined;
     const page = await this.page(region.artifact);

@@ -10,15 +10,17 @@ import {
   type ResolvedResource,
 } from '@violet-map/core/resources';
 import { randomUUID } from 'node:crypto';
+import { forEachConcurrent } from '@violet-map/core/async';
+import { LruCache } from '@violet-map/core/cache';
 import { isWorldName } from '@violet-map/core/domain';
-import { sha256 } from '@violet-map/storage';
+import { publicObjectKey, sha256 } from '@violet-map/storage';
 import type { ResourceEngineConfig, ResourceEngineMounts, DynamicSources, ContentSource } from './engineTypes.js';
 import type { InvalidationCoordinator } from './invalidation.js';
 import type { BlobRepository } from './blobRepository.js';
 import { ByteBudget } from './budget.js';
 import { collectPublicationGarbage } from './gc.js';
 import { parsePublicationManifest, regionPage, selectorKey, type PublicationStore } from './publication.js';
-import type { PublicTarget } from './publicTarget.js';
+import { MAX_PUBLIC_IO, type PublicTarget } from './publicTarget.js';
 import type { ResourceGenerator } from './generator.js';
 import type { ResourceViewSessions } from './viewSessions.js';
 import { Singleflight } from './singleflight.js';
@@ -68,7 +70,6 @@ export class ResourcePublisher {
   private reconciling?: Promise<void>;
   private reconcileAgain = false;
   private buildRevision = 0;
-  private previousPublication?: PublicationManifest;
   private readonly builds = new Singleflight(1);
   private task?: { intent: string; value: PublicationTask; controller: AbortController; done: Promise<void> };
   readonly state = {
@@ -79,6 +80,23 @@ export class ResourcePublisher {
     requiresSourceSnapshot: false,
   };
   constructor(private readonly options: ResourcePublisherOptions) {}
+  private get concurrency() {
+    return Math.min(MAX_PUBLIC_IO, this.options.config.resources.work.maxTasks);
+  }
+  /** Each pass owns a fresh, bounded set. A duplicate is covered by the
+   * first worker, whose failure fails the entire pass. Eviction only costs
+   * another check. Never carry verification across a commit barrier. */
+  private distinctObjects() {
+    const seen = new LruCache<string, true>({
+      maxEntries: Math.min(16384, Math.floor(this.options.config.resources.cache.metadataBytes / 8192)),
+    });
+    return (ref: ArtifactRef) => {
+      const key = publicObjectKey(ref) + ':' + ref.bytes;
+      if (seen.get(key)) return false;
+      seen.set(key, true);
+      return true;
+    };
+  }
   private repo() {
     if (!this.options.repository)
       throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'dynamic resource generation is disabled');
@@ -213,29 +231,46 @@ export class ResourcePublisher {
     }
   }
 
-  private async publishEntry(entry: PublicationEntry, token: SnapshotToken, signal: AbortSignal) {
+  private async publishEntry(
+    entry: PublicationEntry,
+    token: SnapshotToken,
+    signal: AbortSignal,
+    distinct: (ref: ArtifactRef) => boolean,
+  ) {
     if (!this.options.target) throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'publication target is not configured');
     let restored: PublicationEntry | null | undefined;
+    let refs: ArtifactRef[];
     try {
       signal.throwIfAborted();
-      if (
-        entry.selector.kind !== 'overlay-media' &&
-        (!this.repo().lease(entry.artifact) || (entry.image && !this.repo().lease(entry.image)))
-      ) {
-        restored = await this.options.generator.generate(
-          entry.selector,
-          this.options.coordinator.generation,
-          token,
-          signal,
-        );
-        if (
-          !restored ||
-          restored.artifact.digest !== entry.artifact.digest ||
-          restored.image?.digest !== entry.image?.digest
-        )
-          throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'fixed publication action changed its output');
+      refs = [entry.artifact, ...(entry.image ? [entry.image] : [])].filter(distinct);
+      if (!refs.length) return;
+      let upload = true;
+      if (entry.selector.kind !== 'overlay-media' && refs.some((ref) => !this.repo().lease(ref))) {
+        // A cached render root can outlive its byte leases. Verify its
+        // existing public objects directly instead of downloading them twice.
+        upload = false;
+        for (const ref of refs) {
+          signal.throwIfAborted();
+          if (!(await this.options.target.exists(ref))) {
+            upload = true;
+            break;
+          }
+        }
+        if (upload) {
+          restored = await this.options.generator.generate(
+            entry.selector,
+            this.options.coordinator.generation,
+            token,
+            signal,
+          );
+          if (
+            !restored ||
+            restored.artifact.digest !== entry.artifact.digest ||
+            restored.image?.digest !== entry.image?.digest
+          )
+            throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'fixed publication action changed its output');
+        }
       }
-      const refs = [entry.artifact, ...(entry.image ? [entry.image] : [])];
       if (entry.selector.kind === 'overlay-media') {
         const s = entry.selector;
         const media = await this.options.content!.openPublicMedia(s.mapId, s.dimension, s.assetId, s.versionId);
@@ -246,24 +281,23 @@ export class ResourcePublisher {
         } finally {
           lease.release();
         }
-        signal.throwIfAborted();
-        await this.options.target.verify(entry.artifact);
-        return;
-      }
-      for (const ref of refs) {
-        const lease = await this.repo().acquire(ref, false, signal);
-        try {
-          await this.options.target.ensure(ref, lease.bytes);
-        } finally {
-          lease.release();
+      } else if (upload) {
+        for (const ref of refs) {
+          const lease = await this.repo().acquire(ref, false, signal);
+          try {
+            await this.options.target.ensure(ref, lease.bytes);
+          } finally {
+            lease.release();
+          }
         }
-        signal.throwIfAborted();
-        await this.options.target.verify(ref);
       }
     } finally {
-      this.options.generator.release(entry);
-      if (restored) this.options.generator.release(restored);
+      // Verification only needs the public reference. Free all preparation
+      // and upload pins before competing for work memory with other workers.
+      this.options.generator.discard(entry);
+      if (restored) this.options.generator.discard(restored);
     }
+    for (const ref of refs) await this.options.target.verify(ref, signal);
   }
 
   async publish(
@@ -336,10 +370,11 @@ export class ResourcePublisher {
             const expected = expectedHead === undefined ? (previous?.publicationId ?? null) : expectedHead;
             if ((previous?.publicationId ?? null) !== expected)
               throw new ResourceError('PUBLICATION_CONFLICT', 'expected publication head changed');
-            this.previousPublication = previous ? await this.options.store!.manifest(previous) : undefined;
+            const store = this.options.store!;
+            const previousPublication = previous ? await store.manifest(previous) : undefined;
             const generation = this.options.coordinator.generation;
             taskSignal.throwIfAborted();
-            const root = await this.options.renderRoot(token, this.previousPublication);
+            const root = await this.options.renderRoot(token, previousPublication);
             taskSignal.throwIfAborted();
             const worlds = await this.options.dynamic!.worldStore.listWorlds();
             const manifest: PublicationManifest = {
@@ -358,26 +393,43 @@ export class ResourcePublisher {
             const metadata = new ByteBudget(Math.floor(this.options.config.resources.cache.metadataBytes / 4));
             const track = (value: unknown) => metadata.reserve(256 + resourceJsonBytes(value).byteLength * 4);
             track(manifest);
-            for (const entry of root.entries) {
+            const distinct = this.distinctObjects();
+            const publish = async (entry: PublicationEntry) => {
               if (prepareOnly) this.options.generator.discard(entry);
-              else await this.publishEntry(entry, token, taskSignal);
-            }
-            for (const id of await this.options.dynamic!.assets.textureIds()) {
+              else await this.publishEntry(entry, token, taskSignal, distinct);
+            };
+            const generate = async (selector: ResourceSelector, old?: PublicationEntry) => {
               taskSignal.throwIfAborted();
-              if (manifest.entries.some((e) => e.selector.kind === 'texture' && e.selector.id === id)) continue;
-              const selector: ResourceSelector = { kind: 'texture', id };
-              const old = this.previousPublication?.entries.find(
-                (e) => selectorKey(e.selector) === selectorKey(selector),
-              );
               if (old) await this.repo().rememberAction(old.actionKey, old.artifact);
+              taskSignal.throwIfAborted();
+              // Keep the snapshot gate until all admitted source reads have
+              // settled, including siblings of a failing worker.
               const entry = await this.options.generator.generate(selector, generation, token);
-              if (entry) {
-                if (prepareOnly) this.options.generator.discard(entry);
-                else await this.publishEntry(entry, token, taskSignal);
-                track(entry);
+              if (!entry) return null;
+              if (selector.kind !== 'chunk') {
+                try {
+                  track(entry);
+                } catch (error) {
+                  this.options.generator.discard(entry);
+                  throw error;
+                }
                 manifest.entries.push(entry);
               }
-            }
+              await publish(entry);
+              return entry;
+            };
+            await forEachConcurrent(root.entries, this.concurrency, publish);
+            taskSignal.throwIfAborted();
+            const rootTextures = new Set(
+              root.entries.flatMap((entry) => (entry.selector.kind === 'texture' ? [entry.selector.id] : [])),
+            );
+            const textureIds = await this.options.dynamic!.assets.textureIds();
+            await forEachConcurrent(textureIds, this.concurrency, async (id) => {
+              if (rootTextures.has(id)) return;
+              const selector = { kind: 'texture' as const, id };
+              const old = previousPublication ? await store.entry(previousPublication, selector) : undefined;
+              await generate(selector, old);
+            });
             for (const world of worlds) {
               taskSignal.throwIfAborted();
               manifest.sourceScopes[world.id] = await this.options.sessions.sourceScope(world.id);
@@ -394,46 +446,52 @@ export class ResourcePublisher {
                   throw new ResourceError('RESOURCE_BUSY', 'world coverage exceeds publication metadata budget');
                 manifest.coverage[projectionKey(world.id, dimension)] = coverage;
                 track(coverage);
-                const coordinates = new Map<string, { rx: number; rz: number }>();
-                for (const r of coverage.regions) coordinates.set(`${r.x},${r.z}`, { rx: r.x, rz: r.z });
+                const coordinates = new Map<string, { rx: number; rz: number; mask?: string; overrides: number[] }>();
+                for (const r of coverage.regions)
+                  coordinates.set(`${r.x},${r.z}`, { rx: r.x, rz: r.z, mask: r.mask, overrides: [] });
                 for (const c of coverage.chunks) {
                   const rx = Math.floor(c.cx / 32),
                     rz = Math.floor(c.cz / 32);
-                  coordinates.set(`${rx},${rz}`, { rx, rz });
+                  const key = `${rx},${rz}`;
+                  let group = coordinates.get(key);
+                  if (!group) coordinates.set(key, (group = { rx, rz, overrides: [] }));
+                  group.overrides.push((c.cx & 31) + (c.cz & 31) * 32);
                 }
-                for (const { rx, rz } of [...coordinates.values()].sort((a, b) => a.rx - b.rx || a.rz - b.rz)) {
-                  const oldRegion = this.previousPublication?.regions.find(
-                    (r) => r.world === world.id && r.dimension === dimension && r.rx === rx && r.rz === rz,
-                  );
-                  const oldPage = oldRegion ? await this.options.store!.page(oldRegion.artifact) : undefined;
-                  const mask = coverage.regions.find((r) => r.x === rx && r.z === rz)?.mask;
+                for (const { rx, rz, mask, overrides } of [...coordinates.values()].sort(
+                  (a, b) => a.rx - b.rx || a.rz - b.rz,
+                )) {
+                  taskSignal.throwIfAborted();
+                  const oldRegion =
+                    previousPublication && store.region(previousPublication, world.id, dimension, rx, rz);
+                  const oldChunks = new Map<number, PublicationEntry>();
+                  if (oldRegion) {
+                    const oldPage = await store.page(oldRegion.artifact);
+                    for (const entry of oldPage.chunks) {
+                      const s = entry.selector;
+                      if (s.kind === 'chunk') oldChunks.set((s.cx & 31) + (s.cz & 31) * 32, entry);
+                    }
+                  }
                   const bits = mask ? new Uint8Array(Buffer.from(mask, 'base64')) : new Uint8Array(128);
                   if (bits.byteLength !== 128)
                     throw new ResourceError('SOURCE_REVISION_UNAVAILABLE', 'invalid region coverage mask');
-                  const selected = new Set<number>();
+                  const selected = new Set(overrides);
                   for (let i = 0; i < 1024; i++) if (bits[i >> 3] & (1 << (i & 7))) selected.add(i);
-                  for (const c of coverage.chunks)
-                    if (Math.floor(c.cx / 32) === rx && Math.floor(c.cz / 32) === rz)
-                      selected.add((c.cx & 31) + (c.cz & 31) * 32);
                   const chunks: PublicationEntry[] = [];
-                  for (const i of [...selected].sort((a, b) => a - b)) {
-                    taskSignal.throwIfAborted();
-                    const selector: ResourceSelector = {
-                      kind: 'chunk',
-                      world: world.id,
-                      dimension,
-                      cx: rx * 32 + (i & 31),
-                      cz: rz * 32 + (i >> 5),
-                    };
-                    const old = oldPage?.chunks.find((e) => selectorKey(e.selector) === selectorKey(selector));
-                    if (old) await this.repo().rememberAction(old.actionKey, old.artifact);
-                    const entry = await this.options.generator.generate(selector, generation, token);
-                    if (entry) {
-                      if (prepareOnly) this.options.generator.discard(entry);
-                      else await this.publishEntry(entry, token, taskSignal);
-                      chunks.push(entry);
-                    }
-                  }
+                  await forEachConcurrent(
+                    [...selected].sort((a, b) => a - b),
+                    this.concurrency,
+                    async (i) => {
+                      const selector: ResourceSelector = {
+                        kind: 'chunk',
+                        world: world.id,
+                        dimension,
+                        cx: rx * 32 + (i & 31),
+                        cz: rz * 32 + (i >> 5),
+                      };
+                      const entry = await generate(selector, oldChunks.get(i));
+                      if (entry) chunks.push(entry);
+                    },
+                  );
                   const page = regionPage(world.id, dimension, rx, rz, chunks);
                   if (!prepareOnly) await this.options.store!.ensureIndex(page.artifact, page.bytes);
                   const region = { world: world.id, dimension, rx, rz, artifact: page.artifact };
@@ -445,7 +503,7 @@ export class ResourcePublisher {
                 if (topMap) {
                   track(topMap);
                   manifest.topMaps[projectionKey(world.id, dimension)] = topMap;
-                  for (const region of topMap.topMap?.regions ?? []) {
+                  await forEachConcurrent(topMap.topMap?.regions ?? [], this.concurrency, async (region) => {
                     taskSignal.throwIfAborted();
                     const selector: ResourceSelector = {
                       kind: 'top-map-tile',
@@ -454,17 +512,10 @@ export class ResourcePublisher {
                       rx: region.x,
                       rz: region.z,
                     };
-                    const old = this.previousPublication?.entries.find(
-                      (e) => selectorKey(e.selector) === selectorKey(selector),
-                    );
-                    if (old) await this.repo().rememberAction(old.actionKey, old.artifact);
-                    const entry = await this.options.generator.generate(selector, generation, token);
+                    const old = previousPublication ? await store.entry(previousPublication, selector) : undefined;
+                    const entry = await generate(selector, old);
                     if (!entry) throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'baked tile is missing');
-                    if (prepareOnly) this.options.generator.discard(entry);
-                    else await this.publishEntry(entry, token, taskSignal);
-                    track(entry);
-                    manifest.entries.push(entry);
-                  }
+                  });
                 }
               }
             }
@@ -478,26 +529,20 @@ export class ResourcePublisher {
                   manifest.overlays.push(snapshot);
                   const bindingWorld = worlds.find((w) => w.id === map.worldKey);
                   if (bindingWorld) bindingWorld.mapIds = [...new Set([...(bindingWorld.mapIds ?? []), map.mapId])];
-                  for (const version of snapshot.media) {
-                    taskSignal.throwIfAborted();
-                    const entry = await this.options.generator.generate(
-                      {
-                        kind: 'overlay-media',
-                        mapId: map.mapId,
-                        dimension,
-                        assetId: version.assetId,
-                        versionId: version.versionId,
-                      },
-                      generation,
-                      token,
-                    );
+                  await forEachConcurrent(snapshot.media, this.concurrency, async (version) => {
+                    const entry = await generate({
+                      kind: 'overlay-media',
+                      mapId: map.mapId,
+                      dimension,
+                      assetId: version.assetId,
+                      versionId: version.versionId,
+                    });
                     if (!entry) throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'bound media is missing');
-                    if (!prepareOnly) await this.publishEntry(entry, token, taskSignal);
-                    track(entry);
-                    manifest.entries.push(entry);
-                  }
+                  });
                 }
-            manifest.entries.sort((a, b) => selectorKey(a.selector).localeCompare(selectorKey(b.selector)));
+            const keys = new Map(manifest.entries.map((entry) => [entry, selectorKey(entry.selector)]));
+            manifest.entries.sort((a, b) => keys.get(a)!.localeCompare(keys.get(b)!));
+            keys.clear();
             manifest.overlays.sort((a, b) => a.mapId.localeCompare(b.mapId) || a.dimension.localeCompare(b.dimension));
             if (prepareOnly) {
               taskSignal.throwIfAborted();
@@ -511,24 +556,14 @@ export class ResourcePublisher {
               );
             const verify = async () => {
               taskSignal.throwIfAborted();
-              for (const entry of manifest.entries)
-                for (const ref of [entry.artifact, ...(entry.image ? [entry.image] : [])]) {
-                  taskSignal.throwIfAborted();
+              await this.checkClosure(
+                manifest,
+                async (ref) => {
                   if (!(await this.options.target!.exists(ref)))
                     throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'publication closure contains a missing object');
-                }
-              for (const region of manifest.regions) {
-                taskSignal.throwIfAborted();
-                const page = await this.options.store!.page(region.artifact);
-                for (const entry of page.chunks) {
-                  taskSignal.throwIfAborted();
-                  if (!(await this.options.target!.exists(entry.artifact)))
-                    throw new ResourceError(
-                      'RESOURCE_NOT_PUBLISHED',
-                      'publication region closure contains a missing object',
-                    );
-                }
-              }
+                },
+                taskSignal,
+              );
             };
             const head = await this.options.store!.commit(
               manifest,
@@ -560,7 +595,6 @@ export class ResourcePublisher {
             }
             throw error;
           } finally {
-            this.previousPublication = undefined;
             for (const entry of this.options.rootEntries()) this.options.generator.discard(entry);
           }
         }, taskSignal),
@@ -568,21 +602,34 @@ export class ResourcePublisher {
     );
   }
 
-  private async verifyManifest(manifest: PublicationManifest) {
+  private async checkClosure(
+    manifest: PublicationManifest,
+    check: (ref: ArtifactRef) => Promise<void>,
+    signal?: AbortSignal,
+  ) {
     if (!this.options.store || !this.options.target)
       throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'publication target is not configured');
     let objects = 0;
-    const verify = async (ref: ArtifactRef) => {
-      await this.options.target!.verify(ref);
-      objects++;
+    const distinct = this.distinctObjects();
+    const visit = async (entry: PublicationEntry) => {
+      for (const ref of [entry.artifact, ...(entry.image ? [entry.image] : [])]) {
+        signal?.throwIfAborted();
+        if (distinct(ref)) await check(ref);
+        objects++;
+      }
     };
-    for (const entry of manifest.entries) {
-      await verify(entry.artifact);
-      if (entry.image) await verify(entry.image);
+    await forEachConcurrent(manifest.entries, this.concurrency, visit);
+    // One page at a time caps memory independently of world size. Workers
+    // must drain before loading another page with the same work budget.
+    for (const region of manifest.regions) {
+      signal?.throwIfAborted();
+      const page = await this.options.store.page(region.artifact);
+      await forEachConcurrent(page.chunks, this.concurrency, visit);
     }
-    for (const region of manifest.regions)
-      for (const entry of (await this.options.store.page(region.artifact)).chunks) await verify(entry.artifact);
     return { objects };
+  }
+  private verifyManifest(manifest: PublicationManifest) {
+    return this.checkClosure(manifest, (ref) => this.options.target!.verify(ref));
   }
 
   async verify() {

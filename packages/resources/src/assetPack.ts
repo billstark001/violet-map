@@ -643,14 +643,17 @@ export function createAssetPack(config: AssetPackOptions) {
           for (const child of children) {
             const rel = relative ? relative + '/' + child.name : child.name;
             if (child.isDirectory()) await walk(path.join(directory, child.name), rel);
-            else if (child.isFile() && child.name.endsWith('.png')) ids.add(ns.name + ':' + rel.slice(0, -4));
+            else if (child.isFile() && child.name.endsWith('.png')) {
+              const id = ns.name + ':' + rel.slice(0, -4);
+              ids.add(id);
+              if (ids.size > 16384)
+                throw new ResourceError('RESOURCE_BUSY', 'resource pack texture catalog exceeds metadata budget');
+            }
           }
         };
         await walk(path.join(dir, ns.name, 'textures'));
       }
     }
-    if (ids.size > 16384)
-      throw new ResourceError('RESOURCE_BUSY', 'resource pack texture catalog exceeds metadata budget');
     return [...ids].sort();
   }
   return {
