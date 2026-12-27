@@ -32,6 +32,8 @@ export interface ResourceRef {
   kind: ResourceKind;
   artifact: ArtifactRef;
   url: string;
+  /** Single gzip member within an immutable public chunk pack. */
+  range?: { offset: number; bytes: number };
 }
 
 interface ViewBase {
@@ -94,6 +96,7 @@ export interface PublicationEntry {
   selector: ResourceSelector;
   artifact: ArtifactRef;
   actionKey: string;
+  pack?: { artifact: ArtifactRef; offset: number; bytes: number };
   image?: ArtifactRef;
   contentDigest?: string;
   terrainDigest?: string;

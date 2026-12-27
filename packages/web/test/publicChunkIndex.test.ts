@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { test, type TestContext } from 'node:test';
 import { encode } from '@msgpack/msgpack';
 import { fetchChunkSourceCoverage, readChunks, resolveChunks } from '../src/api.js';
@@ -82,6 +83,41 @@ function coverage(bytes = encode(page), suffix = '.bin') {
     objectSuffix: suffix,
   };
 }
+
+test('a packed chunk fetches just its gzip member and validates the decoded body', async (t) => {
+  const source = fixture(t);
+  const compressed = gzipSync(body);
+  const p = encode({ ...page, chunks: [[...row.slice(0, 6), null, 35, compressed.length]] });
+  let status = 206;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const request = String(input);
+    if (request.includes('/views/current')) return source.head();
+    if (request.includes('/chunk-coverage?')) return Response.json(coverage(p));
+    if (request === url(hash(p))) return binary(p);
+    assert.equal(request, url('01'.repeat(32)));
+    assert.equal(new Headers(options.headers).get('range'), `bytes=35-${34 + compressed.length}`);
+    return new Response(compressed, { status, headers: { 'content-type': 'application/octet-stream' } });
+  });
+  const [selected] = await resolveChunks(world, dimension, [position]);
+  assert.ok(!selected.missing);
+  const [result] = await readChunks([selected], 1);
+  assert.ok('payload' in result);
+  assert.deepEqual(result.payload.data, Uint8Array.of(42));
+  await assert.rejects(
+    resourceDownloader.download({
+      ...selected.resource,
+      artifact: { ...selected.resource.artifact, digest: 'a'.repeat(64) },
+    }),
+    /digest/,
+  );
+  resourceDownloader.clear();
+  status = 200;
+  await assert.rejects(resourceDownloader.download(selected.resource), /pack response/);
+  await assert.rejects(
+    resourceDownloader.download({ ...selected.resource, range: { offset: -1, bytes: 1 } }),
+    /integer/,
+  );
+});
 
 test('startup shares coverage and index reads, keeps request order and uses the exact public URL on the first body', async (t) => {
   const source = fixture(t);

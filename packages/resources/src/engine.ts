@@ -363,6 +363,7 @@ export class ResourceEngine {
         family(entry.selector),
         entry.artifact,
         view.head.mode === 'public',
+        entry.pack,
       ),
       ...(entry.contentDigest ? { contentDigest: entry.contentDigest } : {}),
       ...(entry.terrainDigest ? { terrainDigest: entry.terrainDigest } : {}),

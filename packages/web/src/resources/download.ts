@@ -86,7 +86,13 @@ export class ResourceDownloader {
               if (!valid) void store.remove(key, generation);
             }
           }
-          const response = await fetch(url, { signal: downloadSignal, credentials: 'omit', redirect: 'error' });
+          const { range } = ref;
+          const response = await fetch(url, {
+            signal: downloadSignal,
+            credentials: 'omit',
+            redirect: 'error',
+            ...(range ? { headers: { Range: `bytes=${range.offset}-${range.offset + range.bytes - 1}` } } : {}),
+          });
           if (!response.ok) {
             const status = response.status;
             await response.body?.cancel();
@@ -96,11 +102,31 @@ export class ResourceDownloader {
               status >= 500 || status === 409 || status === 429,
             );
           }
-          if (response.headers.get('content-type')?.split(';')[0] !== ref.artifact.mediaType) {
+          if (
+            response.headers.get('content-type')?.split(';')[0] !==
+            (range ? 'application/octet-stream' : ref.artifact.mediaType)
+          ) {
             await response.body?.cancel();
             throw new ResourceError('RESOURCE_INTEGRITY_FAILED', `${ref.kind}: incorrect content type`);
           }
-          const bytes = await readLimitedBody(response, ref.artifact.bytes);
+          let payload = response;
+          if (range) {
+            // Do not consume a whole region when a proxy ignores Range. Bound
+            // both compressed input and decompression before verifying the original digest.
+            const interval = response.headers.get('content-range');
+            if (
+              response.status !== 206 ||
+              (interval && !interval.startsWith(`bytes ${range.offset}-${range.offset + range.bytes - 1}/`))
+            ) {
+              await response.body?.cancel();
+              throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'invalid chunk pack response');
+            }
+            const compressed = await readLimitedBody(response, range.bytes);
+            if (!compressed || compressed.length !== range.bytes)
+              throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'invalid compressed chunk length');
+            payload = new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip')));
+          }
+          const bytes = await readLimitedBody(payload, ref.artifact.bytes);
           if (!bytes || bytes.byteLength !== ref.artifact.bytes)
             throw new ResourceError('RESOURCE_INTEGRITY_FAILED', `${ref.kind}: incorrect resource size`);
           if (!(await matchesDigest(bytes, ref.artifact.digest)))

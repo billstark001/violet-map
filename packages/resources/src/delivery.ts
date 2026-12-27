@@ -2,6 +2,7 @@ import {
   type ArtifactRef,
   type ResourceKind,
   type ResourceRef,
+  type PublicationEntry,
   ResourceError,
   parseResourceRef,
 } from '@violet-map/core/resources';
@@ -23,14 +24,21 @@ export class ResourceDelivery {
     )
       throw new TypeError('invalid server resource base path');
   }
-  resolve(viewId: string, kind: ResourceKind, artifact: ArtifactRef, published: boolean): ResourceRef {
+  resolve(
+    viewId: string,
+    kind: ResourceKind,
+    artifact: ArtifactRef,
+    published: boolean,
+    pack?: PublicationEntry['pack'],
+  ): ResourceRef {
     if (this.options.mode === 'public') {
       if (!published) throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'resource is not in a committed publication');
       return parseResourceRef({
         schemaVersion: 1,
         kind,
         artifact,
-        url: this.publicUrl!(publicObjectKey(artifact) + (this.options.objectSuffix ?? '')),
+        url: this.publicUrl!(publicObjectKey(pack?.artifact ?? artifact) + (this.options.objectSuffix ?? '')),
+        ...(pack ? { range: { offset: pack.offset, bytes: pack.bytes } } : {}),
       });
     }
     return parseResourceRef({

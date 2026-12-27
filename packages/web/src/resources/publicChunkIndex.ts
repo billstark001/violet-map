@@ -2,7 +2,7 @@ import { decode } from '@msgpack/msgpack';
 import { forEachConcurrent } from '@violet-map/core/async';
 import { LruCache } from '@violet-map/core/cache';
 import { readLimitedBody } from '@violet-map/core/http';
-import { ResourceError, type ResourceViewHead } from '@violet-map/core/resources';
+import { parseChunkRange, ResourceError, type ResourceViewHead } from '@violet-map/core/resources';
 import type { ResolvedChunk } from '../api';
 import { apiFetch } from '../runtime';
 import { decodeChunkCoverage, hasChunkSource, type ChunkSourceCoverage } from './chunkCoverage';
@@ -87,7 +87,15 @@ export async function publicProjection(
 }
 
 // Keep digests binary in the bounded page cache. Expand only requested slots.
-type Row = [number, number, Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array?];
+type Row = [
+  number,
+  number,
+  Uint8Array,
+  Uint8Array,
+  Uint8Array,
+  Uint8Array,
+  ...([] | [Uint8Array] | [Uint8Array | null, number, number]),
+];
 
 type Page = ReadonlyMap<number, Row>;
 
@@ -125,7 +133,7 @@ function decodePage(bytes: Uint8Array, projection: Projection, rx: number, rz: n
   for (const row of page.chunks) {
     if (
       !Array.isArray(row) ||
-      (row.length !== 6 && row.length !== 7) ||
+      (row.length !== 6 && row.length !== 7 && row.length !== 9) ||
       !Number.isInteger(row[0]) ||
       row[0] < 0 ||
       row[0] >= 1024 ||
@@ -133,9 +141,18 @@ function decodePage(bytes: Uint8Array, projection: Projection, rx: number, rz: n
       !Number.isSafeInteger(row[1]) ||
       row[1] < 1 ||
       row[1] > 64 * 1024 ** 2 ||
-      row.slice(2).some((value) => !(value instanceof Uint8Array) || value.length !== 32)
+      row
+        .slice(2, row.length === 9 && row[6] === null ? 6 : 7)
+        .some((value) => !(value instanceof Uint8Array) || value.length !== 32)
     )
       return invalid();
+    if (row.length === 9) {
+      try {
+        parseChunkRange(row[7], row[8]);
+      } catch {
+        return invalid();
+      }
+    }
     rows.set(row[0], row);
   }
   for (let slot = 0; slot < 1024; slot++)
@@ -197,6 +214,7 @@ export async function resolvePublicChunks(
           kind: 'chunk',
           artifact: { bytes, digest: hex(digest), mediaType: 'application/msgpack', format: 'chunk-msgpack-v1' },
           url: new URL(id.slice(0, 2) + '/' + id + index.objectSuffix, index.objectBaseUrl).href,
+          ...(row.length === 9 ? { range: { offset: row[7], bytes: row[8] } } : {}),
         },
         contentDigest: hex(content),
         terrainDigest: hex(terrain),
