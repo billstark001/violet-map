@@ -81,7 +81,7 @@ export class TopMapScene implements TopMapDisplay {
     return {
       step: tile.step,
       coverageKey: tile.coverageKey,
-      visible: tile.mesh !== null && tile.wanted,
+      visible: this.enabled && tile.mesh !== null && tile.wanted,
       meshBytes: tile.meshBytes,
     };
   }

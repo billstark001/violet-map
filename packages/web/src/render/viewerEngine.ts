@@ -4,7 +4,8 @@ import { resolveViewerResourceBudget, type ViewerResourceBudget } from '../sched
 import { ChunkScene } from './chunkScene';
 import type { TopClipRange } from '../view/worldGeometry';
 import { captureView } from './viewSnapshot';
-import { TOP_MAP_MAX_RADIUS_BLOCKS } from '../scheduling/topMapPolicy';
+import { TOP_MAP_MANIFEST_RETRY_MS, TOP_MAP_MAX_RADIUS_BLOCKS } from '../scheduling/topMapPolicy';
+import { RESOURCE_LOAD_TIMEOUT_MS } from '../scheduling/resourcePolicy';
 import { schedulerTuningForPreset, type SchedulerPreset } from '../scheduling/profiles';
 import { type WorldCapabilities } from '@violet-map/core/contracts';
 import type { BiomeMap, DimensionMap } from '@violet-map/core/domain';
@@ -686,6 +687,8 @@ export class ViewerController {
   private latestStats: ChunkSchedulerStats = { ...EMPTY_CHUNK_SCHEDULER_STATS };
   private capabilities: WorldCapabilities | null = null;
   private worldRequest: AbortController | null = null;
+  private capabilityRequest?: AbortController;
+  private capabilityRetry?: ReturnType<typeof setTimeout>;
   private releaseWorld?: () => void;
   private disposed = false;
   private resourceRequest = new AbortController();
@@ -701,6 +704,9 @@ export class ViewerController {
   ) {
     this.unsubscribe = resourceClient.subscribe((previous, current) => {
       this.discardPreparation();
+      // A publication can add or remove Top Maps without changing the world,
+      // render root or source scope. Only the selected world owns this request.
+      if (this.props.world && resourceClient.current(this.props.world) === current) this.refreshCapabilities();
       if (current.renderRoot !== previous.renderRoot) {
         this.resourceRequest.abort();
         this.resourceRequest = new AbortController();
@@ -870,18 +876,31 @@ export class ViewerController {
   private loadWorldMetadata(world: string): void {
     this.worldRequest?.abort();
     this.releaseWorld?.();
-    this.releaseWorld = undefined;
-    this.worldRequest = null;
+    this.releaseWorld = world ? resourceClient.retainWorld(world) : undefined;
+    this.worldRequest = world ? new AbortController() : null;
     this.capabilities = null;
-    if (!world) return;
-    this.releaseWorld = resourceClient.retainWorld(world);
-    const controller = new AbortController();
-    this.worldRequest = controller;
-    void fetchWorldCapabilities(world, controller.signal)
+    this.refreshCapabilities();
+  }
+
+  private cancelCapabilities(): void {
+    this.capabilityRequest?.abort();
+    clearTimeout(this.capabilityRetry);
+  }
+
+  private refreshCapabilities(): void {
+    this.cancelCapabilities();
+    if (this.disposed || !this.worldRequest) return;
+    const request = new AbortController();
+    this.capabilityRequest = request;
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(RESOURCE_LOAD_TIMEOUT_MS)]);
+    void fetchWorldCapabilities(this.props.world, signal)
       .then((value) => {
-        if (!this.disposed && this.worldRequest === controller) this.capabilities = value;
+        if (!request.signal.aborted) this.capabilities = value;
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!request.signal.aborted)
+          this.capabilityRetry = setTimeout(() => this.refreshCapabilities(), TOP_MAP_MANIFEST_RETRY_MS);
+      });
   }
 
   private registerDiagnostics(register: ViewerOptions['onDiagnosticSnapshotProvider']): void {
@@ -989,6 +1008,7 @@ export class ViewerController {
     this.discardPreparation();
     this.releaseWorld?.();
     this.worldRequest?.abort();
+    this.cancelCapabilities();
     this.worldRequest = null;
     this.props.onDiagnosticSnapshotProvider?.(null);
     this.resizeObserver?.disconnect();

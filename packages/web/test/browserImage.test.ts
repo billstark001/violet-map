@@ -5,6 +5,7 @@ import { buildAtlas } from '../src/atlas.js';
 import { loadBrowserImage } from '../src/browserImage.js';
 import { ViewerController, type ViewerOptions } from '../src/render/viewerEngine.js';
 import { resourceClient } from '../src/resources/client.js';
+import { TOP_MAP_MANIFEST_RETRY_MS } from '../src/scheduling/topMapPolicy.js';
 
 function imageFixture(t: { after(callback: () => void): void }) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'Image');
@@ -123,4 +124,52 @@ test('switching worlds releases old terrain before waiting for metadata and igno
   fail(new Error('obsolete world metadata error'));
   await setImmediate();
   assert.deepEqual(errors, []);
+});
+
+test('a live publication can enable and disable Top Map on the selected world without replacing the viewer', async (t) => {
+  const world = 'live-map';
+  const dimension = 'minecraft:overworld';
+  // Exercise the real metadata and head subscriptions without a GPU canvas.
+  t.mock.method(ViewerController.prototype as any, 'initialize', async () => {});
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let revision = 1;
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(String(input), 'https://example.test');
+    if (url.pathname.endsWith('/views/current'))
+      return Response.json({
+        schemaVersion: 1,
+        mode: 'public',
+        viewId: String(revision),
+        publicationId: String(revision).repeat(64),
+        renderRoot: 'a'.repeat(64),
+        generation: revision,
+        sourceScope: 'same-world',
+      });
+    assert.equal(url.pathname, '/api/worlds/live-map/capabilities');
+    requests.push(url.searchParams.get('viewId')!);
+    if (requests.length === 1) return new Response(null, { status: 503 });
+    const hasTopMap = revision === 2;
+    return Response.json({ world, hasTopMap, dimensions: { [dimension]: { hasTopMap } } });
+  });
+  const viewer = new ViewerController({} as HTMLElement, { world, dimension } as ViewerOptions, assert.fail);
+  t.after(() => viewer.dispose());
+  const enabled = () => (viewer as any).capabilities.dimensions[dimension].hasTopMap;
+  await setImmediate();
+  assert.equal((viewer as any).capabilities, null);
+  t.mock.timers.tick(TOP_MAP_MANIFEST_RETRY_MS);
+  await setImmediate();
+  assert.equal(enabled(), false);
+  const selectedHead = resourceClient.current(world);
+  await resourceClient.head();
+  revision++;
+  await resourceClient.refresh();
+  await setImmediate();
+  assert.equal(enabled(), true);
+  assert.equal(resourceClient.current(world)?.sourceScope, selectedHead?.sourceScope);
+  revision++;
+  await resourceClient.refresh();
+  await setImmediate();
+  assert.equal(enabled(), false);
+  assert.deepEqual(requests, ['1', '1', '2', '3'], 'retry the failed read then refresh only the active world');
 });

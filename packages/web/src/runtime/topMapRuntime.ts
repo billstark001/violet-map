@@ -54,18 +54,22 @@ export class TopMapRuntime {
   ) {
     this.scheduler = new TopMapScheduler(residentLimit);
     this.display.setEnabled(false);
-    this.unsubscribe = resourceClient.subscribe(() => {
-      const scope = resourceClient.current(this.world)?.sourceScope ?? '';
+    this.unsubscribe = resourceClient.subscribe((_previous, current) => {
+      if (this.disposed || !this.topMapEnabled || current !== resourceClient.current(this.world)) return;
+      // Hide unverified surfaces immediately. Same-archive residents can be
+      // reused after their digests match the replacement manifest.
+      this.display.setEnabled(false);
+      this.abortPendingLoads();
+      this.failedTiles.clear();
+      this.manifestLoaded = false;
+      const scope = current.sourceScope;
       if (scope !== this.sourceScope) {
         this.sourceScope = scope;
-        this.abortPendingLoads();
-        this.failedTiles.clear();
         this.regions = new Map();
-        this.manifestLoaded = false;
         this.clearTiles();
         this.scheduler.clear();
       }
-      if (this.topMapEnabled && !this.disposed) void this.loadManifest(this.world, this.dimension, ++this.manifestSeq);
+      void this.loadManifest(this.world, this.dimension, ++this.manifestSeq);
     });
   }
 
@@ -141,6 +145,7 @@ export class TopMapRuntime {
   }
 
   surfaceYAtChunk(cx: number, cz: number): number | null {
+    if (!this.manifestLoaded) return null;
     const blocksPerChunk = 16;
     const worldX = cx * blocksPerChunk + blocksPerChunk / 2;
     const worldZ = cz * blocksPerChunk + blocksPerChunk / 2;

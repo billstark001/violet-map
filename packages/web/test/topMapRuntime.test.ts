@@ -53,6 +53,7 @@ test('digest and archive scope switches abort pending tiles and dispose prior GP
   let generation = 0;
   let digest = 'c'.repeat(64);
   let scope = 'archive-A';
+  let releaseManifest: (() => void) | undefined;
   globalThis.fetch = async (input) => {
     const url = new URL(String(input), 'http://localhost');
     if (url.pathname.endsWith('/views/current'))
@@ -63,6 +64,10 @@ test('digest and archive scope switches abort pending tiles and dispose prior GP
         sourceScope: url.searchParams.get('world') === 'archive' ? scope : 'fixture',
         generation,
         renderRoot: 'b'.repeat(64),
+      });
+    if (generation === 1)
+      await new Promise<void>((resolve) => {
+        releaseManifest = resolve;
       });
     return Response.json({
       hasTopMap: true,
@@ -101,6 +106,13 @@ test('digest and archive scope switches abort pending tiles and dispose prior GP
   digest = 'd'.repeat(64);
   generation++;
   await resourceClient.refresh();
+  await setImmediate();
+  assert.equal(manager.diagnosticSnapshot().manifestLoaded, false);
+  assert.equal(manager.diagnosticSnapshot().residentTiles[0].visible, false);
+  assert.equal(gpu.meshes.get(0)?.visible, false);
+  assert.equal(manager.surfaceYAtChunk(0, 0), null);
+  assert.ok(releaseManifest);
+  releaseManifest();
   await setImmediate();
   assert.equal(oldDownload.signal.aborted, true);
   assert.equal(state.tiles.has('0,0'), false);
