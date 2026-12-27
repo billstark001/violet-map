@@ -8,13 +8,13 @@ World names are single portable directory segments, including Unicode, spaces an
 
 ## Publish all generated terrain
 
-Use the same command for a first upload and after each play session. Exit the world first or take a stable filesystem snapshot. Run this from the repository root with the server, resources and storage packages installed.
+Use the same command for a first upload and after each play session. Exit the world first or take a stable filesystem snapshot. Run this from a built workspace or [install the publisher and its peers](cli-configuration.md#optional-command-capabilities).
 
 ```sh
-pnpm violet-map world publish --from /saves/village --world village --server-config /private/publisher.yaml
+pnpm violet-map world publish --from /saves/village --world village --top-map --server-config /private/publisher.yaml
 ```
 
-1. Copy the [publisher configuration](../examples/resources/publisher.yaml) outside the repository. Choose a dedicated local worlds directory outside every save, set the Minecraft version and extracted asset directories, and list the actual viewer origins. Supply the named credential variables through the environment.
+1. Copy the [publisher configuration](../examples/resources/publisher.yaml) outside the repository. Choose a dedicated local worlds directory outside every save, [import the matching client](viewer-and-assets.md#assets-and-local-worlds) and list the actual viewer origins. Supply the named credential variables through the environment.
 2. Give the publisher write access to a public object bucket and a **separate private** S3-compatible control bucket. Configure the endpoint and region of each provider. Control storage must support conditional create and replace. Configure the public domain, prefix, CORS and byte ranges as described in [public HTTP](resources.md#backends-and-public-http).
 3. Run the command. It discovers Java terrain in the classic dimension locations and in `dimensions/<namespace>/<path>/region`. It reads only Anvil terrain, ignores zero-byte placeholders, and rebuilds filtered regions without entities, block entities, containers, players, mod attachments or unrelated files. Block IDs, state properties, coordinates, light and biomes remain visible. Full-resolution biome grids are sampled at the centers of the 4×4×4 cells used by the renderer. This export cannot restore a playable save.
 4. Deploy the [reader](../examples/resources/public-reader.yaml) once with **read-only** access to the same private bucket and prefix. The base URL and suffix must match the publisher. It needs no world archive or write credentials. A new view observes the updated head after each successful publish. Existing views can continue to use retained versions.
@@ -22,6 +22,16 @@ pnpm violet-map world publish --from /saves/village --world village --server-con
 Keep the worlds directory and its sibling `<worlds-dir>.violet-publish` together. The latter holds private record fingerprints, the last manifest hint and a local lock. Every world in this mount must be a managed export. Reuse the same name for the same world. To add another world run the command with its own name and source. A missing previously published world aborts the operation.
 
 Every run hashes local region files to detect edits even if their size and timestamp are unchanged. Only changed records need filtering. Deleted columns disappear from the new indexes. Metadata-only edits can leave the published terrain identical. The command reports export and publication time, changed and reused chunks, successful public uploads, verification downloads and separate storage counters. The public target and its storage counters describe the same writes.
+
+### Maintain Top Map tiles
+
+Use `--top-map` on the first run or add it later to an existing publication. The first bake processes every terrain region in every dimension of the selected world. Regions with no visible surface have an empty result and need no tile. To publish terrain alone, omit the flag from the beginning. Once enabled, Top Map stays enabled on subsequent runs even if the flag is omitted.
+
+The publisher checks the filtered terrain, local tiles and rendering inputs before reusing a result. A changed region can require a new bake even when the final tile bytes stay the same. An unchanged tile needs no new public object. Changes to shared inputs such as textures, block metadata or biome colors can require rebaking all enabled worlds. A single publication switches terrain, assets and tiles together. No separate `bake-topmap` or reader restart is needed.
+
+See [measured publication costs](world-publication.md) for upload and verification traffic on a three-dimension save.
+
+### Recover a failed publication
 
 If publication fails, fix the reported cause and rerun the same command. A filtered export can be newer than the last committed head. After a crash, check that **all** publishers sharing the mount have stopped before removing an abandoned local `lock` directory. For an abandoned remote writer, use [offline recovery](resources.md#protocol-and-operations). Keep older packs until publication GC releases all retained references.
 

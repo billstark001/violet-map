@@ -5,10 +5,12 @@ server:
     origins: [https://map.example.com]
 worlds:
   dir: ./private/filtered-worlds
+data:
+  dir: ./private/client-26.4.1
 assets:
-  dirs: [./private/assets]
+  dirs: [./private/client-26.4.1/assets]
 minecraft:
-  version: '26.1.2'
+  version: '26.4.1'
 storage:
   backends:
     resources:

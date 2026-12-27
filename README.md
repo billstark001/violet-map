@@ -37,8 +37,10 @@ Docker equivalents are `docker compose --profile light up` and `docker compose -
 Set up a [publisher and public reader](docs/resources.md) with private publication storage and a public resource bucket. Close the world in Minecraft or use a stable copy of the save. Run the same command for the first publication and after each play session.
 
 ```sh
-pnpm violet-map world publish --from /saves/village --world village --server-config publisher.yaml
+pnpm violet-map world publish --from /saves/village --world village --top-map --server-config publisher.yaml
 ```
+
+The optional `--top-map` flag enables surface tiles for this world. The publisher keeps them up to date on subsequent runs. [Import matching client assets](docs/viewer-and-assets.md#assets-and-local-worlds) once per Minecraft version.
 
 The [terrain export](docs/world-storage.md) keeps block states, biomes and lighting. It omits player data, inventories, entities and unrelated mod files. Coordinates and custom block IDs remain visible. Keep the original save and private control data out of the public bucket. For a complete archive copy, use `world sync` with a private destination.
 

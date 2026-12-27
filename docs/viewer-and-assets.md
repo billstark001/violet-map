@@ -4,7 +4,26 @@
 
 ## Assets and local worlds
 
-Extract client assets (only use Minecraft assets you are entitled to use):
+Use Minecraft assets you are entitled to use. For a local Java release client, import into a **new** directory under an existing private parent. This reads the client version, vanilla assets, biome colors and dimension lighting without launching the game.
+
+```sh
+pnpm violet-map assets import-client /games/minecraft-26.4.1-client.jar --dir /private/client-26.4.1
+```
+
+Copy the three printed configuration sections into the [publisher configuration](../examples/resources/publisher.yaml) or your local server configuration. For this client they are equivalent to the following YAML.
+
+```yaml
+minecraft:
+  version: '26.4.1'
+data:
+  dir: /private/client-26.4.1
+assets:
+  dirs: [/private/client-26.4.1/assets]
+```
+
+Keep the JAR and imported directory on the publishing machine. The public reader uses published objects. After upgrading the client, import into a fresh directory, update the configuration and run [world publication](world-storage.md#publish-all-generated-terrain) again. The importer reads the release ID from the JAR. Block metadata support is version-specific.
+
+For assets alone, the CLI can also download a release.
 
 ```bash
 pnpm violet-map assets extract --version 1.21.4 --dir data/assets
@@ -46,13 +65,14 @@ pnpm violet-map --help
 | Command | Description |
 | --- | --- |
 | `assets list` | List available Minecraft releases. |
+| `assets import-client <jar> --dir <new-dir>` | Import local vanilla assets and map data and print matching configuration. |
 | `assets extract --version <id> --dir <dir>` | Download a Mojang client jar and extract blockstates/models/textures. |
 | `assets extract-all --min-version <id> --dir <dir>` | Extract every selected release. |
 | `assets generate-biomes --version <id> --output <file>` | Generate biome color data. |
 | `assets generate-dimensions --version <id> --output <file>` | Generate standard dimension data. |
 | `profile-mca <file.mca>` | Profile region parsing and meshing. |
 | `bake-topmap <world>` | Bake top-map tiles and manifest under `.violet-map/top-map`. |
-| `world publish …` | [Publish filtered terrain](world-storage.md) from a stable Java save and update the same map on subsequent runs. |
+| `world publish … [--top-map]` | [Publish filtered terrain](world-storage.md) and optionally maintain surface tiles alongside it. |
 | `world sync …` | Sync a local archive to local/S3/server storage with identity protection and shared remote authorization. |
 | `users list/create/update/delete` | Manage users via API (default) or explicit database mode. |
 | `auth login/whoami/logout` | Save, inspect, or revoke a server login. |

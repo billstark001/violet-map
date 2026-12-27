@@ -32,6 +32,8 @@ All notable changes to Violet Map are documented in this file. Entries follow th
 ### Added
 
 - [`world publish`](docs/world-storage.md) exports terrain from a Java save and publishes the first snapshot and subsequent changes with the same command. It filters unrelated mod data, player data, entities and block entities. Signs and containers can lose visual detail.
+- `world publish --top-map` can enable surface tiles on the first upload or an existing map. It tracks empty regions, reuses verified tiles and updates terrain and tiles together. Open viewers refresh Top Map availability when the publication changes.
+- [`assets import-client`](docs/viewer-and-assets.md#assets-and-local-worlds) reads a local Java client and prepares matching assets, biome colors and dimension lighting. The publisher includes block metadata for Java 26.4.1.
 - Public terrain uses persistent region indexes and immutable packs of individually gzipped chunks. A viewer can request a single chunk with HTTP `Range` and verify its content digest. The publisher can reuse unchanged regions and chunks, then atomically switch the private publication head.
 - The viewer stores verified downloads in IndexedDB across reloads, world changes and restarts in both delivery modes. [Cache controls](docs/loading-performance.md#returning-to-a-map) let users disable or clear resource and mesh storage independently.
 - The [renderer workspace](renderer/README.md) includes native previews, a WebGPU workbench and editing tools with brushes, undo history, layers and Starlark generators.
