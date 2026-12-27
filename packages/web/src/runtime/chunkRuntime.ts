@@ -50,6 +50,11 @@ type MeshCacheBaseParts = Omit<MeshCacheKeyParts, 'step'>;
 interface CachePartsResult {
   parts: MeshCacheBaseParts;
   stable: boolean;
+  unknownMask: number;
+}
+
+function neighborBit(dx: number, dz: number) {
+  return 1 << (4 + 3 * dz + dx);
 }
 
 export interface ChunkEntryDiagnosticSnapshot {
@@ -123,7 +128,8 @@ interface ChunkEntry extends ChunkSchedulerEntry, ChunkDisplayState {
   bypassMeshCache?: boolean;
   retryAttempts: number;
   lastError?: string;
-  readyContentDigest?: string;
+  announcedContentDigest?: string;
+  displayedUnknownMask?: number;
   decodingStartedAt: number | null;
   estimatedColumnBytes: number;
   workerReadyMask: number;
@@ -143,6 +149,7 @@ interface MeshJob {
   step: LodStep;
   state: { phase: 'cache' | 'waiting-input' | 'ready' } | { phase: 'worker'; workerIndex: number };
   cacheParts: MeshCacheBaseParts | null;
+  unknownMask?: number;
   dirtyToken: number;
   startedAt: number;
   dependencies: ChunkEntry[];
@@ -774,6 +781,7 @@ export class ChunkRuntime {
           job.dependencies.push(n);
         }
       }
+    job.unknownMask = cache?.unknownMask;
     job.state = { phase: 'worker', workerIndex };
     job.startedAt = performance.now();
     this.activity.meshRequests++;
@@ -796,6 +804,7 @@ export class ChunkRuntime {
 
   private removeDisplayedMesh(entry: ChunkEntry) {
     this.terrain.remove(entry.key);
+    entry.displayedUnknownMask = 0;
     Object.assign(entry, EMPTY_CHUNK_DISPLAY);
   }
 
@@ -851,12 +860,19 @@ export class ChunkRuntime {
     if (e.dirty && e.state === 'stored') this.rescheduleStoredIfFresh(e);
   }
 
-  private markNeighborsDirty(e: ChunkEntry) {
+  private markNeighborsDirty(e: ChunkEntry, onlyUnknown = false) {
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dz) continue;
         const n = this.chunks.get(this.key(e.cx + dx, e.cz + dz));
-        if (n && (n.displayed !== 'none' || n.pendingFull || n.pendingLod)) this.markDirty(n);
+        if (!n || (n.displayed === 'none' && !n.pendingFull && !n.pendingLod)) continue;
+        if (onlyUnknown) {
+          // The missing input lies in the opposite direction from the neighbor.
+          const pending = n.pendingMeshVersion == null ? undefined : this.meshJobs.get(n.pendingMeshVersion);
+          const mask = (n.displayedUnknownMask ?? 0) | (pending?.unknownMask ?? 0);
+          if (!(mask & neighborBit(-dx, -dz))) continue;
+        }
+        this.markDirty(n);
       }
     }
   }
@@ -864,22 +880,23 @@ export class ChunkRuntime {
   private neighborhoodCacheParts(e: ChunkEntry): CachePartsResult | null {
     if (!e.contentDigest) return null;
     const parts: string[] = [];
-    let stable = true;
+    let unknownMask = 0;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const n = this.chunks.get(this.key(e.cx + dx, e.cz + dz));
-        if (!n) {
-          parts.push('unknown');
-          stable = false;
-        } else if (n.state === 'absent') parts.push('missing');
-        else if (n.contentDigest && n.state !== 'error') parts.push(`hash:${n.contentDigest}`);
+        if (n?.state === 'absent') parts.push('missing');
+        else if (n?.contentDigest && n.state !== 'error') parts.push(`hash:${n.contentDigest}`);
         else {
           parts.push('unknown');
-          stable = false;
+          unknownMask |= neighborBit(dx, dz);
         }
       }
     }
-    return { parts: { ...this.cacheParts(e), contentKey: JSON.stringify(parts) }, stable };
+    return {
+      parts: { ...this.cacheParts(e), contentKey: JSON.stringify(parts) },
+      stable: unknownMask === 0,
+      unknownMask,
+    };
   }
 
   private keepWorkerData(e: ChunkEntry, now: number) {
@@ -1184,6 +1201,11 @@ export class ChunkRuntime {
     const newContentHash = payload.contentDigest ?? null;
     if (oldContentHash && newContentHash && oldContentHash !== newContentHash) {
       this.resetAfterSourceChange(e);
+    } else if (!oldContentHash && newContentHash) {
+      // A mesh cache hit can satisfy this neighbor without any chunkReady.
+      // Repair only geometry built while its digest was still unknown.
+      this.markNeighborsDirty(e, true);
+      e.announcedContentDigest = newContentHash;
     }
     e.contentDigest = payload.contentDigest ?? null;
     e.resolution = payload;
@@ -1399,8 +1421,8 @@ export class ChunkRuntime {
         if (e.workerReadyMask !== this.allWorkersMask()) break;
         e.state = 'stored';
         e.decodingStartedAt = null;
-        if (e.readyContentDigest !== msg.contentDigest) {
-          e.readyContentDigest = msg.contentDigest;
+        if (e.announcedContentDigest !== msg.contentDigest) {
+          e.announcedContentDigest = msg.contentDigest;
           this.markNeighborsDirty(e);
         }
         this.scheduler.notify({ type: 'chunkStored', entry: e, now: performance.now() });
@@ -1451,7 +1473,7 @@ export class ChunkRuntime {
           this.reportStats();
           return;
         }
-        this.applyMesh(e, { mode: 'full', sections: msg.sections }, msg.version, 1);
+        this.applyMesh(e, { mode: 'full', sections: msg.sections }, msg.version, 1, job.unknownMask);
         this.clearDirtyIfUnchanged(e, dirtyToken);
         this.reportStats();
         break;
@@ -1488,7 +1510,7 @@ export class ChunkRuntime {
           this.reportStats();
           return;
         }
-        this.applyMesh(e, { mode: 'lod', mesh: msg.mesh }, msg.version, step as LodStep);
+        this.applyMesh(e, { mode: 'lod', mesh: msg.mesh }, msg.version, step as LodStep, job.unknownMask);
         this.clearDirtyIfUnchanged(e, dirtyToken);
         this.reportStats();
         break;
@@ -1496,10 +1518,11 @@ export class ChunkRuntime {
     }
   }
 
-  private applyMesh(e: ChunkEntry, mesh: TerrainMesh, version: number, step: LodStep) {
+  private applyMesh(e: ChunkEntry, mesh: TerrainMesh, version: number, step: LodStep, unknownMask = 0) {
     this.activity.meshApplications++;
     this.activity.lastProgressAt = performance.now();
     Object.assign(e, this.terrain.replace(e, mesh, version, step));
+    e.displayedUnknownMask = unknownMask;
     this.scheduler.notify({ type: 'meshDisplayed', entry: e, kind: mesh.mode, step, version, now: performance.now() });
     if (mesh.mode === 'lod' && this.scheduler.demandFor(e.key)?.targetStep === 1) this.flushMeshQueue();
     debugLog('chunk-runtime', 'display-mesh', { key: e.key, mode: mesh.mode, step, meshBytes: e.meshBytes });

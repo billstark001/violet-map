@@ -562,6 +562,79 @@ test('a known neighborhood hits cached geometry before restoring any worker colu
   await clearMeshCache();
 });
 
+test('late neighbor digests repair provisional full and LOD boundaries even without a chunkReady', async (t) => {
+  await import('fake-indexeddb/auto');
+  const { clearMeshCache, putCachedMesh, setMeshCacheEnabled } = await import('../src/resources/meshCache.js');
+  setMeshCacheEnabled(true);
+  await clearMeshCache();
+  t.after(clearMeshCache);
+  for (const kind of ['full', 'lod'] as const) {
+    const step = kind === 'full' ? 1 : 2;
+    const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+      opts: { world: 'world', dimension: 'minecraft:overworld', renderRoot: 'r', sourceScope: kind },
+      chunks: new Map(),
+      meshJobs: new Map(),
+      metrics: new LoadingMetrics(),
+      workers: [{ postMessage() {} }],
+      activity: { meshRequests: 0, meshApplications: 0 },
+      versionCounter: 0,
+      fullCacheHits: 0,
+      lodCacheHits: 0,
+      scheduler: { notify() {}, shouldAcceptMeshResult: () => true, demandFor: () => ({ targetStep: step }) },
+      terrain: {
+        replace: () => ({ displayed: kind, displayedLodStep: step }),
+        updateSurface() {},
+      },
+      flushMeshQueue() {},
+      reportStats() {},
+    });
+    for (let dz = -2; dz <= 1; dz++) for (let dx = -1; dx <= 2; dx++) runtime.ensureEntry(dx, dz).state = 'absent';
+    const center = runtime.ensureEntry(0, 0);
+    Object.assign(center, { state: 'stored', contentDigest: 'center' });
+    const late = runtime.ensureEntry(1, kind === 'full' ? 0 : -1);
+    late.state = 'resolving';
+    const warm = runtime.ensureEntry(1, 1 + late.cz);
+    Object.assign(warm, { state: 'stored', contentDigest: 'warm', displayed: 'full' });
+    const partial = runtime.neighborhoodCacheParts(center);
+    assert.equal(partial.stable, false);
+    const version = runtime.beginPendingMesh(center, kind, step, partial);
+    runtime.dispatchWorkerMesh(center, kind, step, version, 0);
+    assert.equal(runtime.meshJobs.get(version).cacheParts, null);
+    const finish = () =>
+      runtime.handleMessage(
+        kind === 'full'
+          ? { type: 'meshResult', version, key: center.key, sections: [] }
+          : { type: 'lodResult', version, key: center.key, step, mesh: null },
+        0,
+      );
+    if (kind === 'full') finish();
+    const resolution = { head: { renderRoot: 'r' }, cx: late.cx, cz: late.cz, contentDigest: 'late' };
+    runtime.handleFetchedResolution(resolution);
+    if (kind === 'lod') finish();
+    assert.equal(center.dirty, true, 'the provisional result cannot clear a later invalidation');
+    assert.equal(center.dirtyToken, 1);
+    assert.equal(warm.dirtyToken, 0);
+    assert.equal(late.state, 'hashed');
+    runtime.handleFetchedResolution(resolution);
+    assert.equal(center.dirtyToken, 1, 'duplicate metadata must not repeat the repair');
+    const complete = runtime.neighborhoodCacheParts(center);
+    assert.equal(complete.stable, true);
+    await putCachedMesh(
+      { ...complete.parts, step },
+      kind === 'full' ? { mode: kind, sections: [] } : { mode: kind, mesh: null },
+    );
+    runtime.requestMesh(center, kind, step);
+    await nextTurn();
+    assert.equal(center.dirty, false);
+    assert.equal(center.displayedUnknownMask, 0);
+    assert.equal(runtime.activity.meshRequests, 1, 'the repaired mesh was cached and required no Worker input');
+    assert.equal(runtime.activity.meshApplications, 2);
+    late.state = 'decoding';
+    runtime.handleMessage({ type: 'chunkReady', key: late.key, contentDigest: 'late', surfaceY: 64 }, 0);
+    assert.equal(center.dirtyToken, 1, 'restoring the same column must not dirty a complete mesh');
+  }
+});
+
 test('transient IO backs off without discarding displayed terrain; a worker deadline initiates recovery', async () => {
   const { ResourceError } = await import('@violet-map/core/resources');
   const entry = { key: 'chunk', contentDigest: 'known', retryAttempts: 0, state: 'fetching', displayed: 'full' };
