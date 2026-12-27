@@ -254,7 +254,10 @@ export class BlobRepository {
     if (known) {
       if (known.bytes > action.maxBytes)
         throw new ResourceError('RESOURCE_BUSY', 'stored artifact exceeds declared output budget');
-      const lease = this.lease(known);
+      // build() already owns an upper-bound handoff reservation. A cache
+      // hit through lease() would charge the same output a second time.
+      // Use retainOutputs below to atomically convert that reservation.
+      const lease = reservation ? undefined : this.lease(known);
       if (lease && (!action.related || action.related(this.open(known)).every((ref) => Boolean(this.lease(ref))))) {
         this.metrics.actionHit++;
         return this.hold([known, ...(action.related?.(this.open(known)) ?? [])]);

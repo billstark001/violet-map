@@ -277,6 +277,20 @@ function fixture(memoryBytes = 0, handoffBytes = 1024) {
   };
 }
 
+test('a warm build converts a full handoff reservation without charging cached bytes twice', async (t) => {
+  const f = fixture(4096, 256);
+  t.after(() => f.repository.close());
+  for (let i = 0; i < 2; i++) {
+    const lease = await f.repository.build('cached', 0, f.action.maxBytes, f.action.workBytes, async () => f.action);
+    assert.ok(lease);
+    assert.deepEqual(f.repository.open(lease.artifact), bytes);
+    lease.release();
+    assert.equal(f.repository.handoff.budget.bytes, 0);
+  }
+  assert.equal(f.generated, 1);
+  assert.equal(f.repository.metrics.actionHit, 1);
+});
+
 test('canonical keys reject ambiguous input and ignore JSON object insertion order', () => {
   assert.equal(canonicalJson({ z: [1, null], a: 'x' }), canonicalJson({ a: 'x', z: [1, null] }));
   for (const value of [
