@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { crc32 } from 'node:zlib';
 import { extractMinecraftAssets } from '../src/commands/assetArchive.js';
+import { importClient } from '../src/commands/importClient.js';
 
 function jar(entries: [string, string][]): Uint8Array {
   const local: Buffer[] = [],
@@ -39,6 +40,44 @@ function jar(entries: [string, string][]): Uint8Array {
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...local, index, end]);
 }
+
+test('offline client import keeps versioned biome colors and dimension lighting together with the assets', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'violet-profile-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'client.jar');
+  const dest = path.join(root, 'input');
+  const entries: [string, string][] = [
+    ['version.json', JSON.stringify({ id: '26.4.1' })],
+    ['assets/minecraft/blockstates/cinnabar.json', '{}'],
+    ['ignored.class', 'private'],
+  ];
+  for (const name of ['overworld', 'the_nether', 'the_end'])
+    entries.push([
+      'data/minecraft/dimension_type/' + name + '.json',
+      JSON.stringify({ ambient_light: 0.25, has_skylight: name !== 'the_nether' }),
+    ]);
+  for (const name of ['plains', 'nether_wastes', 'the_end'])
+    entries.push([
+      'data/minecraft/worldgen/biome/' + name + '.json',
+      JSON.stringify({
+        temperature: 0.8,
+        downfall: 0.4,
+        effects: { water_color: '#3f76e4' },
+        attributes: { 'minecraft:visual/sky_color': '#123456' },
+      }),
+    ]);
+  await writeFile(file, jar(entries));
+  const config = await importClient(file, dest);
+  assert.equal(config.minecraft.version, '26.4.1');
+  assert.deepEqual((await readdir(dest)).sort(), ['assets', 'versions']);
+  const data = async (name: string) =>
+    JSON.parse(await readFile(path.join(dest, 'versions/26.4.1', name + '.json'), 'utf8'));
+  assert.equal((await data('biomes'))['minecraft:plains'].effects.sky_color, 0x123456);
+  assert.equal((await data('dimensions'))['minecraft:the_end'].hasSkyLight, true);
+  await assert.rejects(importClient(file, dest), { code: 'EEXIST' });
+  await writeFile(file, jar(entries.slice(0, 4)));
+  await assert.rejects(importClient(file, path.join(root, 'invalid')), /incomplete/);
+});
 
 test('JAR extraction needs no system unzip and handles spaces and Unicode while rejecting unsafe entries', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'violet archive & '));
