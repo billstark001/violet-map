@@ -1,8 +1,9 @@
 @group(0) @binding(8) var lightmap: texture_2d<f32>;
 @group(0) @binding(9) var lightmap_sampler: sampler;
 
-// The mesh encodes [sky, block] as level / 15. Sample at texel centers,
-// preserving the fractional levels from smooth lighting on partial faces.
+// Recover LightCoordsUtil's 4.4 fixed point bytes from our [sky, block]
+// UNORM mesh. The client reads them as RG8_UNORM, then adds half a texel.
 fn vertex_light(light: vec2f) -> vec3f {
-    return textureSampleLevel(lightmap, lightmap_sampler, (light.yx * 15.0 + 0.5) / 16.0, 0.0).rgb;
+    let uv = round(light.yx * 240.0) / 255.0 + 0.5 / 16.0;
+    return textureSampleLevel(lightmap, lightmap_sampler, min(uv, vec2f(15.5 / 16.0)), 0.0).rgb;
 }

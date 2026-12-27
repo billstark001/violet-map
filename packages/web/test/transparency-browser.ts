@@ -66,6 +66,7 @@ function plane(
     y = 0,
     width = 5,
     height = 4,
+    light = [255, 255],
   }: {
     tilt?: number;
     layer?: Batch['layer'];
@@ -75,6 +76,7 @@ function plane(
     y?: number;
     width?: number;
     height?: number;
+    light?: [number, number];
   } = {},
 ) {
   const positions: number[] = [],
@@ -100,7 +102,7 @@ function plane(
       positions: Uint16Array.from(positions),
       uvs: Uint16Array.from(uvs),
       colors: Uint8Array.from(colors),
-      lights: new Uint8Array(8).fill(255),
+      lights: Uint8Array.from([...light, ...light, ...light, ...light]),
       indices: Uint16Array.of(0, 1, 2, 0, 2, 3),
       bounds: { min: [0, 0, 0], max: [16, 16, 16] },
     },
@@ -160,6 +162,31 @@ function setup(kind: TestCase, projection: Projection = 'orthographic') {
 
 const harness = {
   setup,
+  environment() {
+    const frame = display.frame;
+    const original = { ...frame };
+    begin('orthographic');
+    plane(0xffffff, 0, { layer: 'opaque', u: 6.5, light: [0, 0] });
+    frame.ambient = [10 / 255, 10 / 255, 10 / 255];
+    const cave = pixel(image());
+    frame.ambient = [48 / 255, 40 / 255, 33 / 255];
+    const nether = pixel(image());
+    frame.envFogNear = 0;
+    frame.envFogFar = 20;
+    frame.fogColor = [0, 0, 1];
+    const halfFog = pixel(image());
+    frame.fogNear = 0;
+    frame.fogFar = 5;
+    const distanceFog = pixel(image());
+    Object.assign(frame, original);
+    begin('orthographic');
+    plane(0xffffff, 0, { layer: 'opaque', u: 6.5, light: [255, 0] });
+    frame.skyLight = [(122 * 0.24) / 255, (122 * 0.24) / 255, 0.24];
+    frame.ambient = [10 / 255, 10 / 255, 10 / 255];
+    const midnight = pixel(image());
+    Object.assign(frame, original);
+    return { cave, nether, halfFog, distanceFog, midnight };
+  },
   negativeDepth() {
     begin('orthographic');
     camera.near = -2000;

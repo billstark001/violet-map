@@ -7,6 +7,7 @@ interface ClimateSource {
 }
 
 const kernel = [0, 1, 4, 6, 4, 1, 0];
+
 function axis(pos: number) {
   const center = pos / 4 - 0.5;
   const f = center - Math.floor(center);

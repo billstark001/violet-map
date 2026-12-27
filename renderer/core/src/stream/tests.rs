@@ -178,6 +178,17 @@ fn biome_sampling_and_channel_separation() -> Result<()> {
     s.block = vec![0x35; 2048];
     let report = stream.put_column(CENTER, -1, 0, true, c, false)?;
     assert_eq!(report["biome"], "test:forest");
+    let climate = &report["climate"];
+    assert_eq!(climate["minY"], -16);
+    assert_eq!(
+        climate["palette"],
+        json!(["minecraft:plains", "test:forest"])
+    );
+    let samples = climate["samples"].as_str().unwrap().as_bytes();
+    assert_eq!(samples.len(), 64);
+    assert_eq!(samples[58], 34);
+    assert_eq!(samples[42], 33);
+    assert_eq!(climate["water"], "");
     let scene = stream.prepare(CENTER)?.unwrap();
     let pos = [-8, -1, 8];
     assert_eq!(scene.tint(1, pos), [1., 0., 0.]);
@@ -192,6 +203,22 @@ fn biome_sampling_and_channel_separation() -> Result<()> {
     let scene = stream.prepare(CENTER)?.unwrap();
     assert_eq!(scene.light(pos), [6, 11]);
     assert_eq!(scene.block(pos), 2);
+    Ok(())
+}
+
+#[test]
+fn submerged_camera_uses_the_host_fluid_without_a_water_block() -> Result<()> {
+    let mut doc = init();
+    doc["blockInfo"]["minecraft:water"] = json!({
+        "fluid":{"texture":"test:blue","layer":"translucent","tint":"water"}
+    });
+    let mut stream = Stream::new(doc, &[], &[])?;
+    let report = stream.put_column(CENTER, -1, 0, true, col("minecraft:bubble_column"), false)?;
+    let water = report["climate"]["water"].as_str().unwrap();
+    assert_eq!(
+        water.encode_utf16().collect::<Vec<_>>(),
+        [32, 8 * 4096, 4096 + 32]
+    );
     Ok(())
 }
 

@@ -66,6 +66,12 @@ test(
     await page.goto(url);
     await page.waitForFunction(() => !!window.transparencyHarness || !!window.transparencyError);
     assert.equal(await page.evaluate(() => window.transparencyError), undefined);
+    const light = await page.evaluate(() => window.transparencyHarness.environment());
+    near(light.cave, [24, 24, 24, 255]);
+    near(light.nether, [96, 80, 66, 255]);
+    near(light.halfFog, [48, 40, 161, 255]);
+    near(light.distanceFog, [0, 0, 255, 255]);
+    near(light.midnight, [71, 71, 129, 255]);
     const results = [];
     for (const projection of ['orthographic', 'perspective'] as const) {
       for (const kind of ['single', 'layers', 'crossing', 'occluded', 'foreground', 'special'] as const) {
@@ -180,7 +186,7 @@ test(
     const sky = await page.evaluate(() => window.transparencyHarness.sky());
     assert.deepEqual(sky.names, { sun: 'sun', moon: 'atlas' });
     near(sky.day, [255, 0, 0, 255]);
-    near(sky.night, [3, 208, 8, 255], 3);
+    near(sky.night, [0, 204, 0, 255]);
     near(sky.hidden, [0, 0, 0, 255]);
     const negative = await page.evaluate(() => window.transparencyHarness.negativeDepth());
     near(negative, [128, 0, 64, 255]);

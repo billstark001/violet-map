@@ -10,6 +10,7 @@ const biomes = parseBiomeMap(JSON.parse(await readFile(defaultDataUrl('biomes.js
 const overworld = dims['minecraft:overworld'],
   nether = dims['minecraft:the_nether'];
 const camera = { x: -8, y: 64, z: -8 };
+
 const rgb = (v: number[]) => v.map((c) => Math.round(c * 255));
 
 test('the ceiling biome does not replace three-dimensional Nether fog', () => {
