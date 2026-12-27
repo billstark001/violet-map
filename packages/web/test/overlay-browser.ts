@@ -30,7 +30,7 @@ const display = await Display.open(canvas, {
   table: new Float32Array(4),
 });
 
-display.frame.ambient = 1;
+display.frame.ambient = [1, 1, 1];
 
 display.frame.clear = [16 / 255, 16 / 255, 16 / 255];
 

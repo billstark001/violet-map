@@ -61,6 +61,7 @@ struct Shared {
     device: Device,
     queue: Queue,
     camera: Buffer,
+    lightmap: crate::lightmap::Lightmap,
     pipelines: Pipelines,
     targets: Targets,
     #[cfg(target_arch = "wasm32")]
@@ -332,6 +333,7 @@ impl Gpu {
         let pipelines = scene_pipelines(&device, format, atomic);
         let targets = Targets::new(&device, SIZE, atomic);
         let shared = SharedPtr::new(Shared {
+            lightmap: crate::lightmap::Lightmap::new(&device),
             #[cfg(windows)]
             interactive: crate::idle::Interactive::new(&info, &device, &queue)?,
             device,
@@ -421,6 +423,7 @@ impl Gpu {
             &shared.targets,
             &shared.camera,
             &sprites,
+            &shared.lightmap,
             Material::Scene(&view),
         );
         Ok((groups, atlas_bytes))
@@ -569,7 +572,8 @@ impl Gpu {
     fn encode(
         &self,
         matrices: &[[f32; 16]; 2],
-        lighting: [f32; 4],
+        lighting: crate::lightmap::Lighting,
+        tick: u32,
         cull: Cull,
         destination: &TextureView,
     ) -> (CommandEncoder, DrawStats) {
@@ -589,9 +593,10 @@ impl Gpu {
                 }
             }
         }
+        shared.lightmap.update(&shared.queue, lighting);
         shared
             .queue
-            .write_buffer(&shared.camera, 128, bytemuck::cast_slice(&lighting));
+            .write_buffer(&shared.camera, 128, bytemuck::bytes_of(&tick));
         shared
             .queue
             .write_buffer(&shared.camera, 0, bytemuck::cast_slice(matrices));
@@ -633,7 +638,8 @@ impl Gpu {
     pub fn submit(
         &self,
         matrices: &[[f32; 16]; 2],
-        lighting: [f32; 4],
+        lighting: crate::lightmap::Lighting,
+        tick: u32,
         cull: Cull,
     ) -> Result<(Submitted<'_>, DrawStats)> {
         let shared = &self.shared;
@@ -644,7 +650,7 @@ impl Gpu {
         if let Some(window) = &shared.interactive {
             window.pause();
         }
-        let (mut encoder, stats) = self.encode(matrices, lighting, cull, &shared.output);
+        let (mut encoder, stats) = self.encode(matrices, lighting, tick, cull, &shared.output);
         encoder.copy_texture_to_buffer(
             shared.output.texture().as_image_copy(),
             TexelCopyBufferInfo {

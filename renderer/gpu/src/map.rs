@@ -36,7 +36,8 @@ pub struct MapFrame {
     /// local positions so distant voxels retain sub-block movement.
     pub view: [f32; 16],
     pub camera: [f32; 3],
-    pub lighting: [f32; 4],
+    pub lighting: crate::lightmap::Lighting,
+    pub tick: u32,
     pub fog: [f32; 4],
     pub environment: [f32; 4],
     pub sky: [f32; 4],
@@ -50,7 +51,7 @@ pub struct MapFrame {
 struct Uniforms {
     view_proj: [f32; 16],
     inv_proj: [f32; 16],
-    lighting: [f32; 4],
+    tick: [u32; 4],
     eye: [f32; 4],
     fog: [f32; 4],
     environment: [f32; 4],
@@ -87,6 +88,7 @@ pub struct MapGpu {
     targets: Targets,
     groups: [BindGroup; 5],
     camera: Buffer,
+    lightmap: crate::lightmap::Lightmap,
     sprites: Buffer,
     mask: TextureView,
     textures: Rc<Textures>,
@@ -179,11 +181,13 @@ impl MapGpu {
             textures.clone(),
         );
         let mask = overlays.mask().0.clone();
+        let lightmap = crate::lightmap::Lightmap::new(&device);
         let groups = pipelines.bind(
             &device,
             &targets,
             &camera,
             &sprites,
+            &lightmap,
             Material::Map(&mask, &textures.linear),
         );
         if let Some(err) = validation.pop().await {
@@ -198,6 +202,7 @@ impl MapGpu {
             pipelines,
             targets,
             groups,
+            lightmap,
             camera,
             sprites,
             mask,
@@ -217,6 +222,7 @@ impl MapGpu {
             &self.targets,
             &self.camera,
             &self.sprites,
+            &self.lightmap,
             Material::Map(&self.mask, &self.textures.linear),
         );
     }
@@ -347,11 +353,11 @@ impl MapGpu {
         let width = size.width;
         let height = size.height;
         let [x, y, z] = frame.camera;
-        let [sky, ambient, tick, density] = frame.lighting;
+        self.lightmap.update(&self.queue, frame.lighting);
         let params = Uniforms {
             view_proj,
             inv_proj: inv_proj.to_cols_array(),
-            lighting: [ambient, sky, tick, density],
+            tick: [frame.tick, 0, 0, 0],
             eye: [x, y, z, if transparent_draws != 0 { 1. } else { 0. }],
             fog: frame.fog,
             environment: frame.environment,

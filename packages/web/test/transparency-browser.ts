@@ -20,7 +20,7 @@ async function open(atomic = false) {
   canvas.height = 480;
   document.body.replaceChildren(canvas);
   display = await Display.open(canvas, atlas, { atomic });
-  display.frame.ambient = 1;
+  display.frame.ambient = [1, 1, 1];
   display.frame.clear = [0, 0, 0];
 }
 

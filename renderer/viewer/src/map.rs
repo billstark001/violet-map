@@ -171,7 +171,7 @@ impl MapRenderer {
         view: &[f32],
         params: &[f32],
     ) -> Result<String, JsError> {
-        if projection.len() != 16 || view.len() != 16 || params.len() != 28 {
+        if projection.len() != 16 || view.len() != 16 || params.len() != 36 {
             return Err(JsError::new("invalid map frame"));
         }
         let frame = MapFrame {
@@ -179,9 +179,15 @@ impl MapRenderer {
             view: view.try_into().unwrap(),
             camera: params[0..3].try_into().unwrap(),
             time: params[3],
-            lighting: params[4..8].try_into().unwrap(),
+            tick: params[4] as u32,
+            lighting: violet_gpu::lightmap::Lighting {
+                brightness: params[5],
+                ambient: params[12..15].try_into().unwrap(),
+                sky: params[28..31].try_into().unwrap(),
+                block_tint: params[32..35].try_into().unwrap(),
+            },
             fog: params[8..12].try_into().unwrap(),
-            environment: params[12..16].try_into().unwrap(),
+            environment: [params[6], params[7], 0., params[15]],
             sky: params[16..20].try_into().unwrap(),
             horizon: params[20..24].try_into().unwrap(),
             clear: params[24..28].try_into().unwrap(),
