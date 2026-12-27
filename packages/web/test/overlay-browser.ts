@@ -8,6 +8,7 @@ import { OverlayRuntime, overlayTransport } from '../src/runtime/overlayRuntime'
 import { createOverlayMediaLoader } from '../src/runtime/overlayMediaLoader';
 import { decodeOverlayMedia } from '../src/render/overlayMedia';
 import { resourceDownloader } from '../src/resources/download';
+import { resourceCache } from '../src/resources/resourceCache';
 import { initializeRuntime } from '../src/runtime';
 
 const query = new URLSearchParams(location.search);
@@ -228,6 +229,7 @@ animate();
 const harness = {
   clearDownloads() {
     resourceDownloader.clear();
+    return resourceCache.clear();
   },
   set: (mapId: string | null, dimension = 'overworld', enabled = true) => manager.configure(mapId, dimension, enabled),
   refresh: () => manager.refresh(),

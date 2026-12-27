@@ -3,6 +3,12 @@ import { readLimitedBody } from '@violet-map/core/http';
 import { parseResourceRef, ResourceError, type ResourceRef } from '@violet-map/core/resources';
 import { resolveApiResourceUrl } from '../runtime';
 import { joinRequest, type SharedRequest } from './sharedRequest';
+import { resourceCache, type ResourceCache } from './resourceCache';
+
+async function matchesDigest(bytes: Uint8Array<ArrayBuffer>, digest: string) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('') === digest;
+}
 
 interface DownloadJob extends SharedRequest<Uint8Array<ArrayBuffer>> {
   readonly key: string;
@@ -17,6 +23,7 @@ export class ResourceDownloader {
     memoryBytes = 32 * 1024 ** 2,
     private readonly inFlightBytes = 64 * 1024 ** 2,
     private readonly maxRequests = 8,
+    private readonly persistent: ResourceCache | undefined = memoryBytes ? resourceCache : undefined,
   ) {
     if (
       !Number.isSafeInteger(memoryBytes) ||
@@ -54,6 +61,8 @@ export class ResourceDownloader {
         throw new ResourceError('RESOURCE_BUSY', 'resource download budget exhausted', true);
       const controller = new AbortController();
       const url = ref.url.startsWith('/') ? resolveApiResourceUrl(ref.url) : ref.url;
+      const store = this.persistent;
+      const generation = store?.generation ?? 0;
       const job: DownloadJob = {
         key,
         bytes: ref.artifact.bytes,
@@ -61,6 +70,22 @@ export class ResourceDownloader {
         users: 0,
         promise: (async () => {
           const downloadSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);
+          // The shared job owns disk reads and verification too. A corrupt hit
+          // is a miss, and only the current reference can supply a replacement.
+          if (store?.enabled) {
+            const saved = await store.get(key, generation);
+            downloadSignal.throwIfAborted();
+            if (saved) {
+              const valid =
+                saved.byteLength === ref.artifact.bytes && (await matchesDigest(saved, ref.artifact.digest));
+              downloadSignal.throwIfAborted();
+              if (valid && generation === store.generation) {
+                this.cache.set(key, saved);
+                return saved;
+              }
+              if (!valid) void store.remove(key, generation);
+            }
+          }
           const response = await fetch(url, { signal: downloadSignal, credentials: 'omit', redirect: 'error' });
           if (!response.ok) {
             const status = response.status;
@@ -78,13 +103,11 @@ export class ResourceDownloader {
           const bytes = await readLimitedBody(response, ref.artifact.bytes);
           if (!bytes || bytes.byteLength !== ref.artifact.bytes)
             throw new ResourceError('RESOURCE_INTEGRITY_FAILED', `${ref.kind}: incorrect resource size`);
-          const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) =>
-            byte.toString(16).padStart(2, '0'),
-          ).join('');
-          if (digest !== ref.artifact.digest)
+          if (!(await matchesDigest(bytes, ref.artifact.digest)))
             throw new ResourceError('RESOURCE_INTEGRITY_FAILED', `${ref.kind}: incorrect resource digest`);
           downloadSignal.throwIfAborted();
           this.cache.set(key, bytes);
+          void store?.put(key, bytes, generation);
           return bytes;
         })().finally(() => {
           this.pending.delete(job);

@@ -29,6 +29,7 @@ export interface ViewerSettings {
   diagnosticDetail: DiagnosticDetail;
   schedulerPreset: SchedulerPreset;
   idbCacheEnabled: boolean;
+  resourceCacheEnabled: boolean;
 }
 
 type SettingsStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -112,6 +113,7 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
     diagnosticDetail: choice('diagnosticDetail', 'standard', ['off', 'simple', 'standard', 'detailed']),
     schedulerPreset: choice('schedulerPreset', 'medium', SCHEDULER_PRESETS),
     idbCacheEnabled: bool('idbCacheEnabled', true),
+    resourceCacheEnabled: bool('resourceCacheEnabled', true),
   });
   return {
     state,

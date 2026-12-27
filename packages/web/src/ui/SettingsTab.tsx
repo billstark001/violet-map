@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'preact/hooks';
 import { SCHEDULER_PRESETS } from '../scheduling/profiles';
 import i18n, { language, languageOptions, t } from '../i18n';
 import { clearDebugLog } from '../logger';
 import { clearMeshCache } from '../resources/meshCache';
+import { resourceCache } from '../resources/resourceCache';
 import { serviceCapabilities } from '../runtime';
 import { cacheStats, diagnosticProvider, refreshCacheStats, settings } from '../state/viewer';
 import { browserStorage } from '../browserStorage';
@@ -73,6 +75,73 @@ function DiagnosticActions() {
             : t('diagnosticUploadFailed', { message: uploadMessage.value })}
         </p>
       )}
+    </FieldGroup>
+  );
+}
+
+function ResourceCacheActions() {
+  const enabled = settings.state.value.resourceCacheEnabled;
+  const [usage, setUsage] = useState<{ entries: number; bytes: number } | null>();
+  const [clearing, setClearing] = useState(false);
+  useEffect(() => {
+    if (!enabled || clearing) return;
+    let active = true;
+    const refresh = async () => {
+      const stats = await resourceCache.stats().catch(() => null);
+      if (active) setUsage(stats);
+    };
+    void refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [enabled, clearing]);
+  const clear = async () => {
+    setClearing(true);
+    try {
+      await resourceCache.clear();
+      setUsage({ entries: 0, bytes: 0 });
+    } catch {
+      setUsage(null);
+    } finally {
+      setClearing(false);
+    }
+  };
+  return (
+    <FieldGroup>
+      <ToggleField
+        id="resource-cache-toggle"
+        label={t('resourceCache')}
+        checked={enabled}
+        onChange={(resourceCacheEnabled) => settings.update({ resourceCacheEnabled })}
+      />
+      <p className={styles.hint}>{t('resourceCacheHint')}</p>
+      <div className={styles.actions} role="status">
+        {usage === null && <span className={styles.hint}>{t('cacheUnavailable')}</span>}
+        {usage && (
+          <>
+            <span className={controls.badge} data-color="blue">
+              {t('cacheEntries', { value: usage.entries })}
+            </span>
+            <span className={controls.badge} data-color="green">
+              {formatBytes(usage.bytes)}
+            </span>
+          </>
+        )}
+      </div>
+      <div>
+        <button
+          className={controls.button}
+          type="button"
+          data-variant="soft"
+          data-color="red"
+          disabled={clearing}
+          onClick={() => void clear()}
+        >
+          {t('clearResources')}
+        </button>
+      </div>
     </FieldGroup>
   );
 }
@@ -170,18 +239,19 @@ export function SettingsTab() {
         checked={value.debugLoggingEnabled}
         onChange={(debugLoggingEnabled) => settings.update({ debugLoggingEnabled })}
       />
-      <ToggleField
-        id="idb-cache-toggle"
-        label={t('idbCache')}
-        checked={value.idbCacheEnabled}
-        onChange={(idbCacheEnabled) => settings.update({ idbCacheEnabled })}
-      />
       <div>
         <button className={controls.button} data-variant="soft" type="button" onClick={clearDebugLog}>
           {t('clearDebugLog')}
         </button>
       </div>
       <DiagnosticActions />
+      <ResourceCacheActions />
+      <ToggleField
+        id="idb-cache-toggle"
+        label={t('idbCache')}
+        checked={value.idbCacheEnabled}
+        onChange={(idbCacheEnabled) => settings.update({ idbCacheEnabled })}
+      />
       <MeshCacheActions />
     </FieldGroup>
   );

@@ -35,6 +35,20 @@ test('settings tolerate malformed storage and clamp invalid numeric and enum sta
   createSettingsStore('', unavailable).persist(false);
 });
 
+test('downloaded resource storage defaults on independently of mesh retention and respects session overrides', () => {
+  const storage = memory(JSON.stringify({ idbCacheEnabled: false }));
+  const store = createSettingsStore('', storage);
+  assert.equal(store.state.value.resourceCacheEnabled, true);
+  store.update({ resourceCacheEnabled: false, idbCacheEnabled: true });
+  store.persist(true);
+  const session = createSettingsStore('?resourceCacheEnabled=1', storage);
+  assert.equal(session.state.value.resourceCacheEnabled, true);
+  session.persist(true);
+  const next = createSettingsStore('', storage);
+  assert.equal(next.state.value.resourceCacheEnabled, false);
+  assert.equal(next.state.value.idbCacheEnabled, true);
+});
+
 test('query settings remain local and clip edits restore independently across dimension changes', () => {
   const storage = memory(
     JSON.stringify({

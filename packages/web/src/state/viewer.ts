@@ -4,6 +4,7 @@ import { fetchWorlds } from '../api';
 import { browserStorage, readStored } from '../browserStorage';
 import { setDebugLoggingEnabled } from '../logger';
 import { getMeshCacheStats, setMeshCacheEnabled } from '../resources/meshCache';
+import { resourceCache } from '../resources/resourceCache';
 import { EMPTY_CHUNK_SCHEDULER_STATS } from '../diagnostics/contracts';
 import type { OverlayDiagnosticSnapshot } from '../diagnostics/overlay';
 import type {
@@ -139,6 +140,7 @@ export function startViewerState(): () => void {
   const cleanups = [
     effect(() => settings.persist(worldsLoaded.value)),
     effect(() => setDebugLoggingEnabled(debugEnabled.value)),
+    effect(() => resourceCache.setEnabled(settings.state.value.resourceCacheEnabled)),
     effect(() => {
       const enabled = cacheEnabled.value;
       setMeshCacheEnabled(enabled);
