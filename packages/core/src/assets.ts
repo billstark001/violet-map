@@ -11,6 +11,8 @@ export interface FluidDef {
   texture: string;
   /** Sprite used by moving surfaces and every exposed fluid side. */
   flowTexture?: string;
+  /** Single-sided surface against translucent blocks and leaves. */
+  overlayTexture?: string;
   tint: TintType;
   layer?: RenderLayer;
 }

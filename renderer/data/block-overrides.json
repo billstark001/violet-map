@@ -7,6 +7,7 @@
     "fluid": {
       "texture": "minecraft:block/water_still",
       "flowTexture": "minecraft:block/water_flow",
+      "overlayTexture": "minecraft:block/water_overlay",
       "tint": "water",
       "layer": "translucent"
     }
