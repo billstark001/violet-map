@@ -114,12 +114,26 @@ export interface RendererModelDef {
   variants?: Record<string, Partial<RendererModelDef>>;
 }
 
+/** Baked static parts selected once per palette entry. Ordinary geometry
+ * takes precedence unless the part is an explicit addition, e.g. a bell. */
+export interface BlockModelPart {
+  model: string;
+  texture: string;
+  when?: string;
+  rotation?: 'facing' | 'rotation';
+  color?: number;
+  overlay?: boolean;
+}
+
 export interface RendererDefinitions {
+  blocks?: Record<string, BlockModelPart[]>;
   blockEntities?: Record<string, RendererModelDef>;
   entities?: Record<string, RendererModelDef>;
 }
 
 export interface BlockModelJson {
+  /** Static parallelograms. Each row holds three adjacent XYZUV tuples in 16.16 fixed point. */
+  quads?: number[][];
   parent?: string;
   ambientocclusion?: boolean;
   /** Pixel dimensions for UVs. Vanilla block models use the implicit 16×16

@@ -171,6 +171,7 @@ export function createAssetPack(config: AssetPackOptions) {
             const renderers = (await readJson(
               path.join(dir, ns, 'violet_map', 'renderers.json'),
             )) as AssetBundle['renderers'];
+            if (renderers?.blocks) bundle.renderers!.blocks = { ...bundle.renderers!.blocks, ...renderers.blocks };
             if (renderers?.blockEntities)
               bundle.renderers!.blockEntities = { ...bundle.renderers!.blockEntities, ...renderers.blockEntities };
             if (renderers?.entities)
