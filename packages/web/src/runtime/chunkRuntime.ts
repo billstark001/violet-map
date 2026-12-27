@@ -21,7 +21,8 @@ import type { TopClipRange } from '../view/worldGeometry';
 import { resolveChunks, readChunks, fetchChunkSourceCoverage, type ResolvedChunk } from '../api';
 import { debugLog, isDebugLoggingEnabled } from '../logger';
 import { getCachedMesh, putCachedMesh, type MeshCacheKeyParts } from '../resources/meshCache';
-import type { ChunkSourceCoverage } from '../resources/chunkCoverage';
+import { hasChunkSource, type ChunkSourceCoverage } from '../resources/chunkCoverage';
+import { resourceClient } from '../resources/client';
 import { type TerrainMesh } from '../view/terrain';
 import { chunkKey, type WorkerInit, type WorkerRequest, type WorkerResponse } from '../worker/protocol';
 import { ChunkScheduler } from '../scheduling/chunkScheduler';
@@ -366,13 +367,7 @@ export class ChunkRuntime {
 
   private hasChunkSourceAt(cx: number, cz: number): boolean | null {
     const coverage = this.chunkCoverage;
-    if (!coverage) return null;
-    if (coverage.chunks.has(`${cx},${cz}`)) return true;
-    const regionKey = `${Math.floor(cx / 32)},${Math.floor(cz / 32)}`;
-    const mask = coverage.regions.get(regionKey);
-    if (!mask) return false;
-    const index = (cx & 31) + ((cz & 31) << 5);
-    return (mask[index >> 3] & (1 << (index & 7))) !== 0;
+    return coverage ? hasChunkSource(coverage, cx, cz) : null;
   }
 
   // #endregion
@@ -1124,6 +1119,13 @@ export class ChunkRuntime {
 
   async refreshResources() {
     const seq = ++this.refreshSeq;
+    // Presence from a previous publication must not suppress new demands.
+    // resolveChunks waits for the new view's shared coverage before any IO.
+    if (resourceClient.current(this.opts.world)?.mode === 'public') {
+      this.coverageSeq++;
+      this.chunkCoverage = null;
+      this.coverageError = null;
+    }
     const selected = new Map(
       [...this.chunks].map(([key, entry]) => [key, { entry, resolution: entry.resolution, request: entry.ioRequest }]),
     );

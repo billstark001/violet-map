@@ -19,6 +19,8 @@ interface Current {
   receivedAt: number;
 }
 
+const HEAD_LIFETIME_MS = 86_400_000;
+
 interface HeadRequest extends SharedRequest<ResourceViewHead> {
   readonly world: string;
   readonly epoch: number;
@@ -185,7 +187,7 @@ export class ResourceClient {
     if (this.refreshTask) await this.refreshTask;
     const epoch = this.epoch;
     const known = this.heads.get(world);
-    if (known && Date.now() - known.receivedAt < 86400000) return known.head;
+    if (known && Date.now() - known.receivedAt < HEAD_LIFETIME_MS) return known.head;
     for (const job of this.pending)
       if (job.world === world && job.epoch === epoch && !job.controller.signal.aborted) return joinRequest(job, signal);
     while (this.heads.size + this.pending.size >= 16 && !known) {
@@ -233,6 +235,11 @@ export class ResourceClient {
     const root = this.heads.get('')?.head;
     if (root && !sameGeneration(head, root))
       throw new ResourceError('RESOURCE_VIEW_EXPIRED', 'world and render root belong to different generations', true);
+  }
+  publicViewDeadline(head: ResourceViewHead, world: string) {
+    this.assertCurrent(head, world);
+    if (head.mode !== 'public') throw new Error('server references require a delivery lease');
+    return this.heads.get(world)!.receivedAt + HEAD_LIFETIME_MS;
   }
   private async error(response: Response) {
     try {

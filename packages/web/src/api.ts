@@ -22,6 +22,7 @@ import {
 import { resourceClient } from './resources/client';
 import { resourceDownloader } from './resources/download';
 import { decodeChunkCoverage } from './resources/chunkCoverage';
+import { publicProjection, resolvePublicChunks } from './resources/publicChunkIndex';
 import { decodeTopMapManifest } from './resources/topMapManifest';
 import { apiFetch } from './runtime';
 
@@ -81,6 +82,10 @@ export async function resolveChunks(
   signal?: AbortSignal,
 ): Promise<ResolvedChunk[]> {
   const head = await resourceClient.head(world, false, signal);
+  if (head.mode === 'public') {
+    const indexed = await resolvePublicChunks(head, world, dim, chunks, signal);
+    if (indexed) return indexed;
+  }
   const out: ResolvedChunk[] = [];
   for (let i = 0; i < chunks.length; i += 128) {
     const coordinates = chunks.slice(i, i + 128);
@@ -258,14 +263,21 @@ export const fetchTopMapManifest = async (world: string, dim: string, signal?: A
     dim,
   );
 
-export const fetchChunkSourceCoverage = async (world: string, dim: string, signal?: AbortSignal) =>
-  decodeChunkCoverage(
+export async function fetchChunkSourceCoverage(world: string, dim: string, signal?: AbortSignal) {
+  const head = await resourceClient.head(world, false, signal);
+  if (head.mode === 'public') {
+    const { coverage } = await publicProjection(head, world, dim, signal);
+    resourceClient.assertCurrent(head, world);
+    return coverage;
+  }
+  return decodeChunkCoverage(
     await viewJson<unknown>(
       world,
       `api/worlds/${encodeURIComponent(world)}/${encodeURIComponent(dim)}/chunk-coverage`,
       signal,
     ),
   );
+}
 
 export async function uploadDiagnosticSnapshot(snapshot: unknown, token?: string): Promise<DiagnosticUploadResponse> {
   const res = await apiFetch('api/diagnostics', {
