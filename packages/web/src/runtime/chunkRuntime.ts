@@ -24,7 +24,7 @@ import { getCachedMesh, putCachedMesh, type MeshCacheKeyParts } from '../resourc
 import { hasChunkSource, type ChunkSourceCoverage } from '../resources/chunkCoverage';
 import { resourceClient } from '../resources/client';
 import { type TerrainMesh } from '../view/terrain';
-import { chunkKey, type WorkerInit, type WorkerRequest, type WorkerResponse } from '../worker/protocol';
+import { chunkKey, type Climate, type WorkerInit, type WorkerRequest, type WorkerResponse } from '../worker/protocol';
 import { ChunkScheduler } from '../scheduling/chunkScheduler';
 import {
   type ChunkDemand,
@@ -137,6 +137,7 @@ interface ChunkEntry extends ChunkSchedulerEntry, ChunkDisplayState {
   pendingMeshVersion: number | null;
   dirtyToken: number;
   biome: string;
+  climate?: Climate;
   surfaceY: number;
   contentDigest: string | null;
   resolution?: ResolvedChunk;
@@ -381,10 +382,11 @@ export class ChunkRuntime {
 
   // #region Public queries
 
-  biomeAt(cx: number, cz: number): string | null {
+  climateAt(cx: number, cz: number): Climate | undefined {
     const e = this.chunks.get(this.key(cx, cz));
-    return e && e.state !== 'absent' && e.state !== 'error' && e.displayed !== 'none' ? e.biome : null;
+    return e && e.state !== 'absent' && e.state !== 'error' ? e.climate : undefined;
   }
+
   setScheduling(scheduling: ChunkSchedulingTuning | undefined) {
     this.opts = { ...this.opts, scheduling };
   }
@@ -603,7 +605,7 @@ export class ChunkRuntime {
       dirty: false,
       dirtyToken: 0,
       meshBytes: 0,
-      biome: 'minecraft:plains',
+      biome: this.opts.dimensionDef.defaultBiome,
       surfaceY: 64,
       contentDigest: null,
     };
@@ -970,6 +972,11 @@ export class ChunkRuntime {
             now: performance.now(),
           })
         ) {
+          if (hit.column) {
+            e.surfaceY = hit.column.surfaceY;
+            e.biome = hit.column.biome;
+            e.climate = hit.column.climate;
+          }
           if (hit.mode === 'full') {
             this.fullCacheHits++;
             this.applyMesh(e, { mode: 'full', sections: hit.sections }, version, 1);
@@ -1297,7 +1304,17 @@ export class ChunkRuntime {
     if (payload.entities) this.chunkBytesDecoded += payload.entities.byteLength;
     try {
       this.sendChunkToWorkers(
-        { type: 'chunk', key, contentDigest: contentHash, cx: e.cx, cz: e.cz, dimension: this.opts.dimensionDef },
+        {
+          type: 'chunk',
+          key,
+          contentDigest: contentHash,
+          cx: e.cx,
+          cz: e.cz,
+          dimension: {
+            hasSkyLight: this.opts.dimensionDef.hasSkyLight,
+            cardinalLight: this.opts.dimensionDef.cardinalLight,
+          },
+        },
         chunk,
         entities,
       );
@@ -1416,6 +1433,7 @@ export class ChunkRuntime {
         e.workerReadyMask |= 1 << workerIndex;
         e.estimatedColumnBytes = Math.max(e.estimatedColumnBytes, msg.profile?.estimatedColumnBytes ?? 0);
         e.biome = msg.biome;
+        e.climate = msg.climate;
         e.surfaceY = msg.surfaceY;
         this.terrain.updateSurface(e.key, e.surfaceY);
         if (e.workerReadyMask !== this.allWorkersMask()) break;
@@ -1466,8 +1484,15 @@ export class ChunkRuntime {
           version: msg.version,
           now: performance.now(),
         });
-        if (cacheParts)
-          void putCachedMesh({ ...cacheParts, step: 1 }, { mode: 'full', sections: msg.sections }).catch(() => {});
+        if (cacheParts && e.climate)
+          void putCachedMesh(
+            { ...cacheParts, step: 1 },
+            {
+              mode: 'full',
+              sections: msg.sections,
+              column: { surfaceY: e.surfaceY, biome: e.biome, climate: e.climate },
+            },
+          ).catch(() => {});
         if (!shouldDisplay) {
           this.rescheduleStoredIfFresh(e);
           this.reportStats();
@@ -1504,7 +1529,11 @@ export class ChunkRuntime {
           version: msg.version,
           now: performance.now(),
         });
-        if (cacheParts) void putCachedMesh({ ...cacheParts, step }, { mode: 'lod', mesh: msg.mesh }).catch(() => {});
+        if (cacheParts && e.climate)
+          void putCachedMesh(
+            { ...cacheParts, step },
+            { mode: 'lod', mesh: msg.mesh, column: { surfaceY: e.surfaceY, biome: e.biome, climate: e.climate } },
+          ).catch(() => {});
         if (!shouldDisplay) {
           this.rescheduleStoredIfFresh(e);
           this.reportStats();

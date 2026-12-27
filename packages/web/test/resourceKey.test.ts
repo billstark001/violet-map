@@ -19,7 +19,7 @@ test('persistent meshes follow the render root across session and publication ch
   await clearMeshCache();
   t.after(() => clearMeshCache());
   const renderKey = buildRenderKey(parseResourceViewHead(head).renderRoot);
-  assert.equal(renderKey, 'mesh-v20-render-root:' + head.renderRoot);
+  assert.equal(renderKey, 'mesh-v21-render-root:' + head.renderRoot);
   const nextSession = parseResourceViewHead({ ...head, viewId: 'another', generation: 2 });
   assert.equal(buildRenderKey(nextSession.renderRoot), renderKey);
   assert.throws(() => parseResourceViewHead({ ...head, renderRoot: 'bad' }));

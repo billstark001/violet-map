@@ -4,6 +4,10 @@ import { cacheDatabase, deadline, transaction } from './cacheDatabase';
 import { LruCache } from '@violet-map/core/cache';
 import { meshByteLength } from '../view/meshBuffers';
 
+import type { Climate } from '../worker/protocol';
+
+type CachedMesh = TerrainMesh & { column?: { surfaceY: number; biome: string; climate: Climate } };
+
 const DB_NAME = 'violet-map-mesh-cache';
 const STORE = 'meshes';
 const USAGE = 'usage';
@@ -32,11 +36,11 @@ interface Usage {
 }
 
 interface MeshCacheRecord extends Usage {
-  data: TerrainMesh;
+  data: CachedMesh;
 }
 
 interface MeshCacheDb extends DBSchema {
-  meshes: { key: string; value: { key: string; data: TerrainMesh } };
+  meshes: { key: string; value: { key: string; data: CachedMesh } };
   usage: { key: string; value: Usage };
 }
 
@@ -45,7 +49,7 @@ export interface MeshCacheStats {
   bytes: number;
 }
 
-const database = cacheDatabase<MeshCacheDb>(DB_NAME, 9, (db) => {
+const database = cacheDatabase<MeshCacheDb>(DB_NAME, 10, (db) => {
   // Cached meshes are disposable: replace old formats without scanning geometry.
   for (const name of [...db.objectStoreNames]) db.deleteObjectStore(name);
   db.createObjectStore(STORE, { keyPath: 'key' });
@@ -80,16 +84,21 @@ function cacheKey(parts: MeshCacheKeyParts) {
     .join('|');
 }
 
-function byteLength(data: TerrainMesh) {
-  return data.mode === 'lod'
-    ? data.mesh
-      ? meshByteLength(data.mesh, 'retained')
-      : 0
-    : data.sections.reduce(
-        (total, s) =>
-          total + Object.values(s.layers).reduce((sum, b) => sum + (b ? meshByteLength(b, 'retained') : 0), 0),
-        0,
-      );
+function byteLength(data: CachedMesh) {
+  const climate = data.column?.climate;
+  const metadata = climate ? climate.samples.length * 2 + climate.palette.reduce((n, s) => n + 2 * s.length, 64) : 0;
+  return (
+    metadata +
+    (data.mode === 'lod'
+      ? data.mesh
+        ? meshByteLength(data.mesh, 'retained')
+        : 0
+      : data.sections.reduce(
+          (total, s) =>
+            total + Object.values(s.layers).reduce((sum, b) => sum + (b ? meshByteLength(b, 'retained') : 0), 0),
+          0,
+        ))
+  );
 }
 
 async function metadata(): Promise<Usage[]> {
@@ -98,7 +107,7 @@ async function metadata(): Promise<Usage[]> {
   return transaction(tx, () => tx.store.getAll(), READ_DEADLINE_MS);
 }
 
-async function write(record: Usage & { data?: TerrainMesh }, generation = cacheGeneration): Promise<boolean> {
+async function write(record: Usage & { data?: CachedMesh }, generation = cacheGeneration): Promise<boolean> {
   const retainedBytes = record.data ? record.bytes : 128;
   if (
     !cacheEnabled ||
@@ -175,7 +184,7 @@ export function isMeshCacheEnabled(): boolean {
 }
 
 /** Optional storage has a bounded latency and never owns a worker execution slot. */
-export async function getCachedMesh(parts: MeshCacheKeyParts): Promise<TerrainMesh | undefined> {
+export async function getCachedMesh(parts: MeshCacheKeyParts): Promise<CachedMesh | undefined> {
   const key = cacheKey(parts);
   if (!cacheEnabled) return undefined;
   const generation = cacheGeneration;
@@ -208,7 +217,7 @@ export async function getCachedMesh(parts: MeshCacheKeyParts): Promise<TerrainMe
   return record.data;
 }
 
-export async function putCachedMesh(parts: MeshCacheKeyParts, data: TerrainMesh): Promise<void> {
+export async function putCachedMesh(parts: MeshCacheKeyParts, data: CachedMesh): Promise<void> {
   const key = cacheKey(parts);
   if ((parts.step === 1 ? 'full' : 'lod') !== data.mode) throw new Error('mesh cache representation mismatch');
   if (!cacheEnabled) return;

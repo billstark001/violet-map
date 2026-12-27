@@ -553,10 +553,16 @@ test('a known neighborhood hits cached geometry before restoring any worker colu
   });
   const cache = manager.neighborhoodCacheParts(center);
   assert.equal(cache.stable, true, 'digests stay known when columns are evicted');
-  await putCachedMesh({ ...cache.parts, step: 1 }, { mode: 'full', sections: [] });
+  const climate = { minY: 0, samples: '', palette: ['minecraft:crimson_forest'] };
+  await putCachedMesh(
+    { ...cache.parts, step: 1 },
+    { mode: 'full', sections: [], column: { climate, biome: 'minecraft:plains', surfaceY: 128 } },
+  );
   assert.equal(manager.requestMesh(center, 'full', 1), true);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(displays, 1);
+  assert.deepEqual(manager.climateAt(center.cx, center.cz), climate);
+  assert.equal(center.surfaceY, 128);
   assert.equal(manager.meshJobs.size, 0);
   assert.equal(manager.workerExecution().activeTasks, 0);
   await clearMeshCache();
@@ -571,7 +577,13 @@ test('late neighbor digests repair provisional full and LOD boundaries even with
   for (const kind of ['full', 'lod'] as const) {
     const step = kind === 'full' ? 1 : 2;
     const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
-      opts: { world: 'world', dimension: 'minecraft:overworld', renderRoot: 'r', sourceScope: kind },
+      opts: {
+        world: 'world',
+        dimension: 'minecraft:overworld',
+        renderRoot: 'r',
+        sourceScope: kind,
+        dimensionDef: { defaultBiome: 'minecraft:plains' },
+      },
       chunks: new Map(),
       meshJobs: new Map(),
       metrics: new LoadingMetrics(),

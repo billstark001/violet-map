@@ -53,7 +53,7 @@ function handle({ data: msg }: MessageEvent<WorkerRequest>) {
       const { key, contentDigest, cx, cz, dimension, chunk, entities } = msg;
       const started = performance.now();
       try {
-        const { surfaceY, biome, estimatedColumnBytes } = JSON.parse(
+        const { surfaceY, biome, climate, estimatedColumnBytes } = JSON.parse(
           renderer.put(
             key,
             cx,
@@ -70,6 +70,7 @@ function handle({ data: msg }: MessageEvent<WorkerRequest>) {
           contentDigest,
           surfaceY,
           biome,
+          climate,
           profile: {
             chunkBytes: chunk.byteLength + (entities?.byteLength ?? 0),
             parseMs: performance.now() - started,

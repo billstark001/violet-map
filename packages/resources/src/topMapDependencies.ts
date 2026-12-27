@@ -6,7 +6,7 @@ import type { WorldSource } from './sources/worldChunks.js';
 // existing manifests when CPU sampling rules or color/light profiles change.
 export const TOPMAP_COLOR_VERSION = 5;
 export const TOPMAP_LIGHT_VERSION = 2;
-export const TOPMAP_GENERATOR = `topmap-v6-rust1-colors${TOPMAP_COLOR_VERSION}-light${TOPMAP_LIGHT_VERSION}-dependencies1`;
+export const TOPMAP_GENERATOR = `topmap-v6-rust2-colors${TOPMAP_COLOR_VERSION}-light${TOPMAP_LIGHT_VERSION}-dependencies1`;
 
 export interface TopMapDependencies {
   schemaVersion: 1;

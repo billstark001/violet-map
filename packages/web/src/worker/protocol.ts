@@ -38,7 +38,7 @@ export type WorkerRequest =
       contentDigest: string;
       cx: number;
       cz: number;
-      dimension: DimensionDef;
+      dimension: Pick<DimensionDef, 'hasSkyLight' | 'cardinalLight'>;
       chunk: ArrayBuffer;
       entities?: ArrayBuffer;
     }
@@ -61,12 +61,20 @@ export interface WorkerMeshProfile {
   missingInput?: boolean;
 }
 
+/** YZX order in four-block cells. A single biome needs no sample string. */
+export interface Climate {
+  minY: number;
+  samples: string;
+  palette: string[];
+}
+
 export type WorkerResponse =
   | {
       type: 'chunkReady';
       key: string;
       contentDigest: string;
       biome: string;
+      climate: Climate;
       surfaceY: number;
       profile?: WorkerChunkProfile;
     }
