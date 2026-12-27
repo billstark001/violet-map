@@ -140,19 +140,29 @@ pub fn mesh(
         if !scene.section_nonempty(sy) {
             continue;
         }
-        // SkyLight is zero inside a solid roof. Its top face can still
-        // sample daylight in the next section, even if this one is dark.
-        let start = if has_sky && !scene.section_has_sky(sy) {
-            if !scene.section_has_sky(sy + 1) {
+        // A completely dark section can still sample daylight across any
+        // of its six boundaries. Only the interior is guaranteed invisible.
+        let dark = has_sky && !scene.section_has_sky(sy);
+        let side_mask = if dark {
+            scene.section_sky_sides(sy)
+        } else {
+            15
+        };
+        let below = dark && scene.section_has_sky(sy - 1);
+        let above = dark && scene.section_has_sky(sy + 1);
+        if dark && side_mask == 0 && !below && !above {
+            continue;
+        }
+        for y in section_y..section_y + 16 {
+            let plane = ((y - rows.start) as usize + 1) * PLANE;
+            let perimeter = dark && !(below && y == section_y || above && y == section_y + 15);
+            if perimeter && side_mask == 0 {
                 continue;
             }
-            section_y + 15
-        } else {
-            section_y
-        };
-        for y in start..section_y + 16 {
-            let plane = ((y - rows.start) as usize + 1) * PLANE;
             for &tile in &tiles {
+                if perimeter && tile.x0 != 0 && tile.z0 != 0 && tile.x1 != 16 && tile.z1 != 16 {
+                    continue;
+                }
                 for z in tile.z0..tile.z1 {
                     let row = plane + (z + 1) * SIDE + 1;
                     for x in tile.x0..tile.x1 {
@@ -170,8 +180,18 @@ pub fn mesh(
                         {
                             continue;
                         }
-                        let p = [ox + x as i32, y, oz + z as i32];
-                        let colors = palette.colors(scene, cells[i].state as usize, p);
+                        // Sunlight reaches submerged cells even when every face
+                        // is covered. Blend biome colors only on the first
+                        // surviving segment, then reuse them across faces.
+                        let mut colors = None;
+                        let mut color = |dir| {
+                            colors
+                                .get_or_insert_with(|| {
+                                    let p = [ox + x as i32, y, oz + z as i32];
+                                    palette.colors(scene, cells[i].state as usize, p)
+                                })
+                                .face(dir)
+                        };
                         let face_light = |neighbor| {
                             if center.has_fluid() {
                                 let this = light(i);
@@ -183,21 +203,16 @@ pub fn mesh(
                         };
                         let above = shape(up);
                         if exposed(up) && above.is_none_or(|s| s.min > EPS) {
-                            faces.add(Up, tile, y, [center.max; 2], colors.face(1), face_light(up));
+                            faces.add(Up, tile, y, [center.max; 2], color(1), face_light(up));
                         }
-                        if exposed(down) && shape(down).is_none_or(|s| s.max < 1. - EPS) {
-                            faces.add(
-                                Down,
-                                tile,
-                                y,
-                                [center.min; 2],
-                                colors.face(0),
-                                face_light(down),
-                            );
+                        if exposed(down)
+                            && shape(down).is_none_or(|s| s.side_max(Some(center)) < 1. - EPS)
+                        {
+                            faces.add(Down, tile, y, [center.min; 2], color(0), face_light(down));
                         }
                         let top = center.side_max(above);
-                        for (dir, n) in sides {
-                            if !exposed(n) {
+                        for (side, (dir, n)) in sides.into_iter().enumerate() {
+                            if !exposed(n) || side_mask & (1 << side) == 0 {
                                 continue;
                             }
                             let mut segment = |a: f64, b: f64| {
@@ -207,7 +222,7 @@ pub fn mesh(
                                         tile,
                                         y,
                                         [a, b],
-                                        colors.face(dir as usize),
+                                        color(dir as usize),
                                         face_light(n),
                                     );
                                 }

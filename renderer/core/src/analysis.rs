@@ -58,8 +58,10 @@ impl Analysis {
             serde_json::json!({"occludes":true,"filter":15,"layer":"opaque"}),
         );
         let colors = Palette::new(&init);
+        let mut stream = Stream::new(init, grass, foliage)?;
+        stream.report_climate = false;
         Ok(Self {
-            stream: Stream::new(init, grass, foliage)?,
+            stream,
             colors,
             pending: HashMap::new(),
         })
@@ -98,7 +100,7 @@ impl Analysis {
         let result = (|| -> Result<()> {
             let scene = self
                 .stream
-                .prepare(&key)?
+                .prepare_lod(&key)?
                 .context("missing top-map column")?;
             self.colors.prepare(scene);
             for (i, dst) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
@@ -179,10 +181,12 @@ impl Analysis {
         ensure!(matches!(step, 0 | 1 | 2 | 4 | 8), "invalid profile LOD");
         let key = key(cx, cz);
         let (_, _, min, max, sky) = self.stream.bounds(&key).context("missing profile column")?;
-        let scene = self
-            .stream
-            .prepare(&key)?
-            .context("missing profile scene")?;
+        let scene = if step == 0 {
+            self.stream.prepare(&key)?
+        } else {
+            self.stream.prepare_lod(&key)?
+        }
+        .context("missing profile scene")?;
         if step != 0 {
             return Ok(
                 lod::mesh(scene, cx, cz, step, sky, &mut self.colors).map_or([0; 3], |m| {

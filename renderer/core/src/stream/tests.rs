@@ -98,6 +98,9 @@ fn second_row_permeability_includes_diagonal_columns_and_resets_on_drop() -> Res
     stream.put_column(CENTER, -1, 0, true, col("minecraft:air"), false)?;
     let east = "world|overworld|0,0";
     stream.put_column(east, 0, 0, true, col("minecraft:stone"), false)?;
+    let lod = stream.prepare_lod(CENTER)?.unwrap();
+    assert!(lod.ao_edges.is_empty());
+    assert_eq!(lod.block([0, -8, 0]), 1);
     let edges = &stream.prepare(CENTER)?.unwrap().ao_edges[8];
     assert!(edges[3][1..17].iter().all(|&v| v));
     assert!(!edges[3][0] && !edges[3][17]);
@@ -115,6 +118,44 @@ fn second_row_permeability_includes_diagonal_columns_and_resets_on_drop() -> Res
     let edges = &stream.prepare(CENTER)?.unwrap().ao_edges[8];
     assert!(edges[3][0] && edges[0][17]);
     assert!(edges[3][1..17].iter().all(|&v| !v));
+    Ok(())
+}
+
+#[test]
+fn fallback_light_and_uniform_sections_match_explicit_arrays() -> Result<()> {
+    let mut stream = Stream::new(init(), &[], &[])?;
+    for explicit in [false, true] {
+        let mut column = col("minecraft:stone");
+        let floor = column.sections.get_mut(&-1).unwrap();
+        floor.biomes = vec![json!("test:forest")];
+        if explicit {
+            floor.blocks = vec![0; 256];
+            floor.biome_ids = vec![0];
+            floor.sky = vec![0; 2048];
+        }
+        // Stored light in another section means no column-wide rebake.
+        column.sections.insert(
+            0,
+            Section {
+                states: vec![crate::mca::air()],
+                sky: vec![255; 2048],
+                ..Default::default()
+            },
+        );
+        stream.put_column(CENTER, -1, 0, true, column, false)?;
+        let scene = stream.prepare_lod(CENTER)?.unwrap();
+        assert!(!scene.section_has_sky(-1));
+        assert!(scene.section_has_sky(0));
+        for y in -16..16 {
+            let pos = [-12, y, 7];
+            assert_eq!(scene.light(pos), [if y < 0 { 0 } else { 15 }, 0]);
+            assert_eq!(scene.block(pos), usize::from(y < 0));
+            assert_eq!(
+                scene.cells[scene.index(pos).unwrap()].biome,
+                u8::from(y < 0)
+            );
+        }
+    }
     Ok(())
 }
 
@@ -207,6 +248,25 @@ fn biome_sampling_and_channel_separation() -> Result<()> {
 }
 
 #[test]
+fn no_sky_applies_to_saved_light_gaps_and_unloaded_neighbors() -> Result<()> {
+    let mut stream = Stream::new(init(), &[], &[])?;
+    let mut column = col("test:lamp");
+    column.sections.get_mut(&-1).unwrap().sky = vec![255; 2048];
+    column.sections.insert(
+        1,
+        Section {
+            states: vec![mca::air()],
+            ..Default::default()
+        },
+    );
+    stream.put_column(CENTER, -1, 0, false, column, false)?;
+    let scene = stream.prepare(CENTER)?.unwrap();
+    assert_eq!(scene.light([-5, -1, 5]), [0, 11]);
+    assert!(scene.cells.iter().all(|cell| cell.light < 16));
+    Ok(())
+}
+
+#[test]
 fn submerged_camera_uses_the_host_fluid_without_a_water_block() -> Result<()> {
     let mut doc = init();
     doc["blockInfo"]["minecraft:water"] = json!({
@@ -219,6 +279,14 @@ fn submerged_camera_uses_the_host_fluid_without_a_water_block() -> Result<()> {
         water.encode_utf16().collect::<Vec<_>>(),
         [32, 8 * 4096, 4096 + 32]
     );
+    let previous = stream.prepare(CENTER)?.unwrap().cells.clone();
+    stream.report_climate = false;
+    let mut compact =
+        stream.put_column(CENTER, -1, 0, true, col("minecraft:bubble_column"), false)?;
+    assert!(compact.get("climate").is_none());
+    compact["climate"] = report["climate"].clone();
+    assert_eq!(compact, report);
+    assert_eq!(stream.prepare(CENTER)?.unwrap().cells, previous);
     Ok(())
 }
 

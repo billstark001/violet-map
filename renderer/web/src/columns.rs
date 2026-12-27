@@ -188,12 +188,14 @@ impl ColumnRenderer {
         nether_cardinal: bool,
         chunk: &[u8],
         entities: &[u8],
+        include_climate: Option<bool>,
     ) -> Result<String, JsError> {
         let cardinal = if nether_cardinal {
             CardinalLighting::Nether
         } else {
             CardinalLighting::Default
         };
+        self.stream.report_climate = include_climate.unwrap_or(true);
         self.stream
             .put(key, [cx, cz], sky, cardinal, chunk, entities)
             .map(|v| v.to_string())
@@ -253,7 +255,7 @@ impl ColumnRenderer {
         let Some((cx, cz, _, _, sky)) = self.stream.bounds(key) else {
             return Ok(JsValue::NULL);
         };
-        let Some(scene) = self.stream.prepare(key).map_err(error)? else {
+        let Some(scene) = self.stream.prepare_lod(key).map_err(error)? else {
             return Ok(JsValue::NULL);
         };
         let Some(mesh) = lod::mesh(scene, cx, cz, step, sky, &mut self.palette) else {

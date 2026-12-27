@@ -108,8 +108,75 @@ fn dark_section_can_have_a_sunlit_top_at_the_section_boundary() -> anyhow::Resul
     assert!(!scene.section_has_sky(-1));
     let ground = mesh(scene, 0, 0, 16, true, &mut palette).unwrap();
     assert_eq!(ground.max[1], 0.);
+    // Unloaded columns must not expose the entire dark underground wall.
+    assert_eq!(ground.indices.len(), 6);
     assert_eq!(&ground.lights[..2], &[255, 0]);
     Ok(())
+}
+
+#[test]
+fn dark_sections_keep_sunlit_cliffs_and_overhangs() -> anyhow::Result<()> {
+    use crate::{
+        mca::{Column, Section, air},
+        stream::Stream,
+    };
+    let init = json!({"blockInfo":{"minecraft:stone":{"occludes":true,"filter":15}}});
+    let mut stream = Stream::new(init.clone(), &[], &[])?;
+    let mut palette = Palette::new(&init);
+    let column = |solid, lit_center| {
+        let mut col = Column::default();
+        for y in -1..=1 {
+            let rock = solid && y >= 0;
+            let mut sky = vec![if rock { 0 } else { 255 }; 2048];
+            if lit_center && y == 0 {
+                // Force a full scan. This buried light cannot reach any face.
+                sky[1092] = 15;
+            }
+            col.sections.insert(
+                y,
+                Section {
+                    states: vec![if rock {
+                        json!({"name":"minecraft:stone"})
+                    } else {
+                        air()
+                    }],
+                    sky,
+                    ..Default::default()
+                },
+            );
+        }
+        col
+    };
+    for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+        stream.put_column(&format!("{x},{z}"), x, z, true, column(false, false), false)?;
+    }
+    let mut render = |lit| -> anyhow::Result<_> {
+        stream.put_column("0,0", 0, 0, true, column(true, lit), false)?;
+        let scene = stream.prepare("0,0")?.unwrap();
+        assert_eq!(scene.section_has_sky(0), lit);
+        Ok(mesh(scene, 0, 0, 4, true, &mut palette).unwrap())
+    };
+    let actual = render(false)?;
+    let reference = render(true)?;
+    assert_eq!(actual.min[1], 0.);
+    assert_eq!(actual.positions, reference.positions);
+    assert_eq!(actual.lights, reference.lights);
+    Ok(())
+}
+
+#[test]
+fn stacked_water_has_no_submerged_bottom_faces_between_voxels() {
+    let mut scene = crate::sample::liquids();
+    scene
+        .set(&[[3, 4, 3, 1], [3, 5, 3, 3], [3, 6, 3, 10]])
+        .unwrap();
+    let mut colors = palette();
+    let m = mesh(&scene, 0, 0, 1, true, &mut colors).unwrap();
+    // Three rings of side faces, one exposed bottom and one surface.
+    assert_eq!(m.indices.len(), (4 * 3 + 2) * 6);
+    scene.set(&[[3, 5, 3, 8]]).unwrap();
+    let m = mesh(&scene, 0, 0, 1, true, &mut colors).unwrap();
+    assert!(m.indices.len() > (4 * 3 + 2) * 6);
 }
 
 #[test]
