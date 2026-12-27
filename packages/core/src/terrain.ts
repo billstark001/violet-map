@@ -110,6 +110,13 @@ export function terrainOnly(raw: Uint8Array, cx: number, cz: number) {
     isLightOn: 'byte',
     sections: 'list',
   });
+  // Empty End columns can carry an explicit TAG_End list. A Y-only
+  // section represents their empty terrain in both renderer backends.
+  if (clean.sections?.value.value.length === 0 && ['end', 'compound'].includes(clean.sections.value.type)) {
+    const y = clean.yPos?.value ?? 0;
+    if (y < -128 || y > 127) throw new Error('invalid empty column Y');
+    clean.sections.value = { type: 'compound', value: [{ Y: { type: 'byte', value: y } }] };
+  }
   const sections = clean.sections?.value;
   if (
     clean.xPos?.value !== cx ||

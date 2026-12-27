@@ -104,6 +104,16 @@ test('terrain export samples modern per-block biome grids at cell centers and va
   assert.throws(() => terrainOnly(writeUncompressed(modern), 0, 0), /invalid palette index/);
 });
 
+test('terrain export preserves explicitly empty End columns while rejecting missing section lists', () => {
+  const empty = chunk(0, 4671);
+  empty.value.sections = { type: 'list', value: { type: 'end', value: [] } };
+  const raw = terrainOnly(writeUncompressed(empty), 0, 0);
+  assert.deepEqual(nbt.simplify(parseUncompressed(raw)).sections, [{ Y: -4 }]);
+  assert.deepEqual(terrainOnly(raw, 0, 0), raw);
+  delete empty.value.sections;
+  assert.throws(() => terrainOnly(writeUncompressed(empty), 0, 0), /modern Java chunk/);
+});
+
 test('terrain export rejects invalid coordinates, palette lengths, indices, state text and light arrays', () => {
   assert.throws(() => terrainOnly(writeUncompressed(chunk(0)), 1, 0), /modern Java chunk/);
   for (const [edit, expected] of [
