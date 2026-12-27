@@ -22,6 +22,27 @@ All notable changes to Violet Map are documented in this file. Entries follow th
 
 ## [Unreleased]
 
+## [0.5.1] - unreleased
+
+### Upgrade notes
+
+- Upgrade the viewer, API, publisher and WebAssembly modules together. [Re-import the Java client](docs/viewer-and-assets.md#assets-and-local-worlds) and republish the resources and any enabled Top Map layers. The new viewer requires an RGBA atlas (schema 2) and dimension lighting data. Unchanged terrain packs can be reused. Cached meshes rebuild on first use.
+
+### Added
+
+- The renderer builds static models for blocks such as beds, banners, bells and signs from block states. Conduit poses reflect surrounding water and frame blocks. Terrain-only publications still omit block entity content such as sign text.
+- Camera fog follows nearby biomes and water levels. Sky color, lighting and fog change with the dimension and time of day.
+
+### Fixed
+
+- Water surfaces, flowing edges and submerged faces now account for adjacent shapes, waterlogged blocks and biome boundaries. Distant terrain and Top Map preserve exposed water and partially covered surfaces.
+- Corrected ambient occlusion, emissive lighting and shading on partial faces. Sunlit surfaces remain visible along dark section boundaries.
+- Restored camera data on mesh cache hits and prevented stale reads from replacing newer terrain. The importer and reader validate dimension timelines and atlas entries before rendering.
+
+### Changed
+
+- The publisher packs animated textures more tightly. The renderer shares compiled block rules, skips unnecessary work on hidden surfaces and avoids sending duplicate climate data from secondary workers. See the [WebAssembly measurements](renderer/bench/wasm-size.md).
+
 ## [0.5.0] - 2026-12-27
 
 ### Upgrade notes
