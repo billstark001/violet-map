@@ -68,6 +68,7 @@ export interface ViewerOptions {
   lodDistance: number;
   schedulerPreset: SchedulerPreset;
   fastMoveMultiplier: number;
+  alwaysFast: boolean;
   inertiaEnabled: boolean;
   viewMode: ViewMode;
   topClipRange: TopClipRange;
@@ -316,26 +317,14 @@ function createCameras(container: HTMLElement, initialView: InitialView): Viewer
   };
 }
 
-function createControls(
-  domElement: HTMLElement,
-  cameras: ViewerCameras,
-  initialView: InitialView,
-  fastMoveMultiplier: number,
-  inertiaEnabled: boolean,
-): ViewerControls {
+function createControls(domElement: HTMLElement, cameras: ViewerCameras, initialView: InitialView): ViewerControls {
   const flyControls = new FlyControls(
     domElement,
     cameras.perspectiveCamera,
     initialView.hasAngles ? { yaw: initialView.yaw, pitch: initialView.pitch } : undefined,
   );
-  flyControls.setFastMultiplier(fastMoveMultiplier);
-  flyControls.setInertiaEnabled(inertiaEnabled);
-
   const topPerspectiveControls = new TopDownControls(domElement, cameras.topPerspectiveCamera);
-  topPerspectiveControls.setFastMultiplier(fastMoveMultiplier);
-
   const topOrthographicControls = new TopDownControls(domElement, cameras.topOrthographicCamera);
-  topOrthographicControls.setFastMultiplier(fastMoveMultiplier);
 
   return { flyControls, topPerspectiveControls, topOrthographicControls };
 }
@@ -356,14 +345,12 @@ function createEngine(
   resources: ViewerResources,
   initialView: InitialView,
   initialViewMode: ViewMode,
-  fastMoveMultiplier: number,
-  inertiaEnabled: boolean,
 ): Engine {
   const { canvas } = display;
   display.setAtlas(resources.atlas);
   const sky = display.setSky(resources.sky);
   display.frame.clear = hexToRgb(0x78a7ff);
-  const controls = createControls(canvas, cameras, initialView, fastMoveMultiplier, inertiaEnabled);
+  const controls = createControls(canvas, cameras, initialView);
   const overlayScene = new OverlayScene(display, createOverlayMediaLoader(decodeOverlayMedia));
   const topMap = new TopMapRuntime(new TopMapScene(display.terrain), terrain.budget.topMapResidentTiles);
 
@@ -655,10 +642,9 @@ function createChunkRuntime(
   );
 }
 
-function updateFastMoveMultiplier(engine: Engine | null, fastMoveMultiplier: number) {
-  engine?.flyControls.setFastMultiplier(fastMoveMultiplier);
-  engine?.topPerspectiveControls.setFastMultiplier(fastMoveMultiplier);
-  engine?.topOrthographicControls.setFastMultiplier(fastMoveMultiplier);
+function updateFastMovement(engine: Engine, props: ViewerOptions) {
+  for (const controls of [engine.flyControls, engine.topPerspectiveControls, engine.topOrthographicControls])
+    controls.setFastMultiplier(props.fastMoveMultiplier, props.alwaysFast);
 }
 
 function moveCameraToTarget(engine: Engine, target: CameraPositionRequest, viewMode: ViewMode) {
@@ -810,8 +796,6 @@ export class ViewerController {
         resources,
         restoredView ?? initialView,
         props.viewMode,
-        props.fastMoveMultiplier,
-        props.inertiaEnabled,
       );
       if (previous) {
         for (const key of ['topPerspectiveCamera', 'topOrthographicCamera'] as const) {
@@ -932,6 +916,14 @@ export class ViewerController {
     const engine = this.engine;
     if (!engine) return;
     const props = this.props;
+    if (
+      !previous ||
+      previous.fastMoveMultiplier !== props.fastMoveMultiplier ||
+      previous.alwaysFast !== props.alwaysFast
+    )
+      updateFastMovement(engine, props);
+    if (!previous || previous.inertiaEnabled !== props.inertiaEnabled)
+      engine.flyControls.setInertiaEnabled(props.inertiaEnabled);
     const contextChanged = !previous || previous.world !== props.world || previous.dimension !== props.dimension;
     if (contextChanged) {
       this.chunks?.dispose();
@@ -963,10 +955,6 @@ export class ViewerController {
         this.chunks = chunks;
       }
     }
-    if (!previous || previous.fastMoveMultiplier !== props.fastMoveMultiplier)
-      updateFastMoveMultiplier(engine, props.fastMoveMultiplier);
-    if (!previous || previous.inertiaEnabled !== props.inertiaEnabled)
-      engine.flyControls.setInertiaEnabled(props.inertiaEnabled);
     if (
       contextChanged ||
       previous?.schedulerPreset !== props.schedulerPreset ||

@@ -396,6 +396,64 @@ test('control disposal stops held movement, releases locks and tolerates denied 
   }
 });
 
+test('chords preserve both axes and acceleration across input methods, key orders and releases', (t) => {
+  const previous = { document: globalThis.document, window: globalThis.window, HTMLElement: globalThis.HTMLElement };
+  const events = new FakeEvents();
+  const canvas = new FakeElement('CANVAS');
+  Object.assign(globalThis, {
+    document: Object.assign(events, { pointerLockElement: null, activeElement: canvas }),
+    window: new FakeEvents(),
+    HTMLElement: FakeElement,
+  });
+  t.after(() => Object.assign(globalThis, previous));
+  for (const mode of ['fly', 'topPerspective', 'topOrthographic']) {
+    const camera = mode === 'topOrthographic' ? new OrthographicCamera() : new PerspectiveCamera();
+    const controls =
+      mode === 'fly'
+        ? new FlyControls(canvas as unknown as HTMLElement, camera)
+        : new TopDownControls(canvas as unknown as HTMLElement, camera);
+    const distance = (mode === 'fly' ? 12 : mode === 'topPerspective' ? 24 : 96) * 4;
+    for (const [side, sign] of [
+      ['KeyA', -1],
+      ['KeyD', 1],
+    ] as const) {
+      for (const order of [
+        ['KeyR', 'KeyW', side],
+        ['KeyW', side, 'KeyR'],
+        [side, 'KeyR', 'KeyW'],
+        ['ArrowUp', sign === 1 ? 'ArrowRight' : 'ArrowLeft'],
+      ]) {
+        const handsFree = order.length === 2;
+        controls.setFastMultiplier(4, handsFree);
+        camera.position.set(0, 0, 0);
+        for (const code of order) {
+          const event = {
+            code: code === side ? 'Unidentified' : code,
+            key: code.slice(-1).toLowerCase(),
+            target: canvas,
+            isComposing: code === 'KeyR' || code === 'KeyW',
+          };
+          events.emit('keydown', event);
+          events.emit('keydown', { ...event, repeat: true });
+        }
+        controls.update(1);
+        assert.ok(Math.abs(camera.position.z + distance / Math.SQRT2) < 1e-9, mode + ' forward');
+        assert.ok(Math.abs(camera.position.x - (sign * distance) / Math.SQRT2) < 1e-9, mode + ' strafe');
+        for (const code of order)
+          events.emit('keyup', {
+            code: code === side ? '' : code,
+            key: code.slice(-1),
+            target: new FakeElement('INPUT'),
+          });
+        const stopped = camera.position.clone();
+        controls.update(1);
+        assert.deepEqual(camera.position, stopped);
+      }
+    }
+    controls.dispose();
+  }
+});
+
 test('Ctrl and R accelerate every camera equally; Command release cannot leave movement held', () => {
   const previous = { document: globalThis.document, window: globalThis.window, HTMLElement: globalThis.HTMLElement };
   const events = new FakeEvents();

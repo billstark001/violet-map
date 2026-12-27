@@ -38,16 +38,36 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 
 /** Consume only camera keys, preserving editing shortcuts and clearing releases
  * even when focus moved into an input while the key was held. */
-function handleMovementKey(e: KeyboardEvent, keys: Set<string>, supported: ReadonlySet<string>): void {
+function handleMovementKey(
+  e: KeyboardEvent,
+  keys: Set<string>,
+  supported: ReadonlySet<string>,
+  canvas: HTMLElement,
+): void {
+  // Prefer physical keys across layouts. Some keyboards deliver a usable
+  // letter but no physical code. Apply the same mapping on release.
+  let code = e.code;
+  if (!code || code === 'Unidentified') {
+    if (/^[wasdr]$/i.test(e.key)) code = 'Key' + e.key.toUpperCase();
+    else if (e.key === ' ') code = 'Space';
+    else code = e.key;
+  }
   if (e.type === 'keyup') {
-    keys.delete(e.code);
+    keys.delete(code);
     // macOS may omit the other key releases while Command is held.
-    if (e.code === 'MetaLeft' || e.code === 'MetaRight') keys.clear();
+    if (code === 'MetaLeft' || code === 'MetaRight' || code === 'Meta') keys.clear();
     return;
   }
-  if (e.defaultPrevented || e.isComposing || !supported.has(e.code) || isInteractiveTarget(e.target)) return;
+  if (e.defaultPrevented || !supported.has(code) || isInteractiveTarget(e.target)) return;
+  // An IME can flag one key in a chord as composing on a non-editable
+  // canvas. Only accept physical navigation there when the map owns input.
+  if (
+    e.isComposing &&
+    !(e.target === canvas && (document.activeElement === canvas || document.pointerLockElement === canvas))
+  )
+    return;
   e.preventDefault();
-  keys.add(e.code);
+  keys.add(code);
 }
 
 function focusViewport(dom: HTMLElement): void {
@@ -165,6 +185,7 @@ class PitchInput {
 /** Pointer-lock flight with WASD, Space/Shift and Control/R acceleration. Call
  * update with elapsed seconds; dispose disables movement and releases the lock. */
 export class FlyControls {
+  private alwaysFast = false;
   private keys = new Set<string>();
   private enabled = true;
   private yaw = 0;
@@ -213,7 +234,7 @@ export class FlyControls {
   }
   private onKey = (e: KeyboardEvent) => {
     if (!this.enabled) return;
-    handleMovementKey(e, this.keys, FLY_KEYS);
+    handleMovementKey(e, this.keys, FLY_KEYS, this.dom);
   };
   private onClick = async () => {
     if (!this.enabled) return;
@@ -268,15 +289,16 @@ export class FlyControls {
     this.yaw = normalizeFlyYaw(this.yaw - this.lookX.take() * yawSensitivity((this.pitch + pitch) / 2));
     this.pitch = pitch;
     this.camera.rotation.set(this.pitch, this.yaw, 0);
-    const multiplier = FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
+    const multiplier =
+      this.alwaysFast || FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
     const speed = this.baseSpeed * multiplier;
     this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.right.set(-this.forward.z, 0, this.forward.x);
     this.move.set(0, 0, 0);
-    if (this.keys.has('KeyW')) this.move.add(this.forward);
-    if (this.keys.has('KeyS')) this.move.sub(this.forward);
-    if (this.keys.has('KeyD')) this.move.add(this.right);
-    if (this.keys.has('KeyA')) this.move.sub(this.right);
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.move.add(this.forward);
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.move.sub(this.forward);
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.move.add(this.right);
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.move.sub(this.right);
     if (this.keys.has('Space')) this.move.y += 1;
     if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) this.move.y -= 1;
 
@@ -308,7 +330,8 @@ export class FlyControls {
     this.velocity.set(0, 0, 0);
   }
 
-  setFastMultiplier(value: number) {
+  setFastMultiplier(value: number, alwaysFast = false) {
+    this.alwaysFast = alwaysFast;
     this.fastMultiplier = Math.max(1, Math.min(16, Number.isFinite(value) ? value : 4));
   }
 
@@ -354,6 +377,7 @@ export class FlyControls {
 /** Top-down pan/zoom for orthographic and perspective cameras. Drag ownership
  * ends on pointer loss, blur, disable or dispose; update receives seconds. */
 export class TopDownControls {
+  private alwaysFast = false;
   private keys = new Set<string>();
   private enabled = true;
   private baseSpeed = 96;
@@ -363,7 +387,7 @@ export class TopDownControls {
   private readonly move = new Vector3();
   private readonly onKey = (e: KeyboardEvent) => {
     if (!this.enabled) return;
-    handleMovementKey(e, this.keys, TOP_KEYS);
+    handleMovementKey(e, this.keys, TOP_KEYS, this.dom);
   };
   private readonly onWheel = (e: WheelEvent) => {
     if (!this.enabled) return;
@@ -431,7 +455,8 @@ export class TopDownControls {
   update(dt: number) {
     if (!this.enabled) return;
     this.lockTopDown();
-    const multiplier = FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
+    const multiplier =
+      this.alwaysFast || FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
     this.move.set(0, 0, 0);
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.move.z -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.move.z += 1;
@@ -450,7 +475,8 @@ export class TopDownControls {
     this.lockTopDown();
   }
 
-  setFastMultiplier(value: number) {
+  setFastMultiplier(value: number, alwaysFast = false) {
+    this.alwaysFast = alwaysFast;
     this.fastMultiplier = Math.max(1, Math.min(16, Number.isFinite(value) ? value : 4));
   }
 

@@ -35,6 +35,17 @@ test('settings tolerate malformed storage and clamp invalid numeric and enum sta
   createSettingsStore('', unavailable).persist(false);
 });
 
+test('hands-free acceleration is opt-in and persists independently of speed', () => {
+  const storage = memory('{}');
+  const store = createSettingsStore('', storage);
+  assert.equal(store.state.value.alwaysFast, false);
+  store.update({ alwaysFast: true, fastMoveMultiplier: 3 });
+  store.persist(true);
+  const next = createSettingsStore('', storage);
+  assert.equal(next.state.value.alwaysFast, true);
+  assert.equal(next.state.value.fastMoveMultiplier, 3);
+});
+
 test('downloaded resource storage defaults on independently of mesh retention and respects session overrides', () => {
   const storage = memory(JSON.stringify({ idbCacheEnabled: false }));
   const store = createSettingsStore('', storage);
