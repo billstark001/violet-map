@@ -43,6 +43,9 @@ test('atlas keeps animation frames when interpolation would exceed the pixel bud
     });
     const { manifest } = await (await prepareTextureAtlas(['test:block/sheet'])).generate();
     assert.equal(manifest.schemaVersion, 2);
+    assert.deepEqual([manifest.width, manifest.height], [1024, 544]);
+    const sheet = manifest.index['test:block/sheet'];
+    assert.equal((sheet.v1 - sheet.v0) * manifest.height, 256);
     assert.deepEqual(manifest.avgColors['test:block/sheet'], [1, 1, 1, 180 / 255]);
     assert.equal(manifest.index['test:block/sheet'].animation?.frames.length, 4);
     assert.deepEqual(manifest.index['test:block/sheet'].animation?.times, [255, 255, 255, 255]);

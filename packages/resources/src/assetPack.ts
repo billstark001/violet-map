@@ -478,18 +478,21 @@ export function createAssetPack(config: AssetPackOptions) {
     y: number;
   }
 
-  function packTiles(tiles: TextureTile[], pad: number): { size: number; placements: PackedTile[] } {
+  function packTiles(tiles: TextureTile[], pad: number) {
     const area = tiles.reduce((sum, tile) => sum + (tile.width + pad * 2) * (tile.height + pad * 2), 0);
     const widest = tiles.reduce((max, tile) => Math.max(max, tile.width + pad * 2), 1);
     let width = 1;
     while (width < widest || width * width < area) width *= 2;
 
+    // Only sort placements. Preserve the sprite IDs and animation order.
+    const order = tiles.map((_, i) => i).sort((a, b) => tiles[b].height - tiles[a].height);
     const layout = (atlasWidth: number): { height: number; placements: PackedTile[] } => {
       const placements: PackedTile[] = [];
       let x = 0,
         y = 0,
         rowHeight = 0;
-      for (const tile of tiles) {
+      for (const i of order) {
+        const tile = tiles[i];
         const cellWidth = tile.width + pad * 2;
         const cellHeight = tile.height + pad * 2;
         if (x > 0 && x + cellWidth > atlasWidth) {
@@ -497,7 +500,7 @@ export function createAssetPack(config: AssetPackOptions) {
           y += rowHeight;
           rowHeight = 0;
         }
-        placements.push({ x, y });
+        placements[i] = { x, y };
         x += cellWidth;
         rowHeight = Math.max(rowHeight, cellHeight);
       }
@@ -510,7 +513,9 @@ export function createAssetPack(config: AssetPackOptions) {
       packed = layout(width);
     }
     if (width > 8192) throw new Error(`texture atlas exceeds 8192px: ${width}`);
-    return { size: width, placements: packed.placements };
+    // Match the native packer. Keep the padding aligned across four mip
+    // levels without uploading the empty lower part of a square atlas.
+    return { width, height: Math.ceil(packed.height / 16) * 16, placements: packed.placements };
   }
 
   async function buildTextureAtlasInner(
@@ -531,11 +536,11 @@ export function createAssetPack(config: AssetPackOptions) {
     });
     const pad = 8;
     const allTiles = sprites.flatMap((sprite) => sprite.tiles);
-    const { size, placements } = packTiles(allTiles, pad);
+    const { width, height, placements } = packTiles(allTiles, pad);
 
-    if (size * size * 4 > 32 * 1024 ** 2)
+    if (width * height * 4 > 32 * 1024 ** 2)
       throw new ResourceError('RESOURCE_BUSY', 'atlas canvas exceeds reserved work memory');
-    const png = new PNG({ width: size, height: size, colorType: 6 });
+    const png = new PNG({ width, height, colorType: 6 });
     const index: AtlasIndex = {};
     const avgColors: TextureAverages = {};
     const hasAlpha: TextureAlphaMap = {};
@@ -550,10 +555,10 @@ export function createAssetPack(config: AssetPackOptions) {
         const ty = y + pad;
         blitPaddedTile(png, tile, x, y, pad);
         frameRects.push({
-          u0: tx / size,
-          v0: ty / size,
-          u1: (tx + tile.width) / size,
-          v1: (ty + tile.height) / size,
+          u0: tx / width,
+          v0: ty / height,
+          u1: (tx + tile.width) / width,
+          v1: (ty + tile.height) / height,
         });
         firstStats ??= tileStats(tile);
         tileIndex++;
@@ -572,8 +577,8 @@ export function createAssetPack(config: AssetPackOptions) {
     const manifest: AtlasDocument = {
       schemaVersion: 2,
       image: artifactRef(bytes, 'image/png', 'png'),
-      width: size,
-      height: size,
+      width,
+      height,
       index,
       avgColors,
       hasAlpha,
@@ -613,7 +618,7 @@ export function createAssetPack(config: AssetPackOptions) {
     }));
     const key = actionKey({
       generator: 'atlas',
-      version: 2,
+      version: 3,
       format: 'atlas-v2',
       params: { ids: normalized, animations: JSON.parse(JSON.stringify(textureAnimations ?? {})), padding: 8 },
       dependencies,
