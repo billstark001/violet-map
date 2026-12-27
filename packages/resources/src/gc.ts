@@ -52,7 +52,7 @@ export async function collectPublicationGarbage(
     for (const region of root.manifest.regions) {
       if (region.index) artifact(region.index);
       marks.add('control:indexes/' + region.artifact.digest + '.json');
-      for (const entry of (await store.page(region.artifact)).chunks) artifact(entry.artifact);
+      for (const entry of (await store.page(region.artifact)).chunks) artifact(entry.pack?.artifact ?? entry.artifact);
     }
   }
   for await (const object of target.inventory())

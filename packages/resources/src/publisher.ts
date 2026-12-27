@@ -27,6 +27,7 @@ import { Singleflight } from './singleflight.js';
 import { type SnapshotGate, type SnapshotToken } from './snapshotGate.js';
 import { resourceJsonBytes, projectionKey } from './engineSupport.js';
 import { publicRegionIndex } from './regionIndex.js';
+import { TerrainPublication, terrainMetrics, type TerrainSnapshot } from './terrainPublication.js';
 
 interface ResourcePublisherOptions {
   config: ResourceEngineConfig;
@@ -65,6 +66,7 @@ export interface PublicationTask {
 
 /** Builds and verifies complete closures before committing an authoritative head. */
 export class ResourcePublisher {
+  readonly incrementalMetrics = terrainMetrics();
   private closed = false;
   private publicationTimer?: ReturnType<typeof setTimeout>;
   private dirtySince = 0;
@@ -332,11 +334,30 @@ export class ResourcePublisher {
     return (await this.buildPublication(undefined, true)) as PublicationManifest;
   }
 
+  /** Offline only. The caller holds the export lock for the entire operation.
+   * The ordinary publish/prepare/API paths never trust external change hints. */
+  async publishIncremental(expectedHead: string | null, snapshot: TerrainSnapshot, signal?: AbortSignal) {
+    if (this.options.config.resources.delivery.mode !== 'public')
+      throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'terrain publication requires public delivery');
+    const frozen = {
+      targetIdentity: snapshot.targetIdentity,
+      regionDigests: { ...snapshot.regionDigests },
+    };
+    return (await this.buildPublication(
+      expectedHead,
+      false,
+      undefined,
+      signal,
+      frozen,
+    )) as import('@violet-map/core/resources').PublicationHead;
+  }
+
   private async buildPublication(
     expectedHead: string | null | undefined,
     prepareOnly: boolean,
     expectedManifest?: string,
     signal?: AbortSignal,
+    snapshot?: TerrainSnapshot,
   ) {
     if (
       !this.options.config.resources.roles.includes('publish') ||
@@ -352,6 +373,7 @@ export class ResourcePublisher {
       automatic: expectedHead === undefined,
       prepareOnly,
       expectedManifest: expectedManifest ?? null,
+      snapshot: snapshot ? sha256(canonicalJson(snapshot)) : null,
     });
     return this.builds.run(
       'publication:' + intent,
@@ -373,9 +395,30 @@ export class ResourcePublisher {
               throw new ResourceError('PUBLICATION_CONFLICT', 'expected publication head changed');
             const store = this.options.store!;
             const previousPublication = previous ? await store.manifest(previous) : undefined;
+            const metadata = new ByteBudget(Math.floor(this.options.config.resources.cache.metadataBytes / 4));
+            const track = (value: unknown) => metadata.reserve(256 + resourceJsonBytes(value).byteLength * 4);
+            const changes: ArtifactRef[] = [];
+            const record = (ref: ArtifactRef) => {
+              track(ref);
+              changes.push(ref);
+            };
+            Object.assign(this.incrementalMetrics, terrainMetrics());
+            const terrain = snapshot
+              ? new TerrainPublication(
+                  snapshot,
+                  previousPublication,
+                  store,
+                  this.options.target!,
+                  this.options.mounts.worlds!,
+                  this.repo().work,
+                  this.concurrency,
+                  this.incrementalMetrics,
+                  record,
+                )
+              : undefined;
             const generation = this.options.coordinator.generation;
             taskSignal.throwIfAborted();
-            const root = await this.options.renderRoot(token, previousPublication);
+            const root = await this.options.renderRoot(token, terrain ? undefined : previousPublication);
             taskSignal.throwIfAborted();
             const worlds = await this.options.dynamic!.worldStore.listWorlds();
             const manifest: PublicationManifest = {
@@ -384,6 +427,7 @@ export class ResourcePublisher {
               archiveIds: {},
               sourceScopes: {},
               renderRoot: root.digest,
+              ...(terrain ? { incrementalTarget: terrain.targetDigest } : {}),
               worlds,
               entries: [...root.entries],
               regions: [],
@@ -391,10 +435,19 @@ export class ResourcePublisher {
               topMaps: {},
               overlays: [],
             };
-            const metadata = new ByteBudget(Math.floor(this.options.config.resources.cache.metadataBytes / 4));
-            const track = (value: unknown) => metadata.reserve(256 + resourceJsonBytes(value).byteLength * 4);
             track(manifest);
-            const distinct = this.distinctObjects();
+            const unseen = this.distinctObjects();
+            const inherited = new Set<string>();
+            const key = (ref: ArtifactRef) => publicObjectKey(ref) + ':' + ref.bytes;
+            for (const entry of terrain?.previous?.entries ?? []) {
+              inherited.add(key(entry.artifact));
+              if (entry.image) inherited.add(key(entry.image));
+            }
+            const distinct = (ref: ArtifactRef) => {
+              if (!unseen(ref) || (terrain && inherited.has(key(ref)))) return false;
+              if (terrain) record(ref);
+              return true;
+            };
             const publish = async (entry: PublicationEntry) => {
               if (prepareOnly) this.options.generator.discard(entry);
               else await this.publishEntry(entry, token, taskSignal, distinct);
@@ -447,69 +500,83 @@ export class ResourcePublisher {
                   throw new ResourceError('RESOURCE_BUSY', 'world coverage exceeds publication metadata budget');
                 manifest.coverage[projectionKey(world.id, dimension)] = coverage;
                 track(coverage);
-                const coordinates = new Map<string, { rx: number; rz: number; mask?: string; overrides: number[] }>();
-                for (const r of coverage.regions)
-                  coordinates.set(`${r.x},${r.z}`, { rx: r.x, rz: r.z, mask: r.mask, overrides: [] });
-                for (const c of coverage.chunks) {
-                  const rx = Math.floor(c.cx / 32),
-                    rz = Math.floor(c.cz / 32);
-                  const key = `${rx},${rz}`;
-                  let group = coordinates.get(key);
-                  if (!group) coordinates.set(key, (group = { rx, rz, overrides: [] }));
-                  group.overrides.push((c.cx & 31) + (c.cz & 31) * 32);
-                }
-                for (const { rx, rz, mask, overrides } of [...coordinates.values()].sort(
-                  (a, b) => a.rx - b.rx || a.rz - b.rz,
-                )) {
-                  taskSignal.throwIfAborted();
-                  const oldRegion =
-                    previousPublication && store.region(previousPublication, world.id, dimension, rx, rz);
-                  const oldChunks = new Map<number, PublicationEntry>();
-                  if (oldRegion) {
-                    const oldPage = await store.page(oldRegion.artifact);
-                    for (const entry of oldPage.chunks) {
-                      const s = entry.selector;
-                      if (s.kind === 'chunk') oldChunks.set((s.cx & 31) + (s.cz & 31) * 32, entry);
-                    }
+                if (terrain) {
+                  for (const region of await terrain.dimension(world.id, dimension, coverage, taskSignal)) {
+                    track(region);
+                    manifest.regions.push(region);
                   }
-                  const bits = mask ? new Uint8Array(Buffer.from(mask, 'base64')) : new Uint8Array(128);
-                  if (bits.byteLength !== 128)
-                    throw new ResourceError('SOURCE_REVISION_UNAVAILABLE', 'invalid region coverage mask');
-                  const selected = new Set(overrides);
-                  for (let i = 0; i < 1024; i++) if (bits[i >> 3] & (1 << (i & 7))) selected.add(i);
-                  const chunks: PublicationEntry[] = [];
-                  await forEachConcurrent(
-                    [...selected].sort((a, b) => a - b),
-                    this.concurrency,
-                    async (i) => {
-                      const selector: ResourceSelector = {
-                        kind: 'chunk',
-                        world: world.id,
-                        dimension,
-                        cx: rx * 32 + (i & 31),
-                        cz: rz * 32 + (i >> 5),
-                      };
-                      const entry = await generate(selector, oldChunks.get(i));
-                      if (!entry)
-                        throw new ResourceError(
-                          'SOURCE_SNAPSHOT_CHANGED',
-                          'covered chunk disappeared during publication',
-                          true,
-                        );
-                      chunks.push(entry);
-                    },
-                  );
-                  const page = regionPage(world.id, dimension, rx, rz, chunks);
-                  const index = publicRegionIndex(page.page);
-                  if (!prepareOnly) {
-                    await store.ensureIndex(page.artifact, page.bytes);
+                } else {
+                  const coordinates = new Map<string, { rx: number; rz: number; mask?: string; overrides: number[] }>();
+                  for (const r of coverage.regions)
+                    coordinates.set(`${r.x},${r.z}`, { rx: r.x, rz: r.z, mask: r.mask, overrides: [] });
+                  for (const c of coverage.chunks) {
+                    const rx = Math.floor(c.cx / 32),
+                      rz = Math.floor(c.cz / 32);
+                    const key = `${rx},${rz}`;
+                    let group = coordinates.get(key);
+                    if (!group) coordinates.set(key, (group = { rx, rz, overrides: [] }));
+                    group.overrides.push((c.cx & 31) + (c.cz & 31) * 32);
+                  }
+                  for (const { rx, rz, mask, overrides } of [...coordinates.values()].sort(
+                    (a, b) => a.rx - b.rx || a.rz - b.rz,
+                  )) {
                     taskSignal.throwIfAborted();
-                    await this.options.target!.ensure(index.artifact, index.bytes);
-                    await this.options.target!.verify(index.artifact, taskSignal);
+                    const oldRegion =
+                      previousPublication && store.region(previousPublication, world.id, dimension, rx, rz);
+                    const oldChunks = new Map<number, PublicationEntry>();
+                    if (oldRegion) {
+                      const oldPage = await store.page(oldRegion.artifact);
+                      for (const entry of oldPage.chunks) {
+                        const s = entry.selector;
+                        if (s.kind === 'chunk') oldChunks.set((s.cx & 31) + (s.cz & 31) * 32, entry);
+                      }
+                    }
+                    const bits = mask ? new Uint8Array(Buffer.from(mask, 'base64')) : new Uint8Array(128);
+                    if (bits.byteLength !== 128)
+                      throw new ResourceError('SOURCE_REVISION_UNAVAILABLE', 'invalid region coverage mask');
+                    const selected = new Set(overrides);
+                    for (let i = 0; i < 1024; i++) if (bits[i >> 3] & (1 << (i & 7))) selected.add(i);
+                    const chunks: PublicationEntry[] = [];
+                    await forEachConcurrent(
+                      [...selected].sort((a, b) => a - b),
+                      this.concurrency,
+                      async (i) => {
+                        const selector: ResourceSelector = {
+                          kind: 'chunk',
+                          world: world.id,
+                          dimension,
+                          cx: rx * 32 + (i & 31),
+                          cz: rz * 32 + (i >> 5),
+                        };
+                        const entry = await generate(selector, oldChunks.get(i));
+                        if (!entry)
+                          throw new ResourceError(
+                            'SOURCE_SNAPSHOT_CHANGED',
+                            'covered chunk disappeared during publication',
+                            true,
+                          );
+                        chunks.push(entry);
+                      },
+                    );
+                    const page = regionPage(world.id, dimension, rx, rz, chunks);
+                    const index = publicRegionIndex(page.page);
+                    if (!prepareOnly) {
+                      await store.ensureIndex(page.artifact, page.bytes);
+                      taskSignal.throwIfAborted();
+                      await this.options.target!.ensure(index.artifact, index.bytes);
+                      await this.options.target!.verify(index.artifact, taskSignal);
+                    }
+                    const region = {
+                      world: world.id,
+                      dimension,
+                      rx,
+                      rz,
+                      artifact: page.artifact,
+                      index: index.artifact,
+                    };
+                    track(region);
+                    manifest.regions.push(region);
                   }
-                  const region = { world: world.id, dimension, rx, rz, artifact: page.artifact, index: index.artifact };
-                  track(region);
-                  manifest.regions.push(region);
                 }
                 const topData = (await this.options.dynamic!.topMap.getTopMapManifest(world.id))?.dimensions[dimension];
                 const topMap = topData ? { ...topData, world: world.id, dimension } : null;
@@ -532,6 +599,7 @@ export class ResourcePublisher {
                 }
               }
             }
+            terrain?.complete();
             if (this.options.content)
               for (const map of await this.options.content.listMaps())
                 for (const dimension of [
@@ -569,14 +637,15 @@ export class ResourcePublisher {
               );
             const verify = async () => {
               taskSignal.throwIfAborted();
-              await this.checkClosure(
-                manifest,
-                async (ref) => {
-                  if (!(await this.options.target!.exists(ref)))
-                    throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'publication closure contains a missing object');
-                },
-                taskSignal,
-              );
+              const check = async (ref: ArtifactRef) => {
+                taskSignal.throwIfAborted();
+                if (!(await this.options.target!.exists(ref)))
+                  throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'publication closure contains a missing object');
+              };
+              // Inherited objects are immutable and protected by the current
+              // committed head. Both commit barriers still check every addition.
+              if (terrain) await forEachConcurrent(changes, this.concurrency, check);
+              else await this.checkClosure(manifest, check, taskSignal);
             };
             const head = await this.options.store!.commit(
               manifest,
@@ -625,7 +694,7 @@ export class ResourcePublisher {
     let objects = 0;
     const distinct = this.distinctObjects();
     const visit = async (entry: PublicationEntry) => {
-      for (const ref of [entry.artifact, ...(entry.image ? [entry.image] : [])]) {
+      for (const ref of [entry.pack?.artifact ?? entry.artifact, ...(entry.image ? [entry.image] : [])]) {
         signal?.throwIfAborted();
         if (distinct(ref)) await check(ref);
         objects++;
@@ -675,8 +744,10 @@ export class ResourcePublisher {
       throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'select an explicit action index to reindex');
     const manifest = await this.options.store!.manifest(head);
     let actions = 0;
+    const distinct = this.distinctObjects();
     const record = async (entry: PublicationEntry) => {
-      if (!(await this.options.target?.exists(entry.artifact)))
+      const ref = entry.pack?.artifact ?? entry.artifact;
+      if (distinct(ref) && !(await this.options.target?.exists(ref)))
         throw new ResourceError('RESOURCE_BACKEND_UNAVAILABLE', 'reindex requires the complete authoritative closure');
       await this.options.repository!.rememberAction(entry.actionKey, entry.artifact);
       actions++;

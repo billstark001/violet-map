@@ -3,14 +3,16 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { deflateSync, gunzipSync } from 'node:zlib';
 import { LocalStorage } from '@violet-map/storage/local';
 import { ResourcePublisher } from '../src/publisher.js';
-import { PublicationStore } from '../src/publication.js';
+import { parsePublicationEntry, PublicationStore } from '../src/publication.js';
+import { createWorldSource } from '../src/sources/worldChunks.js';
 import { SnapshotGate } from '../src/snapshotGate.js';
 import { InvalidationCoordinator } from '../src/invalidation.js';
 import { ResourceGenerator } from '../src/generator.js';
 import { BlobRepository, ByteBudget, MemoryActionIndex, PublicTarget, Singleflight } from '../src/index.js';
-import { artifactRef, verifyArtifact } from '@violet-map/storage';
+import { artifactRef, sha256, verifyArtifact } from '@violet-map/storage';
 
 const deferred = () => {
   let resolve!: () => void;
@@ -135,8 +137,140 @@ async function textureFixture(t: TestContext, count: number, handoffMiB = 64) {
     }
   };
   t.after(() => repository.close());
-  return { publisher, store, gate, options, repository, target, channel, textures };
+  return { publisher, store, gate, options, repository, target, channel, textures, objects };
 }
+
+async function terrainFixture(t: TestContext) {
+  const fixture = await textureFixture(t, 4);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-incremental-terrain-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const source = new LocalStorage(root);
+  const { options } = fixture;
+  options.mounts.worlds = source;
+  options.sessions.sourceScope = async () => sha256('terrain');
+  options.dynamic!.topMap = { getTopMapManifest: async () => null, readTopMapTile: async () => null };
+  options.dynamic!.worldStore = createWorldSource(source, {
+    entities: false,
+    cache: { worldListMs: 0, chunkNbtBytes: 0, regionBytes: 0 },
+  });
+  const regionDigests: Record<string, string> = {};
+  const write = async (rx: number, records: Record<number, string>) => {
+    const key = JSON.stringify(['world', 'minecraft:overworld', rx, 0]);
+    const file = 'world/dimensions/minecraft/overworld/region/r.' + rx + '.0.mca';
+    if (!Object.keys(records).length) {
+      delete regionDigests[key];
+      await source.delete(file);
+      return;
+    }
+    const data = Buffer.alloc((2 + Object.keys(records).length) * 4096);
+    let sector = 2;
+    for (const [slot, content] of Object.entries(records)) {
+      data.writeUInt32BE(sector * 256 + 1, Number(slot) * 4);
+      const bytes = deflateSync(content);
+      data.writeUInt32BE(bytes.length + 1, sector * 4096);
+      data[sector * 4096 + 4] = 2;
+      data.set(bytes, sector * 4096 + 5);
+      sector++;
+    }
+    await source.write(file, data);
+    regionDigests[key] = sha256(data);
+  };
+  await write(-1, { 0: 'one', 31: 'two', 1023: 'three' });
+  await write(1, { 4: 'four' });
+  return { ...fixture, write, snapshot: { regionDigests, targetIdentity: 'terrain-v1' } };
+}
+
+test('offline terrain publication inherits whole regions, pack slices and verified textures', async (t) => {
+  const { publisher, snapshot, store, channel, write, objects, repository, textures } = await terrainFixture(t);
+  const first = await publisher.publishIncremental(null, snapshot);
+  const initial = await store.manifest(first);
+  const previous = await store.page(initial.regions[0].artifact);
+  assert.deepEqual(publisher.incrementalMetrics, {
+    changedRegions: 2,
+    reusedRegions: 0,
+    changedChunks: 4,
+    reusedChunks: 0,
+    packs: 2,
+  });
+  assert.equal(previous.chunks.length, 3);
+  assert.equal(new Set(previous.chunks.map((c) => c.pack!.artifact.digest)).size, 1);
+  for (const entry of previous.chunks) {
+    const { artifact, offset, bytes } = entry.pack!;
+    const pack = objects.get(artifact.digest)!;
+    verifyArtifact(entry.artifact, gunzipSync(pack.subarray(offset, offset + bytes)));
+    assert.throws(() => parsePublicationEntry({ ...entry, pack: { artifact, offset: artifact.bytes, bytes } }), {
+      code: 'UNSUPPORTED_RESOURCE_FORMAT',
+    });
+  }
+  const before = { ...channel };
+  const readPage = t.mock.method(store, 'page');
+  assert.deepEqual(await publisher.publishIncremental(first.publicationId, snapshot), first);
+  assert.equal(readPage.mock.callCount(), 0);
+  assert.deepEqual(channel, before, 'a no-op must not probe any public artifact');
+  assert.deepEqual(publisher.incrementalMetrics, {
+    reusedRegions: 2,
+    changedRegions: 0,
+    reusedChunks: 4,
+    changedChunks: 0,
+    packs: 0,
+  });
+  await write(-1, { 0: 'changed', 31: 'two' });
+  const second = await publisher.publishIncremental(first.publicationId, snapshot);
+  assert.equal(readPage.mock.callCount(), 1);
+  assert.deepEqual(publisher.incrementalMetrics, {
+    reusedRegions: 1,
+    changedRegions: 1,
+    reusedChunks: 2,
+    changedChunks: 1,
+    packs: 1,
+  });
+  assert.equal(channel.uploads - before.uploads, 2, 'one compressed change and one public index');
+  assert.equal(channel.verified - before.verified, 2);
+  assert.equal(channel.checks - before.checks, 4, 'two commit barriers, no checks on inherited objects');
+  const updated = await store.manifest(second);
+  const current = await store.page(updated.regions[0].artifact);
+  assert.equal(current.chunks.length, 2);
+  assert.deepEqual(current.chunks[1], previous.chunks[1]);
+  assert.notEqual(current.chunks[0].pack!.artifact.digest, previous.chunks[0].pack!.artifact.digest);
+  assert.deepEqual(updated.regions[1], initial.regions[1]);
+  await write(1, {});
+  textures.set('minecraft:block/texture_1', new Uint8Array([1, 2, 3]));
+  const third = await publisher.publishIncremental(second.publicationId, snapshot);
+  assert.equal((await store.manifest(third)).regions.length, 1);
+  assert.equal(channel.uploads - before.uploads, 3, 'deletion and a changed texture only upload that texture');
+  assert.equal((await publisher.verify()).publicationId, third.publicationId);
+  assert.equal(await publisher.reindex(), textures.size + 2);
+  assert.equal(repository.work.bytes, 0);
+  assert.equal(repository.handoff.budget.bytes, 0);
+});
+
+test('incremental snapshots fail closed on drift, target changes and public integrity errors', async (t) => {
+  const { publisher, store, snapshot, channel, target, write, repository } = await terrainFixture(t);
+  const first = await publisher.publishIncremental(null, snapshot);
+  await assert.rejects(publisher.publishIncremental(null, snapshot), { code: 'PUBLICATION_CONFLICT' });
+  await assert.rejects(publisher.publishIncremental(first.publicationId, { ...snapshot, regionDigests: {} }), {
+    code: 'SOURCE_SNAPSHOT_CHANGED',
+  });
+  const more = { ...snapshot.regionDigests, unexpected: sha256('not in source') };
+  await assert.rejects(publisher.publishIncremental(first.publicationId, { ...snapshot, regionDigests: more }), {
+    code: 'SOURCE_SNAPSHOT_CHANGED',
+  });
+  const before = { ...channel };
+  const next = await publisher.publishIncremental(first.publicationId, {
+    ...snapshot,
+    targetIdentity: 'another bucket',
+  });
+  assert.equal(channel.verified - before.verified, before.verified, 'changing targets requires full verification');
+  const stale = { ...snapshot.regionDigests };
+  await write(1, { 4: 'four', 5: 'new' });
+  await assert.rejects(publisher.publishIncremental(next.publicationId, { ...snapshot, regionDigests: stale }), {
+    code: 'SOURCE_SNAPSHOT_CHANGED',
+  });
+  target.exists = async () => false;
+  await assert.rejects(publisher.publishIncremental(next.publicationId, snapshot), { code: 'RESOURCE_NOT_PUBLISHED' });
+  assert.deepEqual(await store.head(), next);
+  assert.equal(repository.work.bytes, 0);
+});
 
 test('a large texture catalog is deterministic, bounded and reuses unchanged public artifacts', async (t) => {
   const count = 3664;

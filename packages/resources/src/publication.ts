@@ -57,6 +57,7 @@ export function parsePublicationEntry(value: unknown): PublicationEntry {
     'contentDigest',
     'terrainDigest',
     'entityDigest',
+    'pack',
   ]);
   const result: PublicationEntry = {
     selector: parseResourceSelector(v.selector),
@@ -77,7 +78,27 @@ export function parsePublicationEntry(value: unknown): PublicationEntry {
   if (result.selector.kind === 'chunk') {
     if (!result.contentDigest || !result.terrainDigest)
       throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'chunk publication requires content digests');
-  } else if (['contentDigest', 'terrainDigest', 'entityDigest'].some((key) => v[key] !== undefined))
+    if (v.pack !== undefined) {
+      const pack = document(v.pack, ['artifact', 'offset', 'bytes']);
+      const artifact = parseArtifactRef(pack.artifact);
+      const offset = pack.offset as number,
+        bytes = pack.bytes as number;
+      if (
+        artifact.format !== 'chunk-pack-gzip-v1' ||
+        artifact.mediaType !== 'application/octet-stream' ||
+        artifact.bytes > 8 * 1024 ** 2 ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        !Number.isSafeInteger(bytes) ||
+        bytes < 1 ||
+        offset + bytes > artifact.bytes ||
+        result.artifact.format !== 'chunk-msgpack-v1' ||
+        result.artifact.mediaType !== 'application/msgpack'
+      )
+        throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'invalid chunk pack range');
+      result.pack = { artifact, offset, bytes };
+    }
+  } else if (['contentDigest', 'terrainDigest', 'entityDigest', 'pack'].some((key) => v[key] !== undefined))
     throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'chunk digests require a chunk selector');
   return result;
 }
@@ -89,6 +110,7 @@ export function parsePublicationManifest(value: unknown): PublicationManifest {
     'archiveIds',
     'sourceScopes',
     'renderRoot',
+    'incrementalTarget',
     'worlds',
     'entries',
     'regions',
@@ -100,6 +122,8 @@ export function parsePublicationManifest(value: unknown): PublicationManifest {
     v.schemaVersion !== 1 ||
     typeof v.sourceScope !== 'string' ||
     !v.sourceScope ||
+    (v.incrementalTarget !== undefined &&
+      (typeof v.incrementalTarget !== 'string' || !/^[a-f0-9]{64}$/.test(v.incrementalTarget))) ||
     typeof v.renderRoot !== 'string' ||
     !/^[a-f0-9]{64}$/.test(v.renderRoot)
   )
@@ -133,7 +157,13 @@ export function parsePublicationManifest(value: unknown): PublicationManifest {
   if (new Set(entries.map((e) => selectorKey(e.selector))).size !== entries.length)
     throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'duplicate publication selector');
   const regions = v.regions.map((r) => {
-    const p = document(r, ['world', 'dimension', 'rx', 'rz', 'artifact', 'index']);
+    const p = document(r, ['world', 'dimension', 'rx', 'rz', 'artifact', 'index', 'sourceDigest']);
+    if (
+      v.incrementalTarget !== undefined
+        ? typeof p.sourceDigest !== 'string' || !/^[a-f0-9]{64}$/.test(p.sourceDigest) || p.index === undefined
+        : p.sourceDigest !== undefined
+    )
+      throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'invalid publication region source');
     parseResourceSelector({ kind: 'top-map-tile', world: p.world, dimension: p.dimension, rx: p.rx, rz: p.rz });
     const index = p.index === undefined ? undefined : parseArtifactRef(p.index);
     if (index) {
@@ -151,6 +181,7 @@ export function parsePublicationManifest(value: unknown): PublicationManifest {
       rx: p.rx,
       rz: p.rz,
       artifact: parseArtifactRef(p.artifact),
+      ...(p.sourceDigest ? { sourceDigest: p.sourceDigest } : {}),
       ...(index ? { index } : {}),
     };
   });
@@ -390,12 +421,13 @@ export class PublicationStore {
   async ensureIndex(ref: ArtifactRef, bytes: Uint8Array): Promise<void> {
     const key = `indexes/${ref.digest}.json`;
     if (await this.reader.stat(key)) {
-      await this.cas.read(ref, key);
+      if (!(await this.cas.read(ref, key)))
+        throw new ResourceError('RESOURCE_BACKEND_UNAVAILABLE', 'region page disappeared during publication', true);
       return;
     }
     await this.acquire();
     await this.assertWriter();
-    if (await this.cas.ensure(ref, bytes, key)) {
+    if (await this.cas.createIfMissing(ref, bytes, key, { contentType: ref.mediaType, digest: ref.digest })) {
       this.metrics.controlPut++;
       this.metrics.uploadedBytes += bytes.byteLength;
     }

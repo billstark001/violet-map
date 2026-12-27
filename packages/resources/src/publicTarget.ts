@@ -20,7 +20,7 @@ export class PublicTarget {
     MAX_PUBLIC_IO,
     () => new ResourceError('RESOURCE_BUSY', 'public verification queue exhausted', true),
   );
-  readonly metrics = { put: 0, uploadedBytes: 0, verifyGet: 0 };
+  readonly metrics = { put: 0, uploadedBytes: 0, verifyGet: 0, verifiedBytes: 0 };
   constructor(
     private readonly reader: ObjectReader,
     private readonly writer:
@@ -79,6 +79,7 @@ export class PublicTarget {
               this.metrics.verifyGet++;
             },
           });
+          this.metrics.verifiedBytes += ref.bytes;
         }
       } finally {
         release();
