@@ -23,6 +23,10 @@ assets:
 
 Keep the JAR and imported directory on the publishing machine. The public reader uses published objects. After upgrading the client, import into a fresh directory, update the configuration and run [world publication](world-storage.md#publish-all-generated-terrain) again. The importer reads the release ID from the JAR. Block metadata support is version-specific.
 
+The current importer requires Java clients with visual environment attributes. Both 26.1.2 and 26.4.1 have been checked. A custom dimension needs its own entry in `dimensions.json`, including visual attributes and tracks. The web map samples the camera biome in three dimensions, blends nearby colors and uses separate underwater fog. Daylight updates only the lightmap and sky uniforms.
+
+When upgrading from an RGB atlas, rebuild the workspace including WASM, re-import the client and republish the assets and any enabled Top Map layers. The new reader requires `atlas-manifest-v2` with RGBA sprite averages. The mesh cache uses a new key for data that includes camera biomes and water levels. Existing saves and terrain-only settings can stay in place.
+
 For assets alone, the CLI can also download a release.
 
 ```bash
@@ -42,7 +46,7 @@ The server default expects worlds under `data/worlds/<world-name>/`. Set `WORLDS
 
 Additional packs are supplied with `ASSETS_DIRS=base,override`; later paths take precedence.
 
-Block metadata in `block-overrides.json` distinguishes `occludes` (a solid model can block light and section visibility) from `cullSameBlock` (touching faces of the same block id may be removed despite texture alpha). Glass, connected glass panes and ice enable the latter; leaves keep their internal faces. Different stained-glass colors retain their shared border. Partial models must cover the actual shared boundary before they can remove another face. Replacing textures alone does not turn a porous block into a solid occluder.
+Block metadata from [the client registry](../renderer/data/README.md) and `block-overrides.json` distinguishes `occludes` (a solid model can block light and section visibility) from `cullSameBlock` (touching faces of the same block id may be removed despite texture alpha). Glass, connected glass panes and ice enable the latter; leaves keep their internal faces. Different stained-glass colors retain their shared border. Partial models must cover the actual shared boundary before they can remove another face. Replacing textures alone does not turn a porous block into a solid occluder.
 
 ## Viewer and asset tooling
 
