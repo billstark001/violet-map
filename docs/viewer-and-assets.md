@@ -84,10 +84,23 @@ pnpm violet-map --help
 
 ### Resource-driven special renderers
 
-Animated block and fluid textures use their resource-pack `.png.mcmeta` animation definitions. Special blocks and entities are declared, rather than named in the viewer, in `assets/<namespace>/violet_map/renderers.json`. Each entry points at an ordinary Java model JSON under `models/`, so packs can add geometry without a code change. The bundled registrations illustrate chest and sign block entities.
+Animated block and fluid textures use their resource-pack `.png.mcmeta` animation definitions. Resource packs can register special parts in `assets/<namespace>/violet_map/renderers.json`.
+
+- `blocks` maps a block ID to static parts selected by its palette properties. The renderer bakes these into the block mesh without reading block entities. Normal block model geometry takes precedence, including beds and signs in newer packs. A part with `overlay: true` adds geometry to an existing model, such as the bell inside its support. See the [generated layer format and extraction steps](../renderer/data/README.md).
+- `blockEntities` and `entities` register extra instances for maps that supply the corresponding records. Each entry references an ordinary Java model JSON under `models/`. Terrain-only exports omit those records.
 
 ```json
 {
+  "blocks": {
+    "example:box": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "example:entity/box",
+        "when": "type=single",
+        "rotation": "facing"
+      }
+    ]
+  },
   "blockEntities": {
     "minecraft:example": {
       "model": "minecraft:violet_map/block_entity/example",
@@ -105,7 +118,7 @@ Animated block and fluid textures use their resource-pack `.png.mcmeta` animatio
 }
 ```
 
-Only registered entities are rendered. There are deliberately no built-in legacy-entity meshes; provide a modern Java-model JSON in the resource pack for each entity that should appear. Resource models are shown only for full-detail chunks in the preset-dependent near radius (potato through extreme).
+The preset-dependent near radius limits extra entity instances. Static parts are terrain. The map shows closed containers, plain banners and pots, default player heads and blank signs. It omits block-entity text, custom skins, inventory contents, moving-piston payloads and other saved details. Full-detail conduits use nearby water and frame blocks to select a shell or cage with an open or closed eye. The eye has a fixed orientation and end portals use a static star texture.
 
 ## Limits
 
