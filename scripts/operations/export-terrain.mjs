@@ -1,126 +1,14 @@
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { createWorldSource } from '../../packages/resources/src/sources/worldChunks.ts';
 import { LocalStorage } from '../../packages/storage/src/local.ts';
-import {
-  assertDimensionId,
-  assertWorldName,
-  BitArray,
-  isChunkCoordinate,
-  isDimensionId,
-} from '../../packages/core/src/domain.ts';
-import { toLongs } from '../../packages/core/src/binary.ts';
+import { assertDimensionId, assertWorldName, isChunkCoordinate } from '../../packages/core/src/domain.ts';
+import { terrainOnly } from '../../packages/core/src/nbt.ts';
 import { isWithinDirectory } from '../helpers/filesystem.mjs';
 
-const nbt = createRequire(new URL('../../packages/core/package.json', import.meta.url))('prismarine-nbt');
-
-function fields(value, schema) {
-  const result = {};
-  for (const [name, type] of Object.entries(schema)) {
-    if (!Object.hasOwn(value, name)) continue;
-    const tag = value[name];
-    if (tag.type !== type) throw new Error('unexpected NBT type for ' + name);
-    result[name] = tag;
-  }
-  return result;
-}
-
-// Block and biome identifiers use the same resource-location syntax as dimensions.
-function checkName(name) {
-  if (name.length > 256 || !isDimensionId(name)) throw new Error('invalid palette name');
-}
-
-// 4790 uses Name/Properties. 5023 supports strings, strings wrapped in
-// compounds under an empty key, and id/properties records in the same list.
-function paletteEntry(item, biomes) {
-  const state = fields(item, { Name: 'string', id: 'string', '': 'string' });
-  const names = Object.values(state);
-  if (names.length !== 1) throw new Error('expected one palette name');
-  checkName(names[0].value);
-  if (biomes) return state;
-  const keys = ['Properties', 'properties'].filter((key) => Object.hasOwn(item, key));
-  if (!keys.length) return state;
-  const key = keys[0];
-  if (keys.length !== 1 || item[key].type !== 'compound') throw new Error('invalid block properties');
-  const properties = Object.entries(item[key].value).filter(([, v]) =>
-    ['string', 'byte', 'short', 'int', 'long', 'float', 'double'].includes(v.type),
-  );
-  // Only short state tokens can survive. Reject arbitrary text disguised as
-  // a state rather than silently changing the model used for that block.
-  const token = /^[a-z0-9_.-]{1,128}$/;
-  if (
-    properties.length > 64 ||
-    properties.some(([k, v]) => !token.test(k) || (v.type === 'string' && !token.test(v.value)))
-  )
-    throw new Error('invalid block property token or count');
-  state[key] = { type: 'compound', value: Object.fromEntries(properties) };
-  return state;
-}
-
-function stripPalette(tag, biomes) {
-  if (tag.type !== 'compound') throw new Error('invalid palette container');
-  const data = fields(tag.value, { data: 'longArray', palette: 'list' });
-  const entries = data.palette?.value;
-  const cells = biomes ? 64 : 4096;
-  if (
-    !entries ||
-    !['string', 'compound'].includes(entries.type) ||
-    !entries.value.length ||
-    entries.value.length > cells
-  )
-    throw new Error('invalid palette');
-  if (entries.type === 'string') entries.value.forEach(checkName);
-  else entries.value = entries.value.map((item) => paletteEntry(item, biomes));
-  // Non-spanning packed indices must account for the complete section and
-  // cannot carry extra words from a different payload.
-  const count = entries.value.length;
-  const bits = Math.max(biomes ? 1 : 4, Math.ceil(Math.log2(count)));
-  const words = count === 1 ? 0 : Math.ceil(cells / Math.floor(64 / bits));
-  if ((data.data?.value.length ?? 0) !== words) throw new Error('invalid packed palette length');
-  if (words) {
-    const indices = new BitArray(bits, toLongs(data.data.value));
-    for (let i = 0; i < cells; i++) if (indices.get(i) >= count) throw new Error('invalid palette index');
-  }
-  return { type: 'compound', value: data };
-}
-
-// Rebuild each compound so no entity, block entity or unrelated mod tree is copied.
-export function terrainOnly(raw, cx, cz) {
-  const root = nbt.parseUncompressed(Buffer.from(raw));
-  if (root.type !== 'compound') throw new Error('invalid chunk root');
-  const clean = fields(root.value, {
-    DataVersion: 'int',
-    xPos: 'int',
-    yPos: 'int',
-    zPos: 'int',
-    isLightOn: 'byte',
-    sections: 'list',
-  });
-  const sections = clean.sections?.value;
-  if (
-    clean.xPos?.value !== cx ||
-    clean.zPos?.value !== cz ||
-    sections?.type !== 'compound' ||
-    !sections.value.length ||
-    sections.value.length > 256
-  )
-    throw new Error('expected a modern Java chunk at ' + cx + ',' + cz);
-  const seen = new Set();
-  sections.value = sections.value.map((section) => {
-    const safe = fields(section, { Y: 'byte', SkyLight: 'byteArray', BlockLight: 'byteArray' });
-    if (!safe.Y || seen.has(safe.Y.value)) throw new Error('missing or duplicate section Y');
-    seen.add(safe.Y.value);
-    for (const light of [safe.SkyLight, safe.BlockLight])
-      if (light && light.value.length !== 2048) throw new Error('invalid section light length');
-    if (section.block_states) safe.block_states = stripPalette(section.block_states, false);
-    if (section.biomes) safe.biomes = stripPalette(section.biomes, true);
-    return safe;
-  });
-  return nbt.writeUncompressed({ name: '', type: 'compound', value: clean });
-}
+export { terrainOnly };
 
 export async function exportTerrain({ source, out, dimension = 'minecraft:overworld', bounds }) {
   assertDimensionId(dimension);
