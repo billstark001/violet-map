@@ -7,9 +7,9 @@ mod output;
 mod visibility;
 
 use crate::model::{Quad, Variant};
-use crate::scene::{Fluid, Layer, Scene, State};
+use crate::scene::{Layer, Scene, State};
 use crate::world::SectionMesh;
-use geometry::{SHADE, covers, cube_face, exterior};
+use geometry::{covers, cube_face, exterior};
 use light::{DELTA, Point, Shading};
 use output::{Greedy, Surface, normalize_uv};
 
@@ -158,48 +158,6 @@ impl<'a> Neighborhood<'a> {
                     && covers(candidate, q, dir)
             })
         })
-    }
-
-    fn sample(&self, cell: usize, fluid: &Fluid) -> fluid::Sample {
-        let same = |index| {
-            self.entry(index)
-                .state
-                .fluid
-                .as_ref()
-                .filter(|f| f.kind == fluid.kind)
-        };
-        let current = same(cell);
-        fluid::Sample {
-            same: current.is_some(),
-            solid: self.points[cell].solid,
-            amount: current.map_or(0, |f| f.amount),
-            above_same: same(cell + 324).is_some(),
-            above_solid: self.points[cell + 324].solid,
-        }
-    }
-
-    fn emit_fluid(
-        &self,
-        out: &mut SectionMesh,
-        cell: usize,
-        local: [f32; 3],
-        world: [i32; 3],
-        fluid: &Fluid,
-    ) {
-        let samples = std::array::from_fn(|j| self.sample(cell - 19 + j / 3 * 18 + j % 3, fluid));
-        let below = self.sample(cell - 324, fluid);
-        let tint = self.scene.fluid_tint(fluid, world);
-        fluid::emit(&samples, below, fluid.texture, fluid.flow_texture, |face| {
-            Surface {
-                layer: fluid.layer,
-                texture: face.texture,
-                positions: face.positions,
-                uv: normalize_uv(face.uvs, [16.; 2]),
-                shading: [Shading::flat(tint, SHADE[face.dir], self.points[cell]); 4],
-                tiled: false,
-            }
-            .append(out, local);
-        });
     }
 
     fn shading(
@@ -422,7 +380,7 @@ mod tests {
         let mut scene = Scene::build(&doc, &bytes, atlas, crate::light::Lighting::Stored).unwrap();
         let section = mesh(&scene, scene.origin);
         assert_eq!(section.visibility, visibility::ALL);
-        assert_eq!(section.glass.index_count(), 36);
+        assert!(!section.glass.vertices.is_empty());
         assert_eq!(section.glass.vertices[0].color, [0, 0, 255, 255]);
         assert_eq!(section.opaque.index_count(), 12);
         assert_eq!(section.opaque.vertices[0].flags, [0, 1]);

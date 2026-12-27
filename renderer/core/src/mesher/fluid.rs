@@ -1,7 +1,66 @@
 //! Level geometry and UVs of a fluid or a fluid inside another model.
-use super::geometry::CORNERS;
+use super::{
+    Neighborhood, SectionMesh, Shading, Surface,
+    geometry::{CORNERS, SHADE},
+    normalize_uv,
+};
+use crate::scene::Fluid;
 
 const INSET: f32 = 0.001;
+
+impl Neighborhood<'_> {
+    fn sample(&self, cell: usize, fluid: &Fluid) -> Sample {
+        let same = |index| {
+            self.entry(index)
+                .state
+                .fluid
+                .as_ref()
+                .filter(|f| f.kind == fluid.kind)
+        };
+        let current = same(cell);
+        Sample {
+            same: current.is_some(),
+            solid: self.points[cell].solid,
+            amount: current.map_or(0, |f| f.amount),
+            above_same: same(cell + 324).is_some(),
+            above_solid: self.points[cell + 324].solid,
+        }
+    }
+
+    pub(super) fn emit_fluid(
+        &self,
+        out: &mut SectionMesh,
+        cell: usize,
+        local: [f32; 3],
+        world: [i32; 3],
+        fluid: &Fluid,
+    ) {
+        let samples = std::array::from_fn(|j| self.sample(cell - 19 + j / 3 * 18 + j % 3, fluid));
+        let below = self.sample(cell - 324, fluid);
+        let tint = self.scene.fluid_tint(fluid, world);
+        emit(&samples, below, fluid.texture, fluid.flow_texture, |face| {
+            // FluidRenderer samples both light channels independently, at
+            // the surface and the neighboring voxel across its vertical edge.
+            let adjacent = self.points[if face.dir == 0 {
+                cell - 324
+            } else {
+                cell + 324
+            }];
+            let mut light = self.points[cell];
+            light.sky = light.sky.max(adjacent.sky);
+            light.block = light.block.max(adjacent.block);
+            Surface {
+                layer: fluid.layer,
+                texture: face.texture,
+                positions: face.positions,
+                uv: normalize_uv(face.uvs, [16.; 2]),
+                shading: [Shading::flat(tint, SHADE[face.dir], light); 4],
+                tiled: false,
+            }
+            .append(out, local);
+        });
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Sample {
