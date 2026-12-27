@@ -16,6 +16,7 @@ export function readViewerCapabilities(): ViewerCapabilities {
     // Worker preferences are optional when browser storage is unavailable.
   }
   return {
+    mobile: mobileViewer,
     hardwareConcurrency: navigator.hardwareConcurrency,
     deviceMemoryGiB: (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? null,
     requestedMeshWorkers,

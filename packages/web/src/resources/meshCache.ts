@@ -3,6 +3,7 @@ import type { DBSchema } from 'idb';
 import { cacheDatabase, deadline, transaction } from './cacheDatabase';
 import { LruCache } from '@violet-map/core/cache';
 import { meshByteLength } from '../view/meshBuffers';
+import { mobileViewer } from '../runtime/capabilities';
 
 import type { Climate } from '../worker/protocol';
 
@@ -13,7 +14,7 @@ const STORE = 'meshes';
 const USAGE = 'usage';
 const MAX_ENTRIES = 1000;
 const MAX_BYTES = 192 * 1024 ** 2;
-const MAX_PENDING_WRITE_BYTES = 32 * 1024 ** 2;
+const MAX_PENDING_WRITE_BYTES = (mobileViewer ? 12 : 32) * 1024 ** 2;
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 10000;
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
@@ -64,7 +65,7 @@ let pruning: Promise<void> | undefined;
 let statsPending: Promise<MeshCacheStats> | undefined;
 const memory = new LruCache<string, MeshCacheRecord>({
   maxEntries: 64,
-  maxWeight: 32 * 1024 ** 2,
+  maxWeight: (mobileViewer ? 12 : 32) * 1024 ** 2,
   weightOf: (r) => r.bytes,
 });
 

@@ -183,6 +183,9 @@ export class ChunkRuntime {
   private meshJobs = new Map<number, MeshJob>();
   private meshFlushScheduled = false;
   private meshFlushing = false;
+  private frameMeshBytes = 0;
+  private frameMeshCount = 0;
+  private resumeMeshes = false;
   private preloadTimer?: ReturnType<typeof setInterval>;
   private healthTimer?: ReturnType<typeof setInterval>;
   private workerRestartTimer?: ReturnType<typeof setTimeout>;
@@ -204,6 +207,10 @@ export class ChunkRuntime {
   private chunkCoverage: ChunkSourceCoverage | null = null;
   private coverageError: string | null = null;
   onStats?: (s: ChunkSchedulerStats) => void;
+
+  get loading() {
+    return this.checking > 0 || this.fetching > 0 || this.meshJobs.size > 0 || this.resumeMeshes;
+  }
 
   // #region Lifecycle
 
@@ -537,7 +544,13 @@ export class ChunkRuntime {
   update(view: ViewState, now: number, force = false) {
     this.endPreload();
     this.terrain.setView(view);
-    if (!force && now - this.lastUpdate < UPDATE_INTERVAL_MS) return;
+    const resume = this.resumeMeshes;
+    this.frameMeshBytes = this.frameMeshCount = 0;
+    this.resumeMeshes = false;
+    if (!force && now - this.lastUpdate < UPDATE_INTERVAL_MS) {
+      if (resume) this.flushMeshQueue();
+      return;
+    }
     this.tick(view, now);
   }
 
@@ -634,6 +647,13 @@ export class ChunkRuntime {
 
   private flushMeshQueue() {
     if (this.disposed || !this.workers.length || this.meshFlushing || this.stagingFull()) return;
+    // Stop admitting new work after a burst of uploads. Already dispatched
+    // jobs finish normally, including version checks, neighbor pins and errors.
+    // This also breaks a chain of synchronous memory-cache hits between draws.
+    if (this.budget.meshFrameBytes && (this.frameMeshBytes >= this.budget.meshFrameBytes || this.frameMeshCount >= 8)) {
+      this.resumeMeshes = true;
+      return;
+    }
     this.meshFlushing = true;
     try {
       const now = performance.now();
@@ -911,7 +931,10 @@ export class ChunkRuntime {
   }
 
   private keepWorkerData(e: ChunkEntry, now: number) {
-    e.workerKeepUntil = Math.max(e.workerKeepUntil, now + WORKER_NEIGHBOR_HOLD_MS);
+    e.workerKeepUntil = Math.max(
+      e.workerKeepUntil,
+      now + (this.budget.workerNeighborHoldMs ?? WORKER_NEIGHBOR_HOLD_MS),
+    );
   }
 
   private neighborNeedsWorkerData(center: ChunkEntry, candidate: ChunkEntry): boolean {
@@ -1581,6 +1604,10 @@ export class ChunkRuntime {
     this.activity.meshApplications++;
     this.activity.lastProgressAt = performance.now();
     Object.assign(e, this.terrain.replace(e, mesh, version, step));
+    if (this.budget.meshFrameBytes && this.preloadTimer === undefined) {
+      this.frameMeshBytes += e.meshBytes;
+      this.frameMeshCount++;
+    }
     e.displayedUnknownMask = unknownMask;
     this.scheduler.notify({ type: 'meshDisplayed', entry: e, kind: mesh.mode, step, version, now: performance.now() });
     if (mesh.mode === 'lod' && this.scheduler.demandFor(e.key)?.targetStep === 1) this.flushMeshQueue();

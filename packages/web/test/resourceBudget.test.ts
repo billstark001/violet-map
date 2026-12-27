@@ -27,6 +27,28 @@ test('hardware budgets bound shared Worker copies without changing quality confi
   assert.throws(() => workerResidentColumnLimit(budget, 0), /live workers/);
 });
 
+test('mobile budgets use one Worker on small or unknown devices and leave desktop throughput intact', () => {
+  const phone = (deviceMemoryGiB: number | null, hardwareConcurrency = 8, requestedMeshWorkers: number | null = null) =>
+    resolveViewerResourceBudget({ mobile: true, hardwareConcurrency, deviceMemoryGiB, requestedMeshWorkers });
+  for (const memory of [null, 2, 4]) {
+    const small = phone(memory);
+    assert.equal(small.meshWorkers, 1);
+    assert.equal(small.workerBytes, 96 * 1024 ** 2);
+    assert.equal(small.topMapResidentTiles, memory === null ? 96 : 48);
+    assert.equal(small.meshFrameBytes, 1024 ** 2);
+  }
+  const large = phone(8);
+  assert.equal(large.meshWorkers, 1);
+  assert.equal(large.workerBytes, 160 * 1024 ** 2);
+  assert.equal(large.topMapResidentTiles, 72);
+  assert.equal(large.chunkDownloadConcurrency, 3);
+  assert.equal(phone(8, 4).meshWorkers, 1);
+  assert.equal(phone(8, 8, 2).meshWorkers, 2);
+  assert.equal(budget.chunkDownloadConcurrency, 4);
+  assert.equal(budget.meshFrameBytes, undefined);
+  assert.equal(budget.workerNeighborHoldMs, undefined);
+});
+
 function resident(key: string): WorkerResidencyEntry {
   return {
     key,

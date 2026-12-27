@@ -42,6 +42,46 @@ test('preloading keeps scheduling until its buffer budget, first live view or di
   assert.equal(ticks.length, 4);
 });
 
+test('mobile mesh admission resumes on the next draw even before the next scheduler tick', () => {
+  let dispatches = 0;
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    workers: [{}],
+    meshJobs: new Map(),
+    chunks: new Map(),
+    budget: { meshFrameBytes: 1024 },
+    frameMeshBytes: 1024,
+    frameMeshCount: 1,
+    flushIoQueue() {},
+    lastUpdate: 100,
+    terrain: { setView() {} },
+    scheduler: {
+      dispatchWorkers() {
+        dispatches++;
+        return { discard: [], start: [] };
+      },
+      nextWork() {
+        return { meshTasks: [] };
+      },
+    },
+  });
+  runtime.flushMeshQueue();
+  assert.equal(dispatches, 0);
+  assert.equal(runtime.loading, true);
+  runtime.update({}, 101);
+  assert.equal(dispatches, 1);
+  assert.equal(runtime.loading, false);
+  runtime.frameMeshCount = 8;
+  runtime.flushMeshQueue();
+  assert.equal(dispatches, 1);
+  runtime.update({}, 102);
+  assert.equal(dispatches, 2);
+  runtime.budget = {};
+  runtime.frameMeshBytes = 4096;
+  runtime.frameMeshCount = 16;
+  runtime.flushMeshQueue();
+  assert.equal(dispatches, 3, 'desktop has no admission cap');
+});
+
 test('a failing preload stops its timer and reports once', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   let calls = 0;
@@ -678,6 +718,7 @@ test('late neighbor digests repair provisional full and LOD boundaries even with
       metrics: new LoadingMetrics(),
       workers: [{ postMessage() {} }],
       activity: { meshRequests: 0, meshApplications: 0 },
+      budget: {},
       versionCounter: 0,
       fullCacheHits: 0,
       lodCacheHits: 0,
@@ -793,6 +834,7 @@ test('known neighbors are restored before first display and cancelled read admis
   };
   const queued: string[] = [];
   const manager = Object.assign(Object.create(ChunkRuntime.prototype), {
+    budget: { workerNeighborHoldMs: 650 },
     metrics: new LoadingMetrics(),
     opts: { world: 'world', dimension: 'minecraft:overworld' },
     chunks: new Map([
@@ -806,7 +848,8 @@ test('known neighbors are restored before first display and cancelled read admis
     },
     scheduleIoFlush() {},
   });
-  assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now()), false);
+  assert.equal(manager.ensureNeighborhoodWorkerData(center, 100), false);
+  assert.equal(neighbor.workerKeepUntil, 750);
   assert.deepEqual(queued, [neighbor.key]);
   // Admission may disappear when the camera changes before a body request
   // starts. The next mesh attempt must be able to request its dependency again.

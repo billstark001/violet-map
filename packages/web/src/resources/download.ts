@@ -2,6 +2,7 @@ import { LruCache } from '@violet-map/core/cache';
 import { readLimitedBody } from '@violet-map/core/http';
 import { parseResourceRef, ResourceError, type ResourceRef } from '@violet-map/core/resources';
 import { resolveApiResourceUrl } from '../runtime';
+import { mobileViewer } from '../runtime/capabilities';
 import { joinRequest, type SharedRequest } from './sharedRequest';
 import { resourceCache, type ResourceCache } from './resourceCache';
 
@@ -151,4 +152,4 @@ export class ResourceDownloader {
   }
 }
 
-export const resourceDownloader = new ResourceDownloader();
+export const resourceDownloader = new ResourceDownloader(mobileViewer ? 16 * 1024 ** 2 : undefined);
