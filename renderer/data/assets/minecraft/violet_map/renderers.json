@@ -384,7 +384,37 @@
       }
     ],
     "minecraft:conduit": [
-      { "model": "minecraft:violet_map/block_entity/conduit", "texture": "minecraft:entity/conduit/base" }
+      {
+        "model": "minecraft:violet_map/block_entity/conduit",
+        "texture": "minecraft:entity/conduit/base",
+        "frame": {
+          "materials": [
+            "minecraft:dark_prismarine",
+            "minecraft:prismarine",
+            "minecraft:prismarine_bricks",
+            "minecraft:sea_lantern"
+          ],
+          "active": 16,
+          "hunting": 42
+        },
+        "maxFrame": 15
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/conduit_cage",
+        "texture": "minecraft:entity/conduit/cage",
+        "minFrame": 16
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/conduit_eye",
+        "texture": "minecraft:entity/conduit/closed_eye",
+        "minFrame": 16,
+        "maxFrame": 41
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/conduit_eye",
+        "texture": "minecraft:entity/conduit/open_eye",
+        "minFrame": 42
+      }
     ],
     "minecraft:copper_chest": [
       {

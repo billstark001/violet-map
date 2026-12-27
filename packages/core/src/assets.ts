@@ -123,6 +123,9 @@ export interface BlockModelPart {
   rotation?: 'facing' | 'rotation';
   color?: number;
   overlay?: boolean;
+  frame?: { materials: string[]; active: number; hunting: number };
+  minFrame?: number;
+  maxFrame?: number;
 }
 
 export interface RendererDefinitions {

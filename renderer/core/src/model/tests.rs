@@ -255,7 +255,13 @@ fn all_static_parts_bake_without_block_entities_or_inventory() {
             let sprite = textures[part["texture"].as_str().unwrap()];
             let baked = baker.bake(&state);
             assert_eq!(baked.len(), 1);
-            let quads = &baked[0].quads;
+            let active = baker.conduit(&state);
+            let count = part["minFrame"].as_u64().unwrap_or(0) as usize;
+            let quads = &active
+                .as_ref()
+                .and_then(|c| c.pose(count))
+                .unwrap_or(&baked[0])
+                .quads;
             assert!(quads.iter().any(|q| q.texture == sprite), "{state}");
             for q in quads {
                 assert!(q.uvs.as_flattened().iter().all(|v| (0.0..=1.0).contains(v)));

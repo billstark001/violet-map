@@ -433,10 +433,13 @@ mod tests {
             refs,
             BTreeSet::from([
                 "minecraft:entity/conduit/base".to_string(),
+                "minecraft:entity/conduit/cage".to_string(),
+                "minecraft:entity/conduit/closed_eye".to_string(),
+                "minecraft:entity/conduit/open_eye".to_string(),
                 "minecraft:block/water_overlay".to_string(),
             ])
         );
-        assert_eq!(doc["bundle"]["models"].as_object().unwrap().len(), 1);
+        assert_eq!(doc["bundle"]["models"].as_object().unwrap().len(), 3);
         Ok(())
     }
 

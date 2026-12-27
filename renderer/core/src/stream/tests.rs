@@ -240,3 +240,62 @@ fn broken_model_is_a_mesh_error_not_a_terrain_error() -> Result<()> {
     assert!(stream.prepare(CENTER)?.is_some());
     Ok(())
 }
+
+#[test]
+fn conduit_uses_water_and_frame_across_all_four_columns() -> Result<()> {
+    let mut doc = init();
+    doc["bundle"] = crate::resources::builtin()?;
+    for skin in ["base", "cage", "closed_eye", "open_eye"] {
+        doc["atlasIndex"][format!("minecraft:entity/conduit/{skin}")] = json!({});
+    }
+    doc["blockInfo"]["minecraft:water"] = json!({"fluid":{"texture":"test:blue"}});
+    let mut stream = Stream::new(doc, &[], &[])?;
+    let pos = [-1, -8, 15];
+    let closed = stream.ids["minecraft:entity/conduit/closed_eye"];
+    let open = stream.ids["minecraft:entity/conduit/open_eye"];
+    let ring: Vec<_> = crate::model::Conduit::frame(pos).collect();
+    assert_eq!(ring.len(), 42);
+    for (blocks, wet, eye) in [
+        (15, true, None),
+        (16, true, Some(closed)),
+        (41, true, Some(closed)),
+        (42, true, Some(open)),
+        (42, false, None),
+    ] {
+        for cx in -1..=0 {
+            for cz in 0..=1 {
+                let key = format!("world|overworld|{cx},{cz}");
+                let mut column = col("minecraft:water");
+                let s = column.sections.get_mut(&-1).unwrap();
+                s.states.extend([
+                    json!({"name":"minecraft:conduit","properties":{"waterlogged":"true"}}),
+                    json!({"name":"minecraft:prismarine","properties":{}}),
+                    crate::mca::air(),
+                ]);
+                s.blocks.resize(256, 0);
+                let mut place = |[x, y, z]: [i32; 3], slot: u64| {
+                    if x.div_euclid(16) == cx && z.div_euclid(16) == cz {
+                        s.blocks[((y & 15) * 16 + (z & 15)) as usize] |= slot << ((x & 15) * 4);
+                    }
+                };
+                place(pos, 1);
+                for &p in &ring[..blocks] {
+                    place(p, 2);
+                }
+                if !wet {
+                    place([0, -8, 16], 3);
+                }
+                stream.put_column(&key, cx, cz, true, column, false)?;
+            }
+        }
+        let scene = stream.prepare(CENTER)?.unwrap();
+        let count = scene.frame_counts[&pos];
+        assert_eq!(count, if wet { blocks } else { 0 });
+        let frame = scene.states[scene.block(pos)].conduit.as_ref().unwrap();
+        assert_eq!(
+            frame.pose(count).map(|v| v.quads.last().unwrap().texture),
+            eye
+        );
+    }
+    Ok(())
+}

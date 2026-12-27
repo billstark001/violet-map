@@ -180,6 +180,17 @@ impl<'a> Neighborhood<'a> {
         let Some(model) = state.variants.get(variant) else {
             return;
         };
+        let model = if let Some(frame) = &state.conduit {
+            let count = self
+                .scene
+                .frame_counts
+                .get(&world)
+                .copied()
+                .unwrap_or_else(|| frame.count(world, |p| &self.scene.states[self.scene.block(p)]));
+            frame.pose(count).unwrap_or(model)
+        } else {
+            model
+        };
         let order = entry.cubes.get(variant).copied().flatten();
         for i in 0..model.quads.len() {
             let q = &model.quads[order.map_or(i, |faces| faces[i] as usize)];

@@ -32,6 +32,7 @@ import net.minecraft.util.Unit;
 import net.minecraft.world.entity.animal.golem.CopperGolemOxidationLevels;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ConduitBlockEntity;
 import net.minecraft.world.level.block.state.properties.*;
 import org.joml.Vector3f;
 
@@ -46,7 +47,9 @@ class StaticModels {
     private final Gson json = new GsonBuilder().disableHtmlEscaping().create();
     private static final String FOLDER = "violet_map/block_entity/";
 
-    record Part(String model, String texture, String when, String rotation, Integer color, Boolean overlay) {}
+    record Frame(List<String> materials, int active, int hunting) {}
+    record Part(String model, String texture, String when, String rotation, Integer color, Boolean overlay,
+                Frame frame, Integer minFrame, Integer maxFrame) {}
 
     void add(Block block, String name, Object skin, String when, String rotation, Integer color, boolean overlay) {
         if (!models.containsKey(name)) throw new IllegalArgumentException(name);
@@ -56,7 +59,7 @@ class StaticModels {
             throw new IllegalStateException("Missing client sprite " + texture);
         String key = BuiltInRegistries.BLOCK.getKey(block).toString();
         blocks.computeIfAbsent(key, k -> new ArrayList<>()).add(
-            new Part("minecraft:" + FOLDER + name, texture, when, rotation, color, overlay ? true : null));
+            new Part("minecraft:" + FOLDER + name, texture, when, rotation, color, overlay ? true : null, null, null, null));
     }
 
     void part(Block block, String name, Object skin, String when, String rotation) {
@@ -225,6 +228,38 @@ class StaticModels {
         part(gateway ? Blocks.END_GATEWAY : Blocks.END_PORTAL, name, AbstractEndPortalRenderer.END_PORTAL_LOCATION, null, null);
     }
 
+    static Object conduitProperty(String key) throws Exception {
+        var field = ConduitBlockEntity.class.getDeclaredField(key);
+        field.setAccessible(true);
+        return field.get(null);
+    }
+
+    void conduit() throws Exception {
+        // This release defines the frame membership in code. Its sorted
+        // contents also match the 26.4.1 conduit_effect_block data tag.
+        var materials = Arrays.stream((Block[]) conduitProperty("VALID_BLOCKS"))
+            .map(block -> BuiltInRegistries.BLOCK.getKey(block).toString()).sorted().toList();
+        int active = (int) conduitProperty("MIN_ACTIVE_SIZE");
+        int hunting = (int) conduitProperty("MIN_KILL_SIZE");
+        layer("conduit", CONDUIT_SHELL, ConduitRenderer.DEFAULT_TRANSFORMATION);
+        layer("conduit_cage", CONDUIT_CAGE, ConduitRenderer.DEFAULT_TRANSFORMATION);
+        var eye = new PoseStack();
+        eye.mulPose(ConduitRenderer.DEFAULT_TRANSFORMATION);
+        eye.scale(2f / 3, -2f / 3, -2f / 3);
+        geometry("conduit_eye", layers.bakeLayer(CONDUIT_EYE), eye);
+        var key = BuiltInRegistries.BLOCK.getKey(Blocks.CONDUIT).toString();
+        var frame = new Frame(materials, active, hunting);
+        blocks.put(key, List.of(
+            new Part("minecraft:" + FOLDER + "conduit", ConduitRenderer.SHELL_TEXTURE.texture().toString(),
+                null, null, null, null, frame, null, active - 1),
+            new Part("minecraft:" + FOLDER + "conduit_cage", ConduitRenderer.ACTIVE_SHELL_TEXTURE.texture().toString(),
+                null, null, null, null, null, active, null),
+            new Part("minecraft:" + FOLDER + "conduit_eye", ConduitRenderer.CLOSED_EYE_TEXTURE.texture().toString(),
+                null, null, null, null, null, active, hunting - 1),
+            new Part("minecraft:" + FOLDER + "conduit_eye", ConduitRenderer.OPEN_EYE_TEXTURE.texture().toString(),
+                null, null, null, null, null, hunting, null)));
+    }
+
     void extract() throws Exception {
         for (Block b : BuiltInRegistries.BLOCK) {
             if (b instanceof AbstractChestBlock<?> chest) chest(chest);
@@ -251,8 +286,7 @@ class StaticModels {
         layer("pot_sides", DECORATED_POT_SIDES, DecoratedPotRenderer.modelTransformation(SOUTH));
         part(Blocks.DECORATED_POT, "pot", Sheets.DECORATED_POT_BASE, null, "facing");
         part(Blocks.DECORATED_POT, "pot_sides", Sheets.DECORATED_POT_SIDE, null, "facing");
-        layer("conduit", CONDUIT_SHELL, ConduitRenderer.DEFAULT_TRANSFORMATION);
-        part(Blocks.CONDUIT, "conduit", ConduitRenderer.SHELL_TEXTURE, null, null);
+        conduit();
         layer("bell", BELL, Transformation.IDENTITY);
         add(Blocks.BELL, "bell", BellRenderer.BELL_TEXTURE, null, null, null, true);
         book(true);

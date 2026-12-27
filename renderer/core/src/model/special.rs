@@ -1,12 +1,101 @@
 //! Static client model layers. State-dependent skins and transforms are
 //! resolved once during palette baking, never in the per-cell mesher.
-use super::{Baker, CachedVariant, Quad, matches_key, normal_dir, normalize};
+use super::{Baker, CachedVariant, Quad, Variant, matches_key, normal_dir, normalize};
+use crate::scene::State;
 use glam::DVec3;
 use serde_json::Value;
 use std::sync::Arc;
 
+/// Only the two active poses are extra. The usual variant remains the shell.
+pub(crate) struct Conduit {
+    materials: Vec<String>,
+    active: usize,
+    hunting: usize,
+    closed: Variant,
+    open: Variant,
+}
+
+impl Conduit {
+    pub(crate) fn member(&self, name: &str) -> bool {
+        self.materials.iter().any(|m| m == name)
+    }
+
+    /// The union of three perpendicular 5×5 rings contains 42 positions.
+    pub(crate) fn frame([x, y, z]: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
+        (-2i32..=2).flat_map(move |i| {
+            (-2i32..=2).flat_map(move |j| {
+                (-2i32..=2).filter_map(move |k| {
+                    ((i == 0 || j == 0 || k == 0) && i.abs().max(j.abs()).max(k.abs()) == 2)
+                        .then_some([x + i, y + j, z + k])
+                })
+            })
+        })
+    }
+
+    pub(crate) fn count<'a>(&self, p: [i32; 3], at: impl Fn([i32; 3]) -> &'a State) -> usize {
+        let [x, y, z] = p;
+        for i in x - 1..=x + 1 {
+            for j in y - 1..=y + 1 {
+                for k in z - 1..=z + 1 {
+                    if at([i, j, k])
+                        .fluid
+                        .as_ref()
+                        .is_none_or(|f| f.kind.as_ref() != "minecraft:water")
+                    {
+                        return 0;
+                    }
+                }
+            }
+        }
+        Self::frame(p).filter(|&q| self.member(&at(q).name)).count()
+    }
+
+    pub(crate) fn pose(&self, count: usize) -> Option<&Variant> {
+        if count >= self.hunting {
+            Some(&self.open)
+        } else if count >= self.active {
+            Some(&self.closed)
+        } else {
+            None
+        }
+    }
+}
+
 impl Baker<'_> {
-    pub(super) fn attach_parts(&self, state: &Value, variants: &mut Vec<CachedVariant>) {
+    pub(crate) fn conduit(&mut self, state: &Value) -> Option<Box<Conduit>> {
+        let name = state["name"].as_str()?;
+        let parts = self.bundle["renderers"]["blocks"][name].as_array()?;
+        let frame = parts.first()?.get("frame")?;
+        let active = usize::try_from(frame["active"].as_u64()?).ok()?;
+        let hunting = usize::try_from(frame["hunting"].as_u64()?).ok()?;
+        if !self.bundle["blockstates"][name].is_null()
+            && self.build(state).iter().any(|(_, q)| !q.is_empty())
+        {
+            return None;
+        }
+        let pose = |count| {
+            let mut parts = vec![];
+            self.attach_parts(state, &mut parts, count);
+            parts.pop().map(|(_, q)| Variant {
+                weight: 1,
+                quads: q.to_vec(),
+            })
+        };
+        Some(Box::new(Conduit {
+            materials: serde_json::from_value(frame["materials"].clone()).ok()?,
+            active,
+            hunting,
+            closed: pose(active)?,
+            open: pose(hunting)?,
+        }))
+    }
+
+    pub(super) fn attach_parts(
+        &self,
+        state: &Value,
+        variants: &mut Vec<CachedVariant>,
+        frame: usize,
+    ) {
         let Some(name) = state["name"].as_str() else {
             return;
         };
@@ -21,6 +110,11 @@ impl Baker<'_> {
             // Modern signs and beds have real, pack-defined block models.
             // Bell supports, lecterns and tables need an additional part.
             if ordinary && part["overlay"] != true {
+                continue;
+            }
+            if part["minFrame"].as_u64().is_some_and(|n| n > frame as u64)
+                || part["maxFrame"].as_u64().is_some_and(|n| n < frame as u64)
+            {
                 continue;
             }
             if let Some(when) = part["when"].as_str()

@@ -76,6 +76,7 @@ pub struct State {
     pub name: String,
     pub properties: Value,
     pub variants: Vec<Variant>,
+    pub(crate) conduit: Option<Box<crate::model::Conduit>>,
     pub occludes: bool,
     pub cull_same: bool,
     pub layer: Layer,
@@ -141,6 +142,7 @@ impl State {
             properties: props.clone(),
             cover: cover::coverage(&variants, textures),
             variants,
+            conduit: baker.conduit(p),
             water_overlay: vanilla.is_some_and(|b| b.water_overlay),
             fluid_solid: vanilla.map_or(meta["occludes"] == true, |b| b.solid),
             lighting,
@@ -254,6 +256,7 @@ pub struct Scene {
     pub textures: Vec<Texture>,
     pub atlas: Atlas,
     pub instances: Vec<Instance>,
+    pub(crate) frame_counts: HashMap<[i32; 3], usize>,
     pub(crate) biomes: Vec<Biome>,
     pub(crate) biome_neighbors: u16,
     // Extra permeability samples one row beyond each 18-wide stream edge.
@@ -388,6 +391,7 @@ impl Scene {
             ao_edges: Vec::new(),
             stream_sections: None,
             instances: Vec::new(),
+            frame_counts: HashMap::new(),
             camera: serde_json::from_value(doc["camera"].clone())?,
             patch: serde_json::from_value(
                 doc.get("patch")

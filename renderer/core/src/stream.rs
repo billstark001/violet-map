@@ -72,6 +72,7 @@ struct Loaded {
     sections: Sections,
     cells: Vec<Cell>,
     instances: Vec<Instance>,
+    conduits: Vec<[i32; 3]>,
     malformed: bool,
 }
 
@@ -114,6 +115,7 @@ impl Stream {
                 table: Vec::new(),
             },
             instances: Vec::new(),
+            frame_counts: HashMap::new(),
             biomes: Vec::new(),
             biome_neighbors: 0,
             ao_edges: Vec::new(),
@@ -264,6 +266,7 @@ impl Stream {
                 .any(|s| s.block.iter().any(|&b| b != 0));
         let mut sections = Sections([0; 256]);
         let mut malformed = false;
+        let mut conduits = Vec::new();
         // The worker's interned IDs are local to its stream. Re-index the
         // 4³ samples per section so cached columns survive a worker restart.
         // One printable UTF-16 unit per cell avoids a large JSON number array.
@@ -298,6 +301,23 @@ impl Stream {
                 biomes.push(self.intern_biome(biome.as_str().context("invalid biome")?)?);
             }
             let indices = unpack::<4096>(&s.blocks, bits(states.len(), 4));
+            if states
+                .iter()
+                .any(|&id| self.scene.states[id as usize].conduit.is_some())
+            {
+                for (i, &slot) in indices.iter().enumerate() {
+                    if states
+                        .get(slot as usize)
+                        .is_some_and(|&id| self.scene.states[id as usize].conduit.is_some())
+                    {
+                        conduits.push([
+                            cx * 16 + (i & 15) as i32,
+                            sy * 16 + (i >> 8) as i32,
+                            cz * 16 + (i >> 4 & 15) as i32,
+                        ]);
+                    }
+                }
+            }
             if !self.malformed_states.is_empty() {
                 malformed |= indices.iter().any(|&i| {
                     states
@@ -408,6 +428,7 @@ impl Stream {
             sections,
             cells: std::mem::take(&mut scene.cells),
             instances,
+            conduits,
             malformed: malformed || baker.malformed,
         };
         Ok((loaded, report))
@@ -440,6 +461,7 @@ impl Stream {
         let prefix = key
             .rsplit_once('|')
             .map_or("", |(s, _)| &key[..s.len() + 1]);
+        let mut nearby = [None; 9];
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let name;
@@ -450,9 +472,30 @@ impl Stream {
                     &name
                 };
                 if let Some(col) = self.columns.get(neighbor) {
+                    nearby[(4 + dx + dz * 3) as usize] = Some(col);
                     scene.biome_neighbors |= 1 << (4 + dx + dz * 3);
                     col.copy_into(scene, dx, dz);
                 }
+            }
+        }
+        // A frame goes one cell beyond the ordinary halo. Resolve only
+        // conduit positions, consulting the existing nine column buffers.
+        scene.frame_counts.clear();
+        for &pos in &self.columns[key].conduits {
+            let at = |[x, y, z]: [i32; 3]| {
+                let slot = (4 + x.div_euclid(16) - cx + (z.div_euclid(16) - cz) * 3) as usize;
+                let state = nearby[slot]
+                    .and_then(|col| {
+                        let row = usize::try_from(y - col.terrain_y).ok()?;
+                        col.cells
+                            .get(row * 256 + (z & 15) as usize * 16 + (x & 15) as usize)
+                    })
+                    .map_or(0, |cell| cell.state as usize);
+                &scene.states[state]
+            };
+            if let Some(frame) = &at(pos).conduit {
+                let count = frame.count(pos, at);
+                scene.frame_counts.insert(pos, count);
             }
         }
         let center = self.columns.get_mut(key).unwrap();

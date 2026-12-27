@@ -93,6 +93,7 @@ impl Scene {
         }
         let mut dirty = vec![false; self.sections()];
         let mut relight = Vec::new();
+        let frame = self.states.iter().find_map(|s| s.conduit.as_deref());
         for (i, (p, id)) in pending {
             if self.cells[i].state == id {
                 continue;
@@ -103,6 +104,15 @@ impl Scene {
             let old = &self.states[self.cells[i].state as usize];
             if old.lighting.light_permeable != self.states[id as usize].lighting.light_permeable {
                 self.affected_permeability(p, &mut dirty);
+            }
+            if let Some(frame) = frame
+                && frame.member(&old.name) != frame.member(&self.states[id as usize].name)
+            {
+                for q in crate::model::Conduit::frame(p) {
+                    if self.states[self.block(q)].conduit.is_some() {
+                        self.affected(q, false, &mut dirty);
+                    }
+                }
             }
             self.cells[i].state = id;
             self.affected(p, false, &mut dirty);

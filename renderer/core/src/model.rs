@@ -1,6 +1,7 @@
 //! Bake resource-pack block states and registered entity models. Face order,
 //! winding and UV orientation are shared by native and browser meshes.
 mod special;
+pub(crate) use special::Conduit;
 
 use glam::DVec3;
 use serde_json::{Value, json};
@@ -134,7 +135,7 @@ impl<'a> Baker<'a> {
             Some(cached) => cached,
             None => {
                 let mut variants = self.build(state);
-                self.attach_parts(state, &mut variants);
+                self.attach_parts(state, &mut variants, 0);
                 self.states.entry(state.clone()).or_insert(variants)
             }
         };
