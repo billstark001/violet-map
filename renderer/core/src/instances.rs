@@ -359,6 +359,9 @@ mod tests {
             cull: Some(2),
             texture: 0,
             tint: -1,
+            color: [255; 3],
+            shade_direction: None,
+            light_emission: 0,
             shade: true,
             ao: true,
         };

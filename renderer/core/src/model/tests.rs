@@ -209,3 +209,18 @@ fn missing_empty_unmatched_and_cyclic_resources() {
     }
     assert_eq!(baker.model("test:absent"), *missing);
 }
+
+#[test]
+fn element_light_and_shade_override_survive_model_rotation() {
+    let mut model = slab();
+    let element = &mut model["elements"][0];
+    element["shade_direction_override"] = json!("north");
+    element["light_emission"] = json!(9);
+    let bundle = json!({"models":{"minecraft:slab":model}});
+    let q = Baker::new(&bundle, &atlas())
+        .model_rotated("slab", 90, 0, false)
+        .remove(0);
+    assert_eq!(q.shade_direction, Some(2));
+    assert_eq!(q.light_emission, 9);
+    assert_eq!(q.color, [255; 3]);
+}

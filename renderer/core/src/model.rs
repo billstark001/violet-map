@@ -20,6 +20,10 @@ pub struct Quad {
     pub face: usize,
     pub cull: Option<usize>,
     pub tint: i32,
+    /// Color multiplier on faces that do not use a biome tint index.
+    pub color: [u8; 3],
+    pub shade_direction: Option<u8>,
+    pub light_emission: u8,
     pub shade: bool,
     pub ao: bool,
 }
@@ -558,6 +562,12 @@ fn bake_elements(
                     .and_then(direction)
                     .map(|dir| key.rotate_dir(dir)),
                 tint: face["tintindex"].as_i64().unwrap_or(-1) as i32,
+                color: [255; 3],
+                shade_direction: element["shade_direction_override"]
+                    .as_str()
+                    .and_then(direction)
+                    .map(|d| d as u8),
+                light_emission: element["light_emission"].as_u64().unwrap_or(0).min(15) as u8,
                 shade,
                 ao: model.ao,
             });
