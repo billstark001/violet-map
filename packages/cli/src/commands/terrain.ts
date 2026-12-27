@@ -1,8 +1,7 @@
 import { hash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { runTerrainWorkers } from './terrainWorkers.js';
 import { forEachConcurrent } from '@violet-map/core/async';
 import {
   assertDimensionId,
@@ -176,37 +175,7 @@ async function filter(jobs: TerrainRegionJob[]) {
     const { filterRegion } = await import('./terrainRegion.js');
     return jobs.map(filterRegion);
   }
-  const output: TerrainRegionResult[] = [];
-  const threads: Worker[] = [];
-  let next = 0;
-  const count = Math.min(8, availableParallelism(), jobs.length);
-  try {
-    await Promise.all(
-      Array.from(
-        { length: count },
-        () =>
-          new Promise<void>((resolve, reject) => {
-            const dev = import.meta.url.endsWith('.ts');
-            const url = new URL(dev ? './terrainRegion.ts' : './terrainRegion.js', import.meta.url);
-            const worker = new Worker(url, { execArgv: dev ? ['--conditions=development', '--import', 'tsx'] : [] });
-            threads.push(worker);
-            let index = next++;
-            worker.on('error', reject);
-            worker.on('exit', () => reject(new Error('terrain worker exited early')));
-            worker.on('message', (result: TerrainRegionResult) => {
-              output[index] = result;
-              index = next++;
-              if (index >= jobs.length) resolve();
-              else worker.postMessage(jobs[index]);
-            });
-            worker.postMessage(jobs[index]);
-          }),
-      ),
-    );
-    return output;
-  } finally {
-    await Promise.all(threads.map((worker) => worker.terminate()));
-  }
+  return runTerrainWorkers<TerrainRegionJob, TerrainRegionResult>('terrainRegion', jobs);
 }
 
 async function install(staging: string, dest: string, prior: boolean, file: string, index: WorldIndex) {
