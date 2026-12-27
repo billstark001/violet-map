@@ -19,7 +19,7 @@ export interface PublicationManifest {
   renderRoot: string;
   worlds: import('./contracts.js').WorldInfo[];
   entries: PublicationEntry[];
-  regions: { world: string; dimension: string; rx: number; rz: number; artifact: ArtifactRef }[];
+  regions: { world: string; dimension: string; rx: number; rz: number; artifact: ArtifactRef; index?: ArtifactRef }[];
   coverage: Record<string, import('./contracts.js').ChunkCoverage>;
   topMaps: Record<string, import('./contracts.js').TopMapDimensionManifest>;
   overlays: import('./overlayTypes.js').OverlaySnapshot[];

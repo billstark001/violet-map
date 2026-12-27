@@ -50,6 +50,7 @@ export async function collectPublicationGarbage(
       if (entry.image) artifact(entry.image);
     }
     for (const region of root.manifest.regions) {
+      if (region.index) artifact(region.index);
       marks.add('control:indexes/' + region.artifact.digest + '.json');
       for (const entry of (await store.page(region.artifact)).chunks) artifact(entry.artifact);
     }

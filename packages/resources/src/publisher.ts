@@ -26,6 +26,7 @@ import type { ResourceViewSessions } from './viewSessions.js';
 import { Singleflight } from './singleflight.js';
 import { type SnapshotGate, type SnapshotToken } from './snapshotGate.js';
 import { resourceJsonBytes, projectionKey } from './engineSupport.js';
+import { publicRegionIndex } from './regionIndex.js';
 
 interface ResourcePublisherOptions {
   config: ResourceEngineConfig;
@@ -489,12 +490,24 @@ export class ResourcePublisher {
                         cz: rz * 32 + (i >> 5),
                       };
                       const entry = await generate(selector, oldChunks.get(i));
-                      if (entry) chunks.push(entry);
+                      if (!entry)
+                        throw new ResourceError(
+                          'SOURCE_SNAPSHOT_CHANGED',
+                          'covered chunk disappeared during publication',
+                          true,
+                        );
+                      chunks.push(entry);
                     },
                   );
                   const page = regionPage(world.id, dimension, rx, rz, chunks);
-                  if (!prepareOnly) await this.options.store!.ensureIndex(page.artifact, page.bytes);
-                  const region = { world: world.id, dimension, rx, rz, artifact: page.artifact };
+                  const index = publicRegionIndex(page.page);
+                  if (!prepareOnly) {
+                    await store.ensureIndex(page.artifact, page.bytes);
+                    taskSignal.throwIfAborted();
+                    await this.options.target!.ensure(index.artifact, index.bytes);
+                    await this.options.target!.verify(index.artifact, taskSignal);
+                  }
+                  const region = { world: world.id, dimension, rx, rz, artifact: page.artifact, index: index.artifact };
                   track(region);
                   manifest.regions.push(region);
                 }
@@ -624,6 +637,20 @@ export class ResourcePublisher {
     for (const region of manifest.regions) {
       signal?.throwIfAborted();
       const page = await this.options.store.page(region.artifact);
+      if (
+        page.world !== region.world ||
+        page.dimension !== region.dimension ||
+        page.rx !== region.rx ||
+        page.rz !== region.rz
+      )
+        throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'region page does not match its publication');
+      if (region.index) {
+        const expected = publicRegionIndex(page).artifact;
+        if (expected.digest !== region.index.digest || expected.bytes !== region.index.bytes)
+          throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'region index differs from its control page');
+        await check(region.index);
+        objects++;
+      }
       await forEachConcurrent(page.chunks, this.concurrency, visit);
     }
     return { objects };

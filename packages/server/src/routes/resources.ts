@@ -161,9 +161,16 @@ export function mountResourceProjections(app: Hono, services: AppServices) {
   routes.get('/api/worlds/:world/capabilities', async (c) =>
     c.json(await resources.worldCapabilities(c.req.param('world'), c.req.query('viewId'))),
   );
-  routes.get('/api/worlds/:world/:dim/chunk-coverage', async (c) =>
-    c.json(await resources.coverage(c.req.param('world'), c.req.param('dim'), c.req.query('viewId'))),
-  );
+  routes.get('/api/worlds/:world/:dim/chunk-coverage', async (c) => {
+    const coverage = await resources.coverage(c.req.param('world'), c.req.param('dim'), c.req.query('viewId'));
+    const body = JSON.stringify(coverage);
+    const etag = '"' + sha256(body) + '"';
+    c.header('etag', etag);
+    c.header('cache-control', 'no-cache');
+    return c.req.header('if-none-match') === etag
+      ? c.body(null, 304)
+      : c.body(body, 200, { 'content-type': 'application/json' });
+  });
   routes.get('/api/worlds/:world/:dim/regions', async (c) =>
     c.json(
       (await resources.coverage(c.req.param('world'), c.req.param('dim'), c.req.query('viewId'))).regions.map(

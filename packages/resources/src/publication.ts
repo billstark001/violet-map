@@ -133,10 +133,32 @@ export function parsePublicationManifest(value: unknown): PublicationManifest {
   if (new Set(entries.map((e) => selectorKey(e.selector))).size !== entries.length)
     throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'duplicate publication selector');
   const regions = v.regions.map((r) => {
-    const p = document(r, ['world', 'dimension', 'rx', 'rz', 'artifact']);
+    const p = document(r, ['world', 'dimension', 'rx', 'rz', 'artifact', 'index']);
     parseResourceSelector({ kind: 'top-map-tile', world: p.world, dimension: p.dimension, rx: p.rx, rz: p.rz });
-    return { ...p, artifact: parseArtifactRef(p.artifact) };
+    const index = p.index === undefined ? undefined : parseArtifactRef(p.index);
+    if (index) {
+      if (
+        index.mediaType !== 'application/msgpack' ||
+        index.format !== 'region-msgpack-v1' ||
+        index.bytes > 256 * 1024 ||
+        !index.bytes
+      )
+        throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'invalid public region index');
+    }
+    return {
+      world: p.world,
+      dimension: p.dimension,
+      rx: p.rx,
+      rz: p.rz,
+      artifact: parseArtifactRef(p.artifact),
+      ...(index ? { index } : {}),
+    };
   });
+  if (
+    new Set(regions.map((r) => canonicalJson([r.world, r.dimension, r.rx, r.rz]))).size !== regions.length ||
+    (regions.some((r) => r.index !== undefined) && regions.some((r) => r.index === undefined))
+  )
+    throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'duplicate or partially indexed regions');
   // Canonical encoding rejects functions, non-finite values and ambiguous hidden representations.
   canonicalJson(v);
   return { ...v, worlds, overlays, entries, regions } as unknown as PublicationManifest;

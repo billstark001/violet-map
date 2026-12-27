@@ -349,7 +349,7 @@ test(
     assert.equal(result.viewId, second.publicationId);
     assert.deepEqual(result.formats, ['chunk-msgpack-v1', 'atlas-manifest-v1', 'png', 'topmap-msgpack-v6', 'png']);
     assert.equal(apiBodies, 0);
-    assert.equal(publicRequests, 5);
+    assert.equal(publicRequests, 6, 'five bodies and the public region index');
     publicRequests = 0;
     const references = ready.result!.resources.flatMap((entry) =>
       'resource' in entry ? [entry.resource] : 'manifest' in entry ? [entry.manifest, entry.image] : [],

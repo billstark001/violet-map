@@ -8,6 +8,7 @@ export interface ChunkContentIdentity {
 
 export const RESOURCE_KINDS = [
   'chunk',
+  'region-index',
   'texture',
   'atlas-image',
   'atlas-manifest',

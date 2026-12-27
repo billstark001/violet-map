@@ -8,6 +8,7 @@ import { isWorldName } from '@violet-map/core/domain';
 import type {
   AtlasDocument,
   ChunkCoverage,
+  PublishedCoverage,
   TextureAtlasManifest,
   TopMapDimensionManifest,
   WorldCapabilities,
@@ -26,7 +27,7 @@ import {
   type ResourceSelector,
   type ResourceViewHead,
 } from '@violet-map/core/resources';
-import { ContentAddressedStorage, sha256 } from '@violet-map/storage';
+import { ContentAddressedStorage, createPublicObjectUrl, sha256 } from '@violet-map/storage';
 import { createHash } from 'node:crypto';
 import type { BlobRepository } from './blobRepository.js';
 import { ByteBudget } from './budget.js';
@@ -669,12 +670,29 @@ export class ResourceEngine {
     };
     return this.config.resources.delivery.mode === 'server' ? this.sourceGate.read(run) : run();
   }
-  async coverage(world: string, dimension: string, viewId?: string): Promise<ChunkCoverage> {
-    return this.projection(world, viewId, async (view) =>
-      view.head.mode === 'server'
-        ? this.dynamic!.worldStore.listChunkSourceCoverage(world, dimension)
-        : (view.publication!.coverage[projectionKey(world, dimension)] ?? { regions: [], chunks: [] }),
-    );
+  async coverage(world: string, dimension: string, viewId?: string): Promise<ChunkCoverage | PublishedCoverage> {
+    return this.projection(world, viewId, async (view) => {
+      if (view.head.mode === 'server') return this.dynamic!.worldStore.listChunkSourceCoverage(world, dimension);
+      const manifest = view.publication!;
+      const coverage = manifest.coverage[projectionKey(world, dimension)] ?? { regions: [], chunks: [] };
+      // A retained publication from before public indexes still owns its original
+      // resolve-only contract. Never switch paths on a missing or corrupt body.
+      if (!manifest.regions[0]?.index) return coverage;
+      const indexes = manifest.regions
+        .filter((r) => r.world === world && r.dimension === dimension)
+        .map(({ rx, rz, index }) => ({
+          x: rx,
+          z: rz,
+          resource: this.delivery.resolve(view.head.viewId, 'region-index', index!, true),
+        }));
+      const objectBaseUrl = createPublicObjectUrl(this.config.resources.delivery.publicBaseUrl!)('objects') + '/';
+      return {
+        ...coverage,
+        objectBaseUrl,
+        objectSuffix: this.target!.objectSuffix,
+        indexes,
+      } satisfies PublishedCoverage;
+    });
   }
   async topMap(world: string, dimension: string, viewId?: string): Promise<TopMapDimensionManifest | null> {
     return this.projection(world, viewId, async (view) => {

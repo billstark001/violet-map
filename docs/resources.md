@@ -38,13 +38,23 @@ Online chunk reads load the header and selected sector spans, validate revisions
 
 Asset/game-data observation is independent from per-world observation. A request validates only its selected worlds; background checks cover worlds used within the handoff interval (at least 30 seconds). Idle fingerprints remain bounded by the metadata budget and are validated on reactivation. Evicting an idle fingerprint expires prior views before accepting a new baseline. Ordinary reads never enumerate unrelated world contents; a detected source change still clears shared source caches.
 
-Mesh render keys use the same strict `canonicalJson` contract as resource keys, with a new mesh cache schema. Browser textures and overlay images share one abortable image loader; rasterization and GPU disposal remain specific to each consumer.
+Browser textures and overlay images share one abortable image loader. Each consumer controls rasterization and GPU disposal.
 
-Offline meshes and browser workers share `blockStateKey` and `blockTint`. Block-state keys escape property delimiters; mesh baking passes the actual biome and block state to tinting. The colors4 top-map generator identity and mesh cache schema invalidate outputs from the previous tint policy; rebake old top maps with the matching CLI.
+Offline meshes and browser workers share `blockStateKey` and `blockTint`. Block-state keys escape property delimiters. Mesh baking passes the actual biome and block state to tinting. Rebake old top maps with the matching CLI when the generator identity changes.
 
 Atlas output is an immutable PNG plus `atlas-manifest-v1`; the manifest contains the PNG ArtifactRef and UV/animation/color metadata, without a URL. The retained explicit atlas POST uses the same generator and repository. Missing optional textures are explicit missing results; malformed PNG/JSON, I/O and integrity errors are errors.
 
 Top-map payloads remain v6. New manifests carry a complete environment dependency digest and per-region action/output references. Terrain (including overrides), pack models/textures/animation metadata/colormaps, biome and block data, lighting and sampling parameters participate. Old MCA SHA-1 records do not prove validity. Use the matching 0.4 CLI to rebake; the server reports `TOPMAP_REBAKE_REQUIRED` for absent/stale dependency records. Bake with the same selected packs, block data, biome data and Minecraft data version as the server.
+
+## Browser persistence and public region indexes
+
+Both delivery modes use the same IndexedDB cache for verified response bodies. The viewer enables it by default. Settings exposes usage, a clear action and an independent switch (`resourceCacheEnabled`). Disabling it stops reads and writes while leaving existing entries available for a later visit. The mesh toggle controls a separate store. The raw store retains up to 256 MiB or 16,384 entries per browser origin. Browser quotas, eviction, slow reads and bounded write queues can all cause misses.
+
+The viewer first obtains a valid reference for the current view. It can then reuse identical bytes across world names, view IDs, URL changes and server restarts. A disk hit must match the referenced length and SHA-256. A miss uses the current URL. This still requires the API for freshness, coverage and non-chunk selectors.
+
+New publications include a `region-msgpack-v1` object per covered region. The private control page retains action keys. The immutable public page contains the world, dimension, region coordinates and rows ordered by slot. Each row stores the slot, byte length, representation key, artifact digest, content digest, terrain digest and optional entity digest. All keys and hashes occupy 32 bytes each. Publication verifies the public object and checks it against the control page before committing. Garbage collection retains both with the publication.
+
+`GET /api/worlds/:world/:dim/chunk-coverage?viewId=...` returns the published directory with `indexes`, `objectBaseUrl` and `objectSuffix`. The viewer loads only regions it visits, verifies membership against the union of MCA masks and overrides, and can resolve chunks locally without a batch POST. Unchanged pages survive a new publication. Corrupt or missing advertised pages fail explicitly. Existing publications without an index directory keep batch resolution until republished. Dynamic `server` views also retain batch resolution to validate the current source and acquire time-limited body access.
 
 ## Protocol and operations
 
@@ -79,7 +89,7 @@ Content commits keep their own revision. Co-located publishers mark publication 
 
 ## Backends and public HTTP
 
-See [role examples](../examples/resources). Object targets use the same local/S3 adapter regardless of AWS, MinIO or R2. Configure a public base URL explicitly; bucket names never imply a domain. Public GET/HEAD must be anonymous, return the exact MIME and bytes, permit the viewer's Origin, and carry `public, max-age=31536000, immutable`. Heads use no-cache/bypass. Do not cache 404 responses for long periods. Configure caching for extensionless MessagePack objects explicitly. After changing a CDN CORS policy, invalidate cached responses as required by that provider.
+See [role examples](../examples/resources). Object targets use the same local/S3 adapter across AWS, MinIO and R2. Configure a public base URL explicitly. Public GET/HEAD must be anonymous, return the exact MIME and bytes, permit the viewer's Origin, and carry `public, max-age=31536000, immutable`. Heads use no-cache/bypass. Avoid long-lived negative caching. For R2 use `resources.delivery.objectSuffix: .bin` on both publisher and reader or configure an explicit CDN rule for extensionless objects. Use a fresh prefix when switching layouts. After changing a CDN CORS policy, invalidate cached responses as required by that provider.
 
 Local public CAS creates `.violet-http` metadata sidecars before making bodies visible. A static host must apply those sidecars' MIME/cache metadata; merely serving extensionless files as octet-stream fails publication verification. Keep that private metadata directory inaccessible from HTTP. Do not expose the original blobs mount.
 

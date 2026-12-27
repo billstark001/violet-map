@@ -10,6 +10,7 @@
       import { initializeRuntime } from '../src/runtime.ts';
       import { ResourceDownloader } from '../src/resources/download.ts';
       import { resourceClient } from '../src/resources/client.ts';
+      import { resolvePublicChunks } from '../src/resources/publicChunkIndex.ts';
       import { decode } from '@msgpack/msgpack';
       import { prepareTopMapTile } from '@violet-map/core/formats/top-map';
       await initializeRuntime({ fallbackApi: new URLSearchParams(location.search).get('api') });
@@ -38,6 +39,14 @@
             formats.push(ref.artifact.format);
           }
         }
+        const [indexed] = await resolvePublicChunks(batch.head, 'fixture', 'minecraft:overworld', [{ cx: 0, cz: 0 }]);
+        const chunk = batch.resources[0];
+        if (
+          indexed.contentDigest !== chunk.contentDigest ||
+          indexed.resource.url !== chunk.resource.url ||
+          indexed.resource.artifact.digest !== chunk.resource.artifact.digest
+        )
+          throw new Error('region index disagrees with resolve');
         return { viewId: batch.head.viewId, formats };
       };
       window.readResource = async (reference) => Array.from(await new ResourceDownloader(0).download(reference));
