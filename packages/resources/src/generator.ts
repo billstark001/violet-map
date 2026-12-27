@@ -22,6 +22,8 @@ import { type ByteBudget } from './budget.js';
 export interface GenerationInputs {
   bundle?: ArtifactRef;
   blocks?: ArtifactRef;
+  /** Offline export validates a tile against its already selected terrain snapshot. */
+  topMapTile?: () => Promise<Uint8Array>;
 }
 
 /** Owns generation inputs, temporary output leases and explicit atlas sets. */
@@ -246,12 +248,9 @@ export class ResourceGenerator {
           format = 'game-data-json-v1';
           mediaType = 'application/json';
         } else {
-          const tile = await dynamic.topMap.readTopMapTile(
-            selector.world,
-            selector.dimension,
-            selector.rx,
-            selector.rz,
-          );
+          const tile = inputs?.topMapTile
+            ? await inputs.topMapTile()
+            : await dynamic.topMap.readTopMapTile(selector.world, selector.dimension, selector.rx, selector.rz);
           if (!tile) return null;
           input = tile;
           format = 'topmap-msgpack-v6';

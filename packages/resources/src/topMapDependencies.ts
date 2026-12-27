@@ -14,6 +14,19 @@ export interface TopMapDependencies {
   hasSkyLight: boolean;
 }
 
+/** All 1,024 slots contribute to the action, including missing columns. */
+export function topMapTerrainDigest(rx: number, rz: number, digestBySlot: ReadonlyMap<number, string>) {
+  return sha256(
+    canonicalJson(
+      Array.from({ length: 1024 }, (_, slot) => ({
+        cx: rx * 32 + (slot & 31),
+        cz: rz * 32 + (slot >> 5),
+        digest: digestBySlot.get(slot) ?? null,
+      })),
+    ),
+  );
+}
+
 /** Uses the effective override-before-region terrain source, exactly as the viewer does. */
 export async function prepareTopMapRegion(
   source: Pick<WorldSource, 'readChunks'>,
@@ -23,7 +36,7 @@ export async function prepareTopMapRegion(
   rz: number,
   columns = false,
 ) {
-  const dependencies: { cx: number; cz: number; digest: string | null }[] = [];
+  const dependencies = new Map<number, string>();
   const entries = new Map<string, { cx: number; cz: number; data: Uint8Array }>();
   let inputBytes = 0;
   // Two decoded columns at a time preserve the work bound even for maximum
@@ -34,7 +47,7 @@ export async function prepareTopMapRegion(
     for (let index = 0; index < coordinates.length; index++) {
       const { cx, cz } = coordinates[index];
       const chunk = chunks[index] ?? null;
-      dependencies.push({ cx, cz, digest: chunk?.terrainDigest ?? null });
+      if (chunk) dependencies.set(offset + index, chunk.terrainDigest);
       if (chunk && columns) {
         inputBytes += chunk.data.byteLength;
         if (inputBytes > 64 * 1024 ** 2)
@@ -45,7 +58,7 @@ export async function prepareTopMapRegion(
       }
     }
   }
-  return { digest: sha256(canonicalJson(dependencies)), entries };
+  return { digest: topMapTerrainDigest(rx, rz, dependencies), entries };
 }
 
 export function topMapAction(terrain: string, environment: string, parameters: unknown) {

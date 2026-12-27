@@ -1,11 +1,34 @@
 import { assertDimensionId, assertWorldName } from '@violet-map/core/domain';
-import { parseTopMapManifest } from '@violet-map/core/formats/top-map';
+import { parseTopMapManifest, type TopMapRegionManifestEntry } from '@violet-map/core/formats/top-map';
 import { ResourceError } from '@violet-map/core/resources';
 import type { ObjectReader } from '@violet-map/core/storage';
 import { verifyArtifact } from '@violet-map/storage';
 import type { WorldSource } from './sources/worldChunks.js';
 import { prepareTopMapRegion, topMapAction, topMapParameters } from './topMapDependencies.js';
 import { RevisionMemo } from './revisionMemo.js';
+
+/** Call only after validating the environment and effective terrain. */
+export async function readBakedTile(
+  reader: ObjectReader,
+  world: string,
+  dimension: string,
+  entry: TopMapRegionManifestEntry,
+) {
+  assertWorldName(world);
+  assertDimensionId(dimension);
+  const { x: rx, z: rz, artifact: ref } = entry;
+  if (!ref || !Number.isSafeInteger(rx) || !Number.isSafeInteger(rz))
+    throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'invalid topmap tile');
+  if (ref.bytes > 16 * 1024 ** 2) throw new ResourceError('RESOURCE_BUSY', 'topmap exceeds tile read budget');
+  const bytes = await reader.readRange(
+    `${world}/.violet-map/top-map/${encodeURIComponent(dimension)}/topmap/r.${rx}.${rz}.msgpack`,
+    0,
+    ref.bytes + 1,
+  );
+  if (!bytes) throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'topmap tile is missing');
+  verifyArtifact(ref, bytes);
+  return bytes;
+}
 
 export function createTopMapSource(
   reader: ObjectReader,
@@ -68,16 +91,7 @@ export function createTopMapSource(
       topMapAction(terrain, top.dependency!.environment, topMapParameters(top, top.dependency!.hasSkyLight))
     )
       throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'effective terrain changed; rebake this topmap region');
-    const ref = entry.artifact!;
-    if (ref.bytes > 16 * 1024 ** 2) throw new ResourceError('RESOURCE_BUSY', 'topmap exceeds tile read budget');
-    const bytes = await reader.readRange(
-      `${world}/.violet-map/top-map/${encodeURIComponent(dimension)}/topmap/r.${rx}.${rz}.msgpack`,
-      0,
-      ref.bytes + 1,
-    );
-    if (!bytes) throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'topmap tile is missing');
-    verifyArtifact(ref, bytes);
-    return bytes;
+    return readBakedTile(reader, world, dimension, entry);
   }
   return { getTopMapManifest, readTopMapTile };
 }

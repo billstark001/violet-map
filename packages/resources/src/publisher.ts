@@ -21,7 +21,7 @@ import { ByteBudget } from './budget.js';
 import { collectPublicationGarbage } from './gc.js';
 import { parsePublicationManifest, regionPage, selectorKey, type PublicationStore } from './publication.js';
 import { MAX_PUBLIC_IO, type PublicTarget } from './publicTarget.js';
-import type { ResourceGenerator } from './generator.js';
+import type { GenerationInputs, ResourceGenerator } from './generator.js';
 import type { ResourceViewSessions } from './viewSessions.js';
 import { Singleflight } from './singleflight.js';
 import { type SnapshotGate, type SnapshotToken } from './snapshotGate.js';
@@ -452,13 +452,13 @@ export class ResourcePublisher {
               if (prepareOnly) this.options.generator.discard(entry);
               else await this.publishEntry(entry, token, taskSignal, distinct);
             };
-            const generate = async (selector: ResourceSelector, old?: PublicationEntry) => {
+            const generate = async (selector: ResourceSelector, old?: PublicationEntry, inputs?: GenerationInputs) => {
               taskSignal.throwIfAborted();
               if (old) await this.repo().rememberAction(old.actionKey, old.artifact);
               taskSignal.throwIfAborted();
               // Keep the snapshot gate until all admitted source reads have
               // settled, including siblings of a failing worker.
-              const entry = await this.options.generator.generate(selector, generation, token);
+              const entry = await this.options.generator.generate(selector, generation, token, undefined, inputs);
               if (!entry) return null;
               if (selector.kind !== 'chunk') {
                 try {
@@ -494,14 +494,27 @@ export class ResourcePublisher {
                   throw new ResourceError('SOURCE_REVISION_UNAVAILABLE', 'invalid archive identity');
                 manifest.archiveIds[world.id] = value.id;
               }
+              const baked = terrain ? await this.options.dynamic!.topMap.getTopMapManifest(world.id) : null;
               for (const dimension of world.dimensions) {
                 const coverage = await this.options.dynamic!.worldStore.listChunkSourceCoverage(world.id, dimension);
                 if (resourceJsonBytes(coverage).byteLength * 4 > this.options.config.resources.cache.metadataBytes / 4)
                   throw new ResourceError('RESOURCE_BUSY', 'world coverage exceeds publication metadata budget');
                 manifest.coverage[projectionKey(world.id, dimension)] = coverage;
                 track(coverage);
+                const managedTop = baked?.dimensions[dimension]?.topMap;
+                if (managedTop?.regions.length && !baked?.dimensions[dimension].hasTopMap)
+                  throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'baked tiles require a validated map profile');
+                let planTile: ReturnType<TerrainPublication['tilePlan']> | undefined;
                 if (terrain) {
-                  for (const region of await terrain.dimension(world.id, dimension, coverage, taskSignal)) {
+                  const regions = await terrain.dimension(
+                    world.id,
+                    dimension,
+                    coverage,
+                    taskSignal,
+                    !!managedTop?.regions.length,
+                  );
+                  if (managedTop?.regions.length) planTile = terrain.tilePlan(world.id, dimension, managedTop, regions);
+                  for (const region of regions) {
                     track(region);
                     manifest.regions.push(region);
                   }
@@ -578,7 +591,8 @@ export class ResourcePublisher {
                     manifest.regions.push(region);
                   }
                 }
-                const topData = (await this.options.dynamic!.topMap.getTopMapManifest(world.id))?.dimensions[dimension];
+                const topData = (terrain ? baked : await this.options.dynamic!.topMap.getTopMapManifest(world.id))
+                  ?.dimensions[dimension];
                 const topMap = topData ? { ...topData, world: world.id, dimension } : null;
                 if (topMap) {
                   track(topMap);
@@ -593,7 +607,13 @@ export class ResourcePublisher {
                       rz: region.z,
                     };
                     const old = previousPublication ? await store.entry(previousPublication, selector) : undefined;
-                    const entry = await generate(selector, old);
+                    const read = planTile?.(region, old);
+                    if (read === null && old) {
+                      track(old);
+                      manifest.entries.push(old);
+                      return;
+                    }
+                    const entry = await generate(selector, old, read ? { topMapTile: read } : undefined);
                     if (!entry) throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'baked tile is missing');
                   });
                 }

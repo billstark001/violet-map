@@ -8,6 +8,14 @@ import { LocalStorage } from '@violet-map/storage/local';
 import { ResourcePublisher } from '../src/publisher.js';
 import { parsePublicationEntry, PublicationStore } from '../src/publication.js';
 import { createWorldSource } from '../src/sources/worldChunks.js';
+import { createTopMapSource } from '../src/topMapSource.js';
+import {
+  TOPMAP_COLOR_VERSION,
+  TOPMAP_LIGHT_VERSION,
+  topMapAction,
+  topMapParameters,
+  topMapTerrainDigest,
+} from '../src/topMapDependencies.js';
 import { SnapshotGate } from '../src/snapshotGate.js';
 import { InvalidationCoordinator } from '../src/invalidation.js';
 import { ResourceGenerator } from '../src/generator.js';
@@ -177,8 +185,139 @@ async function terrainFixture(t: TestContext) {
   };
   await write(-1, { 0: 'one', 31: 'two', 1023: 'three' });
   await write(1, { 4: 'four' });
-  return { ...fixture, write, snapshot: { regionDigests, targetIdentity: 'terrain-v1' } };
+  return { ...fixture, write, source, snapshot: { regionDigests, targetIdentity: 'terrain-v1' } };
 }
+
+test('managed Top Maps reuse verified tiles, and changed tiles validate only their own filtered region', async (t) => {
+  const { publisher, store, options, source, snapshot, write, channel } = await terrainFixture(t);
+  const first = await publisher.publishIncremental(null, snapshot);
+  let environment = sha256('initial environment');
+  const topMap = createTopMapSource(
+    source,
+    () => {
+      throw new Error('managed publication must not scan loose files');
+    },
+    async () => environment,
+    async () => ({}),
+  );
+  options.dynamic!.topMap = topMap;
+  const manifest = t.mock.method(topMap, 'getTopMapManifest');
+  const dir = 'world/.violet-map/top-map';
+  const tilePath = (x: number) => dir + '/minecraft%3Aoverworld/topmap/r.' + x + '.0.msgpack';
+  const profile = {
+    tileSizeBlocks: 512,
+    sampleStride: 4,
+    colorStride: 4,
+    lightStride: 4,
+    format: 'msgpack',
+    colorVersion: TOPMAP_COLOR_VERSION,
+    lightVersion: TOPMAP_LIGHT_VERSION,
+    approach: 'top',
+    lightMode: 'stored-first',
+  };
+  const tile = async (x: number, slots: Record<number, string>, body: string) => {
+    const digest = topMapTerrainDigest(x, 0, new Map(Object.entries(slots).map(([i, v]) => [Number(i), sha256(v)])));
+    const hash = topMapAction(digest, environment, topMapParameters(profile, true));
+    const bytes = Buffer.from(body);
+    await source.write(tilePath(x), bytes);
+    return { x, z: 0, hash, artifact: artifactRef(bytes, 'application/msgpack', 'topmap-msgpack-v6') };
+  };
+  const left = { 0: 'one', 31: 'two', 1023: 'three' };
+  const regions = [await tile(-1, left, 'west'), await tile(1, { 4: 'four' }, 'east')];
+  const save = async () => {
+    const top = {
+      ...profile,
+      dependency: { schemaVersion: 1, hasSkyLight: true, environment },
+      regions,
+      sources: regions.map((r) => ({ ...r, empty: false })),
+    };
+    await source.write(
+      dir + '/manifest.json',
+      Buffer.from(
+        JSON.stringify({
+          schema: 6,
+          world: 'world',
+          dimensions: { 'minecraft:overworld': { hasTopMap: true, topMap: top } },
+        }),
+      ),
+    );
+  };
+  await save();
+  const read = t.mock.method(source, 'readRange');
+  const privatePage = t.mock.method(store, 'page');
+  const bodies = () =>
+    read.mock.calls
+      .filter(
+        ({ arguments: [path, , length] }) => path.endsWith('.msgpack') || (path.endsWith('.mca') && length > 4096),
+      )
+      .map(({ arguments: [path] }) => path);
+  const before = channel.verified;
+  const added = await publisher.publishIncremental(first.publicationId, snapshot);
+  assert.equal(manifest.mock.callCount(), 1);
+  assert.equal(channel.verified - before, 2);
+  assert.equal(bodies().length, 4, 'only one local terrain and one tile read per new tile');
+  assert.equal(privatePage.mock.callCount(), 0);
+  read.mock.resetCalls();
+  const unchanged = { ...channel };
+  assert.deepEqual(await publisher.publishIncremental(added.publicationId, snapshot), added);
+  assert.deepEqual(bodies(), []);
+  assert.equal(privatePage.mock.callCount(), 0);
+  assert.deepEqual(channel, unchanged);
+  // Identical action, new output digest. Verify actual bytes before a commit.
+  regions[0] = await tile(-1, left, 'recovered');
+  await save();
+  await source.write(tilePath(-1), Buffer.from('corrupted'));
+  await assert.rejects(publisher.publishIncremental(added.publicationId, snapshot), {
+    code: 'RESOURCE_INTEGRITY_FAILED',
+  });
+  assert.deepEqual(await store.head(), added);
+  assert.deepEqual(
+    bodies().filter((p) => p.endsWith('.msgpack')),
+    [tilePath(-1)],
+  );
+  await source.write(tilePath(-1), Buffer.from('recovered'));
+  const replaced = await publisher.publishIncremental(added.publicationId, snapshot);
+  assert.equal(channel.verified - before, 3);
+  // Neither matching old artifact bytes nor a matching old action is enough
+  // when the source, environment or effective sampling profile changes.
+  profile.sampleStride = 8;
+  await save();
+  await assert.rejects(publisher.publishIncremental(replaced.publicationId, snapshot), {
+    code: 'TOPMAP_REBAKE_REQUIRED',
+  });
+  profile.sampleStride = 4;
+  environment = sha256('different assets');
+  await save();
+  await assert.rejects(publisher.publishIncremental(replaced.publicationId, snapshot), {
+    code: 'TOPMAP_REBAKE_REQUIRED',
+  });
+  environment = sha256('initial environment');
+  await save();
+  await write(1, { 4: 'updated' });
+  await assert.rejects(publisher.publishIncremental(replaced.publicationId, snapshot), {
+    code: 'TOPMAP_REBAKE_REQUIRED',
+  });
+  regions[1] = await tile(1, { 4: 'updated' }, 'east changed');
+  await save();
+  read.mock.resetCalls();
+  privatePage.mock.resetCalls();
+  const changed = await publisher.publishIncremental(replaced.publicationId, snapshot);
+  assert.equal(privatePage.mock.callCount(), 1);
+  assert.deepEqual(bodies(), ['world/dimensions/minecraft/overworld/region/r.1.0.mca', tilePath(1)]);
+  assert.equal((await store.manifest(changed)).entries.filter((e) => e.selector.kind === 'top-map-tile').length, 2);
+  assert.deepEqual(await publisher.publishIncremental(changed.publicationId, snapshot), changed);
+  environment = sha256('new asset pack');
+  regions[0] = await tile(-1, left, 'recovered');
+  regions[1] = await tile(1, { 4: 'updated' }, 'new surface');
+  await save();
+  read.mock.resetCalls();
+  const verified = channel.verified;
+  const rebaked = await publisher.publishIncremental(changed.publicationId, snapshot);
+  assert.notEqual(rebaked.publicationId, changed.publicationId);
+  assert.equal(bodies().length, 4, 'a new asset profile invalidates both tile dependencies');
+  assert.equal(channel.verified - verified, 1, 'an identical verified output survives a profile change');
+  assert.deepEqual(await publisher.publishIncremental(rebaked.publicationId, snapshot), rebaked);
+});
 
 test('offline terrain publication inherits whole regions, pack slices and verified textures', async (t) => {
   const { publisher, snapshot, store, channel, write, objects, repository, textures } = await terrainFixture(t);
