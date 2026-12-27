@@ -85,6 +85,25 @@ test('terrain export rebuilds 4790 and 5023 palettes, preserving rendering field
   assert.deepEqual(clean.biomes.palette, [{ id: 'minecraft:forest' }]);
 });
 
+test('terrain export samples modern per-block biome grids at cell centers and validates even discarded indices', () => {
+  const modern = chunk(0, 5141);
+  const section = modern.value.sections.value.value[0];
+  const data = Array.from({ length: 128 }, () => [0, 0]);
+  // Each two-bit value is indexed in YZX order. Select cell (1, 0, 0) only.
+  const index = (2 * 16 + 2) * 16 + 6;
+  data[index >> 5][1] = 2 << ((index & 31) * 2);
+  section.biomes = comp({
+    palette: list(string(['minecraft:plains', 'minecraft:river', 'minecraft:forest'])),
+    data: longArray(data),
+  });
+  const output = terrainOnly(writeUncompressed(modern), 0, 0);
+  const [clean] = nbt.simplify(parseUncompressed(output)).sections;
+  assert.deepEqual(clean.biomes.data.map(BigInt), [8n, 0n]);
+  assert.deepEqual(terrainOnly(output, 0, 0), output);
+  data[0][1] = 3;
+  assert.throws(() => terrainOnly(writeUncompressed(modern), 0, 0), /invalid palette index/);
+});
+
 test('terrain export rejects invalid coordinates, palette lengths, indices, state text and light arrays', () => {
   assert.throws(() => terrainOnly(writeUncompressed(chunk(0)), 1, 0), /modern Java chunk/);
   for (const [edit, expected] of [

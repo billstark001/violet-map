@@ -52,6 +52,23 @@ function paletteEntry(item: Compound, biomes: boolean): Compound {
   return state;
 }
 
+// Some modern chunks (e.g. DataVersion 5141) store 16^3 biome samples.
+// The map consumes one sample per 4^3 cell. Select its center in YZX order
+// and repack the indices without copying unused source words or padding.
+function reduceBiomes(data: nbt.LongArray, count: number, bits: number) {
+  const indices = new BitArray(bits, toLongs(data.value));
+  for (let i = 0; i < 4096; i++) if (indices.get(i) >= count) throw new Error('invalid palette index');
+  const perWord = Math.floor(64 / bits);
+  const words = Array<bigint>(Math.ceil(64 / perWord)).fill(0n);
+  for (let i = 0; i < 64; i++) {
+    const x = (i & 3) * 4 + 2;
+    const z = ((i >> 2) & 3) * 4 + 2;
+    const y = (i >> 4) * 4 + 2;
+    words[Math.floor(i / perWord)] |= BigInt(indices.get(y * 256 + z * 16 + x)) << BigInt((i % perWord) * bits);
+  }
+  data.value = words.map((v) => [Number(BigInt.asIntN(32, v >> 32n)), Number(BigInt.asIntN(32, v))]);
+}
+
 function stripPalette(tag: Tag, biomes: boolean): nbt.Compound {
   if (tag.type !== 'compound') throw new Error('invalid palette container');
   const data = fields(tag.value, { data: 'longArray', palette: 'list' });
@@ -71,6 +88,8 @@ function stripPalette(tag: Tag, biomes: boolean): nbt.Compound {
   const count = entries.value.length;
   const bits = Math.max(biomes ? 1 : 4, Math.ceil(Math.log2(count)));
   const words = count === 1 ? 0 : Math.ceil(cells / Math.floor(64 / bits));
+  if (biomes && count > 1 && data.data?.value.length === Math.ceil(4096 / Math.floor(64 / bits)))
+    reduceBiomes(data.data, count, bits);
   if ((data.data?.value.length ?? 0) !== words) throw new Error('invalid packed palette length');
   if (words && count !== 2 ** bits) {
     const indices = new BitArray(bits, toLongs(data.data!.value));
