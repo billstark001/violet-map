@@ -114,6 +114,7 @@ impl Stream {
             },
             instances: Vec::new(),
             biomes: Vec::new(),
+            ao_edges: Vec::new(),
             stream_sections: Some(Sections([0; 256])),
             camera: Camera {
                 eye: [0., 0., 1.],
@@ -423,6 +424,8 @@ impl Stream {
         scene.size = [18, h, 18];
         scene.cells.clear();
         scene.cells.resize(h * 324, AIR);
+        scene.ao_edges.clear();
+        scene.ao_edges.resize(h, [[false; 18]; 4]);
         let prefix = key
             .rsplit_once('|')
             .map_or("", |(s, _)| &key[..s.len() + 1]);
@@ -465,6 +468,27 @@ impl Loaded {
         for y in 0..scene.size[1] {
             let local = scene.origin[1] + y as i32 - self.terrain_y;
             let src_y = local.clamp(0, h as i32 - 1) as usize;
+            // AO tests the two side blocks one step past the face's light
+            // plane. Keep only those bits, retaining the 18-wide LOD window.
+            if (0..h as i32).contains(&local) && (dx != 0 || dz != 0) {
+                let blocked = |x, z| {
+                    let c: Cell = self.cells[src_y * 256 + z * 16 + x];
+                    !scene.states[c.state as usize].lighting.light_permeable
+                };
+                let edges = &mut scene.ao_edges[y];
+                if dx != 0 {
+                    let edge = &mut edges[2 + usize::from(dx > 0)];
+                    for r in 0..rows {
+                        edge[z + r] = blocked(if dx < 0 { 14 } else { 1 }, src_z + r);
+                    }
+                }
+                if dz != 0 {
+                    let edge = &mut edges[usize::from(dz > 0)];
+                    for i in 0..w {
+                        edge[x + i] = blocked(src_x + i, if dz < 0 { 14 } else { 1 });
+                    }
+                }
+            }
             for r in 0..rows {
                 let first = y * 324 + (z + r) * 18 + x;
                 let from = src_y * 256 + (src_z + r) * 16 + src_x;

@@ -13,7 +13,10 @@ use geometry::{covers, cube_face, exterior};
 use light::{DELTA, Point, Shading};
 use output::{Greedy, Surface, normalize_uv};
 
-const WHITE: [f32; 3] = [1.; 3];
+fn constant_tint(quad: &Quad) -> [f32; 3] {
+    quad.color.map(|v| f32::from(v) / 255.)
+}
+
 const HALO: usize = 18 * 18 * 18;
 
 fn hash3([x, y, z]: [i32; 3]) -> u32 {
@@ -50,10 +53,10 @@ struct Entry<'a> {
 impl<'a> Entry<'a> {
     fn new(scene: &'a Scene, id: usize) -> Self {
         let state = &scene.states[id];
-        let mut solid = false;
+        let solid = state.occludes && state.cover == [16; 6];
         let mut cubes = Vec::new();
         if id != 0 && state.occludes {
-            for (vi, variant) in state.variants.iter().enumerate() {
+            for variant in &state.variants {
                 let mut mask = 0;
                 let mut order = [0; 6];
                 let mut simple = variant.quads.len() == 6
@@ -67,11 +70,6 @@ impl<'a> Entry<'a> {
                         order[q.face] = qi as u8;
                         simple &= !tex.animated && q.tint < 0;
                     }
-                }
-                // Visibility and AO use the zero-seed model, matching the
-                // section view cache. Rendered faces use the position seed.
-                if vi == 0 {
-                    solid = mask == 63;
                 }
                 cubes.push((simple && mask == 63).then_some(order));
             }
@@ -110,13 +108,12 @@ impl<'a> Neighborhood<'a> {
                         palette.push(Entry::new(scene, id));
                     }
                     let key = remap[id];
-                    let [sky, block] = scene.light(p);
                     cells.push(key);
-                    points.push(Point {
-                        sky,
-                        block,
-                        solid: palette[key as usize].solid,
-                    });
+                    points.push(Point::new(
+                        &scene.states[id],
+                        palette[key as usize].solid,
+                        scene.light(p),
+                    ));
                 }
             }
         }
@@ -160,25 +157,6 @@ impl<'a> Neighborhood<'a> {
         })
     }
 
-    fn shading(
-        &self,
-        q: &Quad,
-        cell: usize,
-        world: [i32; 3],
-        tint: [f32; 3],
-        smooth: bool,
-    ) -> [Shading; 4] {
-        light::quad(&self.points, cell, q, tint, smooth, |offset| {
-            let p = std::array::from_fn(|i| world[i] + offset[i]);
-            let [sky, block] = self.scene.light(p);
-            Point {
-                sky,
-                block,
-                solid: self.scene.states[self.scene.block(p)].occludes,
-            }
-        })
-    }
-
     fn emit_block(&self, out: &mut SectionMesh, greedy: &mut Greedy, cell: usize, xyz: [usize; 3]) {
         let entry = self.entry(cell);
         if entry.id == 0 {
@@ -211,7 +189,7 @@ impl<'a> Neighborhood<'a> {
             let tint = if q.tint >= 0 {
                 self.scene.tint(entry.id, world)
             } else {
-                WHITE
+                constant_tint(q)
             };
             let shading = self.shading(q, cell, world, tint, true);
             if order.is_some() && shading == [shading[0]; 4] {
@@ -258,7 +236,7 @@ impl<'a> Neighborhood<'a> {
                     texture: q.texture,
                     positions: q.positions,
                     uv: normalize_uv(q.uvs, q.uv_scale),
-                    shading: self.shading(q, cell, world, WHITE, false),
+                    shading: self.shading(q, cell, world, constant_tint(q), false),
                     tiled: false,
                 }
                 .append(out, local);

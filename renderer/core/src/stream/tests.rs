@@ -93,6 +93,32 @@ fn raw_gzip_zlib_and_optional_sidecar() -> Result<()> {
 }
 
 #[test]
+fn second_row_permeability_includes_diagonal_columns_and_resets_on_drop() -> Result<()> {
+    let mut stream = Stream::new(init(), &[], &[])?;
+    stream.put_column(CENTER, -1, 0, true, col("minecraft:air"), false)?;
+    let east = "world|overworld|0,0";
+    stream.put_column(east, 0, 0, true, col("minecraft:stone"), false)?;
+    let edges = &stream.prepare(CENTER)?.unwrap().ao_edges[8];
+    assert!(edges[3][1..17].iter().all(|&v| v));
+    assert!(!edges[3][0] && !edges[3][17]);
+    stream.put_column(
+        "world|overworld|0,-1",
+        0,
+        -1,
+        true,
+        col("minecraft:stone"),
+        false,
+    )?;
+    let edges = &stream.prepare(CENTER)?.unwrap().ao_edges[8];
+    assert!(edges[3][0] && edges[0][17]);
+    stream.drop_column(east);
+    let edges = &stream.prepare(CENTER)?.unwrap().ao_edges[8];
+    assert!(edges[3][0] && edges[0][17]);
+    assert!(edges[3][1..17].iter().all(|&v| !v));
+    Ok(())
+}
+
+#[test]
 fn negative_coordinates_neighbors_replacements_and_drop() -> Result<()> {
     let mut stream = Stream::new(init(), &[], &[])?;
     stream.put_column(CENTER, -1, 0, true, col("minecraft:stone"), false)?;

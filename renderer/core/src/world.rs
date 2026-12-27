@@ -68,6 +68,21 @@ impl Scene {
         }
     }
 
+    /// The furthest AO query checks permeability two steps along a face
+    /// normal and one step in a tangent. Lighting-only edits need no extra work.
+    pub(crate) fn affected_permeability(&self, p: [i32; 3], dirty: &mut [bool]) {
+        for axis in 0..3 {
+            let shift = match (p[axis] - self.origin[axis]).rem_euclid(16) {
+                1 => -1,
+                14 => 1,
+                _ => continue,
+            };
+            let mut edge = p;
+            edge[axis] += shift;
+            self.affected(edge, false, dirty);
+        }
+    }
+
     /// Validate the entire batch before mutating the first cell. Last write wins.
     pub fn set(&mut self, changes: &[[i32; 4]]) -> anyhow::Result<Vec<usize>> {
         let mut pending = std::collections::HashMap::new();
@@ -84,6 +99,10 @@ impl Scene {
             }
             if self.relight != Lighting::Stored {
                 relight.push((i, self.cells[i].state));
+            }
+            let old = &self.states[self.cells[i].state as usize];
+            if old.lighting.light_permeable != self.states[id as usize].lighting.light_permeable {
+                self.affected_permeability(p, &mut dirty);
             }
             self.cells[i].state = id;
             self.affected(p, false, &mut dirty);
@@ -135,7 +154,7 @@ impl Scene {
 mod tests {
 
     #[test]
-    fn initial_mesh_matches_browser_fixture() {
+    fn sample_mesh_geometry_visibility_and_vertex_brightness() {
         let world = crate::sample::world();
         assert_eq!(world.blocks(), 41079);
         let mut triangles = [0; 2];
@@ -152,7 +171,8 @@ mod tests {
             }
         }
         assert_eq!(triangles, [48568, 18240]);
-        // Captured from the two models with the original TS meshSection.
+        // The geometry is the original browser fixture. The histogram
+        // includes the client's AO and directional brightness quantization.
         let colors: Vec<_> = tones
             .into_iter()
             .enumerate()
@@ -162,13 +182,13 @@ mod tests {
             colors,
             [
                 (51, 28),
-                (61, 60),
-                (77, 3080),
-                (82, 60),
-                (92, 6698),
+                (61, 30),
+                (76, 3080),
+                (81, 29),
+                (91, 6728),
                 (102, 6098),
-                (122, 7996),
-                (128, 17258),
+                (122, 8027),
+                (127, 17258),
                 (153, 35632),
                 (163, 1298),
                 (204, 38032),
@@ -184,6 +204,17 @@ mod tests {
                 (34089189246, 36)
             ]
         );
+    }
+
+    #[test]
+    fn permeability_changes_reach_one_row_past_the_normal_halo() {
+        let mut world = crate::sample::world();
+        // The next section starts at x = 16. Light-permeable glass at
+        // x = 17 has no effect on the previous section, but brick does.
+        assert_eq!(world.set(&[[17, 8, 8, 2]]).unwrap(), [12]);
+        assert_eq!(world.set(&[[17, 8, 8, 1]]).unwrap(), [0, 12]);
+        assert_eq!(world.set(&[[14, 8, 8, 1]]).unwrap(), [0, 12]);
+        assert_eq!(world.set(&[[13, 8, 8, 1]]).unwrap(), [0]);
     }
 
     #[test]

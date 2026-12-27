@@ -3,7 +3,6 @@
 use crate::model::Quad;
 
 const EPS: f32 = 1e-4;
-pub(super) const SHADE: [f32; 6] = [0.5, 1.0, 0.8, 0.8, 0.6, 0.6];
 pub(super) const AXES: [[usize; 3]; 6] = [
     [1, 0, 2],
     [1, 0, 2],

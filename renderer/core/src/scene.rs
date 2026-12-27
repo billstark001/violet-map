@@ -255,6 +255,9 @@ pub struct Scene {
     pub atlas: Atlas,
     pub instances: Vec<Instance>,
     pub(crate) biomes: Vec<Biome>,
+    // Extra permeability samples one row beyond each 18-wide stream edge.
+    // Row order is north, south, west, east. Dense scenes read their cells directly.
+    pub(crate) ao_edges: Vec<[[bool; 18]; 4]>,
     pub(crate) stream_sections: Option<crate::stream::Sections>,
     pub camera: Camera,
     pub patch: Vec<[i32; 4]>,
@@ -380,6 +383,7 @@ impl Scene {
             textures,
             atlas,
             biomes,
+            ao_edges: Vec::new(),
             stream_sections: None,
             instances: Vec::new(),
             camera: serde_json::from_value(doc["camera"].clone())?,
