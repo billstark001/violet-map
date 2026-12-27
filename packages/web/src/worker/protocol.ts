@@ -66,6 +66,7 @@ export interface WorkerMeshProfile {
 export interface Climate {
   minY: number;
   samples: string;
+  water: string;
   palette: string[];
 }
 

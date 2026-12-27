@@ -2,6 +2,7 @@
 //! texture IDs and biome colors are stable for the lifetime of a stream.
 //! The prepared Scene is an 18-wide query window, not an editable world.
 mod palette;
+mod water;
 
 use crate::{
     atlas::Atlas,
@@ -268,6 +269,7 @@ impl Stream {
         let mut names = Vec::new();
         let mut local = [0u16; 256];
         let mut samples = String::with_capacity(h * 4);
+        let mut water = String::new();
         let mut cells = vec![AIR; 256 * h];
         for sy in min_sy..=max_sy {
             sections.mark(sy, MARK_TERRAIN);
@@ -302,6 +304,13 @@ impl Stream {
                         .is_some_and(|state| self.malformed_states.contains(state))
                 });
             }
+            water::append(
+                &mut water,
+                (sy - min_sy) as u8,
+                &states,
+                &self.scene.states,
+                &indices,
+            );
             let biome_grid = unpack::<64>(&s.biome_ids, bits(biomes.len(), 1));
             for index in biome_grid {
                 let Some(&id) = biomes.get(index as usize) else {
@@ -383,7 +392,7 @@ impl Stream {
         if names.len() == 1 && !samples.contains(' ') {
             samples.clear();
         }
-        let report = json!({"climate":{"minY":low,"palette":palette,"samples":samples},
+        let report = json!({"climate":{"minY":low,"palette":palette,"samples":samples,"water":water},
             "surfaceY":surface,"biome":self.biome_names[biome as usize],
             "estimatedColumnBytes":h*256*std::mem::size_of::<Cell>()+2048});
         let loaded = Loaded {

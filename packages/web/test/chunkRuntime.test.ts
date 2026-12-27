@@ -553,7 +553,7 @@ test('a known neighborhood hits cached geometry before restoring any worker colu
   });
   const cache = manager.neighborhoodCacheParts(center);
   assert.equal(cache.stable, true, 'digests stay known when columns are evicted');
-  const climate = { minY: 0, samples: '', palette: ['minecraft:crimson_forest'] };
+  const climate = { minY: 0, samples: '', water: '', palette: ['minecraft:crimson_forest'] };
   await putCachedMesh(
     { ...cache.parts, step: 1 },
     { mode: 'full', sections: [], column: { climate, biome: 'minecraft:plains', surfaceY: 128 } },

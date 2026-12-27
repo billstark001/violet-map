@@ -86,7 +86,9 @@ function cacheKey(parts: MeshCacheKeyParts) {
 
 function byteLength(data: CachedMesh) {
   const climate = data.column?.climate;
-  const metadata = climate ? climate.samples.length * 2 + climate.palette.reduce((n, s) => n + 2 * s.length, 64) : 0;
+  const metadata = climate
+    ? (climate.samples.length + climate.water.length) * 2 + climate.palette.reduce((n, s) => n + 2 * s.length, 64)
+    : 0;
   return (
     metadata +
     (data.mode === 'lod'
