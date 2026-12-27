@@ -228,6 +228,50 @@ mod tests {
     }
 
     #[test]
+    fn changing_a_frame_diagonally_remeshes_the_owning_conduit() -> anyhow::Result<()> {
+        use crate::{atlas::Atlas, light::Lighting, model::Conduit, scene::Scene};
+        use serde_json::json;
+
+        let mut doc = json!({
+            "origin":[0,0,0],"size":[32,16,32],
+            "camera":{"eye":[0,2,5],"target":[0,0,0]},
+            "biomes":[{"grass":[0,1,0],"foliage":[0,1,0],"water":[0,0,1]}],
+            "blockInfo":{"minecraft:water":{"fluid":{"texture":"test:water"}}},
+            "palette":[
+                {"name":"minecraft:air"},
+                {"name":"minecraft:water"},
+                {"name":"minecraft:conduit","properties":{"waterlogged":"true"}},
+                {"name":"minecraft:prismarine"}
+            ]
+        });
+        doc["bundle"] = crate::resources::builtin()?;
+        let sprite = json!({"u0":0,"v0":0,"u1":1,"v1":1});
+        for skin in ["base", "cage", "closed_eye", "open_eye"] {
+            doc["atlas"][format!("minecraft:entity/conduit/{skin}")] = sprite.clone();
+        }
+        doc["atlas"]["test:water"] = sprite.clone();
+        doc["atlas"]["__missing__"] = sprite;
+        let mut world = Scene::build(
+            &doc,
+            &[1, 0, 0, 240].repeat(32 * 16 * 32),
+            Atlas::empty(),
+            Lighting::Stored,
+        )?;
+        let mut changes = vec![[15, 8, 15, 2]];
+        changes.extend(Conduit::frame([15, 8, 15]).map(|[x, y, z]| [x, y, z, 3]));
+        world.set(&changes)?;
+        let frame = world.states[2].conduit.as_ref().unwrap();
+        let eye = |n| frame.pose(n).unwrap().quads.last().unwrap().texture as u16;
+        let (closed, open) = (eye(41), eye(42));
+        let has = |s: &Scene, eye| s.mesh(0).opaque.vertices.iter().any(|v| v.texture == eye);
+        assert!(has(&world, open));
+        assert!(world.set(&[[17, 8, 17, 1]])?.contains(&0));
+        assert!(has(&world, closed));
+        assert!(!has(&world, open));
+        Ok(())
+    }
+
+    #[test]
     fn set_unions_neighbors_and_clips_at_world_edges() {
         let mut world = crate::sample::world();
         assert_eq!(
