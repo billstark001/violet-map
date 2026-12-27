@@ -160,6 +160,36 @@ test('immutable publication reads and selector indexes share a bounded document 
   await writer.close();
 });
 
+test('only a bounded digest-verified local manifest can satisfy an authoritative head', async (t) => {
+  const storage = await fixture(t);
+  const writer = new PublicationStore(storage, storage);
+  const input = manifest();
+  input.incrementalTarget = 'b'.repeat(64);
+  const head = await writer.commit(
+    input,
+    null,
+    async () => {},
+    async () => {},
+  );
+  const bytes = await storage.read('manifests/' + head.publicationId + '.json');
+  assert.ok(bytes);
+  const reader = new PublicationStore(storage);
+  const small = new PublicationStore(storage, undefined, bytes.byteLength);
+  const reads = t.mock.method(storage, 'readRange');
+  assert.equal(small.seedManifest(head, bytes), false);
+  assert.equal(reader.seedManifest(head, new Uint8Array(bytes.length)), false);
+  assert.equal(reader.seedManifest({ ...head, publicationId: '0'.repeat(64) }, bytes), false);
+  assert.equal(reader.seedManifest(head, bytes), true);
+  bytes.fill(0);
+  assert.deepEqual(await writer.manifest(head), input);
+  assert.deepEqual(await reader.manifest(head), input);
+  assert.equal(reads.mock.callCount(), 0);
+  assert.ok(Object.isFrozen(await reader.manifest(head)));
+  assert.deepEqual(await small.manifest(head), input);
+  assert.equal(reads.mock.callCount(), 1);
+  await Promise.all([writer.close(), reader.close(), small.close()]);
+});
+
 test('a crash before head visibility leaves a recoverable prepared closure; another writer cannot enter', async (t) => {
   const storage = await fixture(t);
   const store = new PublicationStore(storage, storage);

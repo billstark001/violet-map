@@ -18,6 +18,7 @@ import type { ObjectReader } from '@violet-map/core/storage';
 import {
   artifactRef,
   ContentAddressedStorage,
+  verifyArtifact,
   type ConditionalDocumentStore,
   type TransactionalObjectStorage,
 } from '@violet-map/storage';
@@ -292,6 +293,26 @@ export class PublicationStore {
       }
     });
   }
+  /** Load a disposable publisher-side hint only after reading the authoritative
+   * head. A stale, corrupt or oversized hint is a cache miss, never authority. */
+  seedManifest(head: PublicationHead, bytes: Uint8Array): boolean {
+    const ref = head.manifest;
+    const weight = bytes.byteLength * 6;
+    if (ref.format !== 'publication-v1' || head.publicationId !== ref.digest || weight > this.maxDocumentBytes / 2)
+      return false;
+    const release = this.readBudget.tryReserve(bytes.byteLength * 4);
+    if (!release) return false;
+    try {
+      verifyArtifact(ref, bytes);
+      const value = freezeDocument(parsePublicationManifest(JSON.parse(new TextDecoder().decode(bytes))));
+      this.documents.set(canonicalJson(ref), { value, weight });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      release();
+    }
+  }
   private async readManifest(head: PublicationHead): Promise<PublicationManifest> {
     if (head.manifest.bytes > this.maxDocumentBytes)
       throw new ResourceError('RESOURCE_BUSY', 'publication manifest exceeds metadata budget');
@@ -498,6 +519,9 @@ export class PublicationStore {
     if (!(await this.writer.compareExchange('heads/current.json', current?.token ?? null, json(head))))
       throw new ResourceError('PUBLICATION_CONFLICT', 'publication head compare/exchange failed');
     this.metrics.controlPut++;
+    // The offline publisher may persist a hint for its next run. Cache an
+    // owned immutable document, never the caller's mutable source manifest.
+    if (manifest.incrementalTarget) this.seedManifest(head, bytes);
     try {
       await this.writer.delete(`prepared/${ref.digest}.json`);
     } catch {
