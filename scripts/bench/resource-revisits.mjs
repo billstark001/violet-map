@@ -187,6 +187,7 @@ async function observe(page) {
     const row = requests.get(requestId);
     if (!row) return;
     row.status = response.status;
+    row.encoding = Object.entries(response.headers).find(([name]) => name.toLowerCase() === 'content-encoding')?.[1];
     row.headerBytes = response.encodedDataLength;
     if (response.fromDiskCache) row.cached = true;
     if (response.fromServiceWorker) errors.push('Unexpected service worker for ' + row.path);
@@ -219,9 +220,43 @@ async function observe(page) {
   return { requests, errors, pending };
 }
 
+// On HTTP/2 a CDP response can already include body data. Subtracting its
+// encodedDataLength drops coalesced frames, and later deltas include framing.
+// Use decoded payload lengths for identity responses. For compressed payloads
+// match Chrome's pre-decompression counters after it flushes the temporary log.
+async function encodedSizes(file, phases) {
+  const {
+    constants: { logEventTypes: types },
+    events,
+  } = JSON.parse(await fs.readFile(file, 'utf8'));
+  const jobs = new Map();
+  for (const { source, type, params } of events) {
+    if (type === types.URL_REQUEST_START_JOB && params?.url) {
+      jobs.set(source.id, { url: params.url, method: params.method, encoded: 0, decoded: 0 });
+    } else {
+      const job = jobs.get(source.id);
+      if (!job) continue;
+      if (type === types.HTTP_TRANSACTION_READ_RESPONSE_HEADERS && params?.headers)
+        job.status = Number(params.headers[0].split(' ')[1]);
+      if (type === types.URL_REQUEST_JOB_BYTES_READ) job.encoded += params.byte_count;
+      if (type === types.URL_REQUEST_JOB_FILTERED_BYTES_READ) job.decoded += params.byte_count;
+    }
+  }
+  const candidates = [...jobs.values()].filter((j) => j.status === 200 && j.encoded > 0);
+  for (const { records } of phases)
+    for (const row of records) {
+      if (!row.encoding || row.encoding === 'identity' || !row.bodyBytes || row.category === 'static') continue;
+      const index = candidates.findIndex(
+        (j) => j.method === row.method && j.url === row.href && j.decoded === row.decodedBytes,
+      );
+      assert(index !== -1, 'Missing compressed byte counter for ' + row.path);
+      row.payloadBytes = candidates.splice(index, 1)[0].encoded;
+    }
+}
+
 const transferred = new Set();
 
-function summarize(records) {
+function summarize(records, seen = new Set()) {
   const byKind = {};
   // A Worker receives its own script in a separate CDP target. Only measure
   // API and artifact traffic, both owned by the viewer's main document.
@@ -257,17 +292,15 @@ function summarize(records) {
       else if (row.method !== 'HEAD' && ![204, 205].includes(status)) {
         if (category === 'publicBodies' && row.edge)
           stats.edgeResponses[row.edge] = (stats.edgeResponses[row.edge] ?? 0) + 1;
-        // Most responses expose an exact data delta. For small coalesced
-        // responses Chromium may report the delta only at loadingFinished.
-        row.bodyBytes = row.dataBytes || Math.max(0, row.encodedBytes - row.headerBytes);
+        row.bodyBytes = row.payloadBytes ?? row.decodedBytes;
         if (row.bodyBytes > 0) stats.transfers++;
         stats.bodyBytes += row.bodyBytes;
         if (category !== 'api' && row.bodyBytes > 0) {
           // A server restart can replace the view ID while serving the same
           // artifact. The last path component is the digest or public CAS key.
           const identity = category + ':' + (row.path.match(/\/([a-f0-9]{64})(?:\.bin)?$/)?.[1] ?? row.path);
-          if (transferred.has(identity)) stats.duplicateBytes += row.bodyBytes;
-          transferred.add(identity);
+          if (seen.has(identity)) stats.duplicateBytes += row.bodyBytes;
+          seen.add(identity);
         }
       }
     }
@@ -380,18 +413,21 @@ const report = {
 };
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-revisits-'));
 
-async function open() {
+async function open(netlog) {
   return chromium.launchPersistentContext(profile, {
     headless: true,
     executablePath: chromiumExecutablePath(),
     locale: 'en-US',
     viewport: { width: 960, height: 720 },
     deviceScaleFactor: 1,
-    args: process.platform === 'win32' ? ['--use-angle=d3d11', '--force-low-power-gpu'] : [],
+    args: [
+      '--log-net-log=' + netlog,
+      ...(process.platform === 'win32' ? ['--use-angle=d3d11', '--force-low-power-gpu'] : []),
+    ],
   });
 }
 
-async function run(context, reopen) {
+async function run(context, reopen, phases) {
   const page = context.pages()[0] ?? (await context.newPage());
   const { requests, errors, pending } = await observe(page);
   const phase = async (name, navigate, target = world, count = full) => {
@@ -403,7 +439,9 @@ async function run(context, reopen) {
       await navigate();
       result.viewer = await snapshot(page, name, target, count);
       await Promise.all(pending);
-      result.network = summarize([...requests.values()]);
+      const records = [...requests.values()];
+      phases.push({ result, records });
+      result.network = summarize(records);
       assert.deepEqual(errors, []);
       const { api, serverBodies, publicBodies, indexes } = result.network;
       if (expectIndexes) {
@@ -431,7 +469,7 @@ async function run(context, reopen) {
           assert.equal(serverBodies[metric] + publicBodies[metric], 0, 'Unexpected artifact ' + metric + ' in ' + name);
         }
       }
-      console.log(name, JSON.stringify(result));
+      console.log('Captured', name);
     } catch (error) {
       result.error = String(error);
       await page.screenshot({ path: path.join(out, name + '-failure.png') }).catch(() => {});
@@ -465,12 +503,20 @@ try {
   await fs.mkdir(out, { recursive: true });
   if (signal) assert(!(await fs.stat(signal).catch(() => null)), 'Use a fresh restart signal path');
   for (const reopen of [false, true]) {
-    const context = await open();
+    const netlog = path.join(profile, reopen ? 'reopen-net.json' : 'initial-net.json');
+    const phases = [];
+    const context = await open(netlog);
     try {
       report.browser = context.browser().version();
-      await run(context, reopen);
+      await run(context, reopen, phases);
     } finally {
       await context.close();
+    }
+    await encodedSizes(netlog, phases);
+    for (const { result, records } of phases) {
+      result.network = summarize(records, transferred);
+      await fs.writeFile(path.join(out, result.name + '-http.json'), JSON.stringify(records, null, 2));
+      console.log(result.name, JSON.stringify(result));
     }
   }
   report.passed = true;
