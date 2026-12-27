@@ -10,6 +10,43 @@ The browser has one `getCachedMesh`/`putCachedMesh` API for full and LOD geometr
 
 Transient resolve/body failures retry with exponential backoff from 250 ms to 30 seconds, preserving displayed meshes. Absent chunks and integrity errors remain distinct. Queued reads stay retryable until a request actually starts. Worker errors, message decode errors and 30-second execution/decode stalls rebuild the pool, settle outstanding jobs and restore missing inputs. Disposal cancels requests and timers. Diagnostics expose retries, terminal errors, cache waits, estimated resident bytes, actual Worker loads, restart count and cumulative dispatch/application counts.
 
+## Mobile rendering and diagnostics
+
+The [mobile profile](viewer-and-assets.md#touch-navigation) uses one mesh Worker by default. Each Worker keeps a separate copy of decoded columns. The target is 96 MiB of columns on devices reporting up to 4 GiB or no memory value, and 160 MiB elsewhere. Satisfied, unpinned columns become eligible for eviction after 650 ms. The viewer pauses admission of new mesh jobs until the next draw after eight mesh applications or a burst of 1 MiB of geometry on the smaller tier and 2 MiB on the larger tier. Dispatched jobs can finish. The full-detail disk, special models and Top Map tile limits follow the same rules as on desktop.
+
+The mobile in-memory mesh cache and pending writes each have a 12 MiB budget. Downloaded bodies use a 16 MiB memory cache. Disk cache limits stay the same.
+
+The mobile diagnostics drawer and detailed desktop diagnostics show FPS and P95 frame interval. The downloaded snapshot includes `frames.active` and `frames.resting`, each holding statistics for up to 180 drawn intervals. They exclude time in the background and the first interval across a mode transition. `cpuSubmitMsAvg` measures work on the main thread through draw submission. It excludes any remaining GPU execution. The idle limit takes effect after 1.2 seconds without input or active terrain work. At 15 FPS, intervals longer than 50 ms are expected.
+
+Run `pnpm test:mobile` after building the viewer to check touch and desktop controls on a small synthetic world. For a local performance comparison, serve both production builds against the same world and pass identical starting views. Choose populated terrain with distant LOD and a complete near disk.
+
+```sh
+node scripts/bench/mobile-viewer.mjs --before 'http://127.0.0.1:3300/?world=demo&x=49&y=104&z=59' \
+  --after 'http://127.0.0.1:3301/?world=demo&x=49&y=104&z=59' --runs 2
+```
+
+Each round alternates build order, with a fresh browser context for each sample. The report in `LOCAL_mobile_bench/results.json` records first surface acquisition, the first full-mesh count reaching the configured disk size, queue drain, HTTP errors and intervals between WebGPU canvas acquisitions at rest, while holding the speed modifier and during forward flight. Counts alone cannot prove per-chunk coverage. Use the real-world check below for that. Touch emulation runs on the host CPU and GPU. Repeat on the target phone to assess heat, power and sustained speed.
+
+### Wupa comparison against 0.5.1
+
+On 27 December 2026, Chrome 159 on Windows loaded a local Wupa region selection at (49, 104, 59) facing (26, 68, 22). Two rounds alternated the 0.5.1 and mobile viewer builds. Both used the same local API, with `RESOURCES_CACHE_METADATA_BYTES=33554432` for the comparison. All eight samples completed without HTTP failures. The table gives arithmetic means of each pair of runs, including the mean of their individual P95 intervals.
+
+| Metric                           | 0.5.1 touch | Mobile profile | 0.5.1 desktop | Desktop after |
+| -------------------------------- | ----------: | -------------: | ------------: | ------------: |
+| Scene pixels                     |  585 × 1266 |      390 × 844 |    1360 × 800 |    1360 × 800 |
+| First full-mesh count target (s) |        3.39 |           1.26 |          2.78 |          2.84 |
+| Queue drain (s)                  |        5.55 |           2.95 |          5.18 |          5.19 |
+| Displayed meshes (MiB)           |         106 |             20 |           106 |           106 |
+| Settled Worker estimate (MiB)    |         384 |            160 |           384 |           384 |
+| Active fixed view (FPS)          |       124.8 |           29.9 |         100.7 |         103.5 |
+| Forward flight (FPS)             |       124.8 |           30.0 |         100.3 |          98.3 |
+| Forward flight P95 (ms)          |        14.6 |           44.0 |          19.1 |          18.6 |
+| Idle (FPS)                       |       127.7 |           15.0 |          99.4 |         103.5 |
+
+The touch viewport was 390 × 844 CSS pixels at device pixel ratio 2.75. The reduced full-detail radius and additional LOD distance account for much of the mobile savings. These measurements characterize a lighter workload on the same host GPU. They cannot predict frame rate on a phone. Desktop render settings stayed constant. One desktop flight interval exceeded 50 ms in the new build and none did in the baseline. Two rounds give limited evidence about small timing differences.
+
+In an earlier run with the local sync server's default 8 MiB metadata cache, the mobile queue took about 18 seconds to drain. A follow-up snapshot showed four distant chunks waiting for retries after HTTP 503 responses, with all 52 full meshes visible. Only the local test server's metadata cache was enlarged for the table. Check for retries before attributing long queue times to the renderer.
+
 ## Returning to a map
 
 Settings offers independent controls for downloaded resources (`resourceCacheEnabled`) and generated terrain meshes (`idbCacheEnabled`). Both default to on. Disabling either preserves its saved entries. Each has its own clear button. The URL parameters override saved preferences for the current visit. To test without either persistent cache, use `?resourceCacheEnabled=false&idbCacheEnabled=false`. The browser's HTTP cache and the viewer's 32 MiB in-memory download cache remain independent.

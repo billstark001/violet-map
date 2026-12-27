@@ -52,6 +52,23 @@ Block metadata from [the client registry](../renderer/data/README.md) and `block
 
 The viewer saves its selected world, camera, scheduler, diagnostics and settings in local storage. In **Settings**, you can disable or clear the [IndexedDB caches for downloaded resources and generated meshes](loading-performance.md#returning-to-a-map) independently. Both are enabled by default. Disabling either preserves its saved entries.
 
+### Touch navigation
+
+Use the selector at the top of the map to change cameras. Close the settings or diagnostics drawer to reveal the flight buttons.
+
+| Camera | One finger | Two fingers | Buttons |
+| --- | --- | --- | --- |
+| Perspective | Drag to look around | Drag to pan. Spread to move forward along the sight line, pinch to move back. | Hold a direction on the left and use the right pair to climb or descend. You can steer while holding a button. |
+| Top perspective and top orthographic | Drag the map | Pan and zoom around the midpoint of your fingers | The flight buttons hide in both top views. |
+
+The mobile layout starts with both drawers closed. Tap the menu for settings or the XYZ readout for diagnostics. Touches on the canvas control the camera without requesting mouse lock. Changing the scene resolution keeps the controls and gesture distances at their original CSS size.
+
+On devices with a coarse primary pointer and no hover, the viewer starts with full detail for 4 chunks, 8 additional chunks of distant terrain, the low scheduling profile, a scene pixel ratio capped at 1, 30 FPS during activity and 15 FPS at rest. Use **Settings** to adjust the cap or choose **Restore mobile graphics defaults**. Try 0.75× if motion is slow, or 60 FPS if the phone sustains it. A mouse-first desktop keeps its previous defaults, including native frame rate and the automatic pixel ratio cap of 1.5 (1 on devices reporting up to 4 GiB).
+
+The two input profiles save graphics preferences separately. A link can override a preference for one visit, for example `?renderScale=0.75&frameRate=30&idleThrottle=true`. Available scene pixel ratio caps are `auto`, `0.75`, `1`, `1.25` and `1.5`. Frame rate accepts `native`, `30` and `60`.
+
+### Keyboard and mouse
+
 The web UI uses native Preact controls and CSS Modules. Shared loading, capabilities, settings and diagnostics are coordinated through signals. The canvas is mounted in a separate `#viewport` outside the UI's `#root`; changing panels, languages or settings does not recreate the renderer. URL settings override saved values for the current session without overwriting those saved values. Clip ranges are saved separately for each dimension. Failed world-list requests show a retry action, and keyboard shortcuts remain available in form controls while camera movement consumes its own browser shortcuts.
 
 Click the map to give navigation keyboard focus. WASD or the arrow keys move the camera. Space/Shift moves up/down in flight. Holding R applies the selected fast-movement multiplier in every camera mode. For keyboards that miss one key in a chord, enable **Always move fast without holding R** in the View tab and use two direction keys. Ctrl acceleration remains available where delivered. Prefer R to avoid the browser's close-tab shortcut. Text editing and native panel navigation retain their shortcuts.
