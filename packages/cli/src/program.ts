@@ -361,6 +361,16 @@ export function createProgram(): Command {
     await runProfileMca({ ...options, region });
   });
   const world = child(program, 'world', 'World file operations');
+  action<GlobalOptions & import('./commands/worldPublish.js').WorldPublishOptions>(
+    child(world, 'publish', 'Export a closed Java save and publish changed terrain to public storage')
+      .requiredOption('--from <dir>', 'stable local Java save')
+      .requiredOption('--world <name>', 'published world name')
+      .requiredOption('--server-config <file>', 'offline snapshot publisher configuration'),
+    async (options) => {
+      const { publishWorld } = await import('./commands/worldPublish.js');
+      console.log(JSON.stringify(await publishWorld(options), null, 2));
+    },
+  );
   const sync = s3Options(
     child(world, 'sync', 'Synchronize a local archive using identity verification')
       .requiredOption('--from <dir>', 'local source world archive')
