@@ -115,6 +115,7 @@ impl Stream {
             },
             instances: Vec::new(),
             biomes: Vec::new(),
+            biome_neighbors: 0,
             ao_edges: Vec::new(),
             stream_sections: Some(Sections([0; 256])),
             camera: Camera {
@@ -433,6 +434,7 @@ impl Stream {
         scene.size = [18, h, 18];
         scene.cells.clear();
         scene.cells.resize(h * 324, AIR);
+        scene.biome_neighbors = 0;
         scene.ao_edges.clear();
         scene.ao_edges.resize(h, [[false; 18]; 4]);
         let prefix = key
@@ -448,6 +450,7 @@ impl Stream {
                     &name
                 };
                 if let Some(col) = self.columns.get(neighbor) {
+                    scene.biome_neighbors |= 1 << (4 + dx + dz * 3);
                     col.copy_into(scene, dx, dz);
                 }
             }

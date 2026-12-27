@@ -86,3 +86,27 @@ fn shared_boundary_uses_fluid_identity_and_overlay_material() {
     // A lower neighbor of the same type rotates the top sprite.
     assert_eq!(scene.mesh(0).glass.vertices[0].texture, 2);
 }
+
+#[test]
+fn biome_blend_uses_four_quarts_at_negative_chunk_edges() {
+    let mut scene = crate::sample::liquids();
+    scene.origin = [-16, 0, -16];
+    let water = scene.states[1].fluid.as_ref().unwrap();
+    let mut red = scene.biomes[0];
+    red.water = [1., 0., 0.];
+    scene.biomes.push(red);
+    for z in -16..0 {
+        for x in 0..16 {
+            let i = scene.index([x, 8, z]).unwrap();
+            scene.cells[i].biome = 1;
+        }
+    }
+    for x in -3..3 {
+        let r = ((x as f32 + 3.) / 5.).clamp(0., 1.);
+        let actual = scene.fluid_tint(water, [x, 8, -7]);
+        assert!((actual[0] - r).abs() < 1e-6 && (actual[2] + r - 1.).abs() < 1e-6);
+    }
+    // Missing columns must not introduce a plains-colored stripe.
+    scene.biome_neighbors = 1 << 4;
+    assert_eq!(scene.fluid_tint(water, [-1, 8, -7]), [0., 0., 1.]);
+}

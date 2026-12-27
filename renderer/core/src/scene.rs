@@ -255,6 +255,7 @@ pub struct Scene {
     pub atlas: Atlas,
     pub instances: Vec<Instance>,
     pub(crate) biomes: Vec<Biome>,
+    pub(crate) biome_neighbors: u16,
     // Extra permeability samples one row beyond each 18-wide stream edge.
     // Row order is north, south, west, east. Dense scenes read their cells directly.
     pub(crate) ao_edges: Vec<[[bool; 18]; 4]>,
@@ -383,6 +384,7 @@ impl Scene {
             textures,
             atlas,
             biomes,
+            biome_neighbors: 0x1ff,
             ao_edges: Vec::new(),
             stream_sections: None,
             instances: Vec::new(),
@@ -460,6 +462,37 @@ impl Scene {
         self.states[id].tint.resolve(self.biome(p))
     }
     pub fn fluid_tint(&self, f: &Fluid, p: [i32; 3]) -> [f32; 3] {
-        f.tint.resolve(self.biome(p))
+        if !matches!(f.tint, Tint::Water) || self.biomes.len() == 1 {
+            return f.tint.resolve(self.biome(p));
+        }
+        // A 5×5 biome blend over the quart grid touches at most four
+        // distinct samples. Use the nearest point in each neighboring quart
+        // so the one-block halo suffices, even at a chunk corner.
+        let edge = |v: i32| match v.rem_euclid(4) {
+            0 => (v - 1, 2.),
+            1 => (v - 2, 1.),
+            2 => (v + 2, 1.),
+            _ => (v + 1, 2.),
+        };
+        let [x, y, z] = p;
+        let (nx, wx) = edge(x);
+        let (nz, wz) = edge(z);
+        let center = self.biome_id(p);
+        let sample = |u: i32, v: i32| {
+            let slot = 4 + ((v >> 4) - (z >> 4)) * 3 + ((u >> 4) - (x >> 4));
+            if self.biome_neighbors & (1 << slot) == 0 {
+                return center;
+            }
+            self.index([u, y, v])
+                .map_or(center, |i| self.cells[i].biome)
+        };
+        let ids = [center, sample(nx, z), sample(x, nz), sample(nx, nz)];
+        if ids == [center; 4] {
+            return self.biomes[center as usize].water;
+        }
+        let [a, b, c, d] = ids.map(|id| self.biomes[id as usize].water);
+        std::array::from_fn(|i| {
+            ((a[i] * (5. - wx) + b[i] * wx) * (5. - wz) + (c[i] * (5. - wx) + d[i] * wx) * wz) / 25.
+        })
     }
 }
