@@ -220,11 +220,16 @@ impl Neighborhood<'_> {
             // Pre-culled flat quads use the light on their culling side.
             // A free inset surface is lit from the host cell itself.
             let side = q.cull.or_else(|| exterior.then_some(q.face));
-            let base = side.map_or(cell, |d| cell.wrapping_add_signed(DELTA[d]));
-            let mut p = self.points[base];
-            if state.lighting.emissive {
-                p.sky = 15;
-                p.block = 15;
+            let mut p = self.points[cell];
+            if let Some(dir) = side
+                && !state.lighting.emissive
+            {
+                // Flat quads use their own state with the adjacent position.
+                // A neighbor's emissiveRendering flag only applies to its
+                // own geometry and to samples for smooth lighting.
+                let mut adjacent = world;
+                adjacent[AXES[dir][0]] += if dir & 1 == 0 { -1 } else { 1 };
+                [p.sky, p.block] = self.scene.light(adjacent);
             }
             p.block = p.block.max(state.emit).max(q.light_emission);
             p.sky = p.sky.max(q.light_emission);

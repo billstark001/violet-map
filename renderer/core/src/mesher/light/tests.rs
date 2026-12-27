@@ -147,6 +147,24 @@ fn mirrored_half_face_weights_and_cull_metadata_do_not_bias_midpoints() {
 }
 
 #[test]
+fn flat_face_samples_adjacent_light_without_inheriting_emissive_rendering() {
+    let center = [8; 3];
+    let mut scene = stair(center);
+    let east = scene.index([9, 8, 8]).unwrap();
+    scene.cells[east].state = 1;
+    scene.states[1].lighting =
+        crate::vanilla::resolve("minecraft:magma_block", &Value::Null, &Value::Null);
+    let view = Neighborhood::new(&scene, [0; 3]);
+    let mut q = face(5, false);
+    q.ao = false;
+    let cell = halo_index([8; 3]);
+    let sample = view.points[cell + 1];
+    assert_eq!([sample.sky, sample.block], [15, 15]);
+    let flat = view.shading(&q, cell, center, [1.; 3], true);
+    assert!(flat.iter().all(|v| [v.sky, v.block] == [8 * 17, 6 * 17]));
+}
+
+#[test]
 fn flat_insets_emission_and_cardinal_override_use_resolved_state() {
     let center = [8; 3];
     let mut scene = stair(center);
