@@ -40,6 +40,8 @@ export type WorkerRequest =
       cx: number;
       cz: number;
       dimension: Pick<DimensionDef, 'hasSkyLight' | 'cardinalLight'>;
+      /** All workers store the column, only one returns the camera grid and water runs. */
+      includeClimate?: boolean;
       chunk: ArrayBuffer;
       entities?: ArrayBuffer;
     }
@@ -76,7 +78,7 @@ export type WorkerResponse =
       key: string;
       contentDigest: string;
       biome: string;
-      climate: Climate;
+      climate?: Climate;
       surfaceY: number;
       profile?: WorkerChunkProfile;
     }

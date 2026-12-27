@@ -19,7 +19,7 @@ test('persistent meshes follow the render root across session and publication ch
   await clearMeshCache();
   t.after(() => clearMeshCache());
   const renderKey = buildRenderKey(parseResourceViewHead(head).renderRoot);
-  assert.equal(renderKey, 'mesh-v21-render-root:' + head.renderRoot);
+  assert.equal(renderKey, 'mesh-v22-render-root:' + head.renderRoot);
   const nextSession = parseResourceViewHead({ ...head, viewId: 'another', generation: 2 });
   assert.equal(buildRenderKey(nextSession.renderRoot), renderKey);
   assert.throws(() => parseResourceViewHead({ ...head, renderRoot: 'bad' }));
@@ -32,6 +32,11 @@ test('persistent meshes follow the render root across session and publication ch
     contentKey: 'same-nbt',
     step: 1 as const,
   };
+  await putCachedMesh(
+    { ...parts, renderKey: 'mesh-v21-render-root:' + head.renderRoot },
+    { mode: 'full', sections: [] },
+  );
+  assert.equal(await getCachedMesh(parts), undefined, 'old geometry cannot outlive renderer changes at the same root');
   await putCachedMesh(parts, { mode: 'full', sections: [] });
   assert.deepEqual(await getCachedMesh(parts), { mode: 'full', sections: [] });
   const changed = parseResourceViewHead({ ...head, renderRoot: 'b'.repeat(64) });

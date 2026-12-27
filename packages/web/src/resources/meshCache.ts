@@ -103,6 +103,63 @@ function byteLength(data: CachedMesh) {
   );
 }
 
+// Check the compact camera data once on a cold read. Keep this in sync
+// with renderer/core/src/stream.rs and stream/water.rs.
+function validColumn(column: NonNullable<CachedMesh['column']>) {
+  const { climate } = column;
+  if (!Number.isSafeInteger(column.surfaceY) || typeof column.biome !== 'string' || !climate) return false;
+  const { minY, palette, samples, water } = climate;
+  if (
+    !Number.isSafeInteger(minY) ||
+    minY < -2048 ||
+    minY >= 2048 ||
+    minY % 16 !== 0 ||
+    !Array.isArray(palette) ||
+    palette.length > 256 ||
+    typeof samples !== 'string' ||
+    samples.length % 64 !== 0 ||
+    typeof water !== 'string' ||
+    water.length % 3 !== 0
+  )
+    return false;
+  for (const name of palette) if (typeof name !== 'string') return false;
+
+  // A uniform biome omits the grid, so only the signed section range
+  // bounds the water runs. A column with no sections omits both.
+  const maxSections = 128 - minY / 16;
+  if (!samples.length && palette.length !== 1) return !palette.length && !water.length;
+  const sections = samples.length ? samples.length / 64 : maxSections;
+  if (sections > maxSections || water.length > sections * 4096 * 3) return false;
+  for (let i = 0; i < samples.length; i++) {
+    // Space is a missing cell. Codes starting at '!' index the local palette.
+    const slot = samples.charCodeAt(i) - 32;
+    if (slot < 0 || slot > palette.length) return false;
+  }
+
+  // The camera binary-searches non-overlapping runs in ascending YZX order.
+  let previousEnd = 0;
+  for (let i = 0; i < water.length; i += 3) {
+    const section = water.charCodeAt(i) - 32;
+    const packed = water.charCodeAt(i + 1);
+    const amount = packed >>> 12;
+    const offset = packed & 4095;
+    const count = water.charCodeAt(i + 2) - 32;
+    const start = section * 4096 + offset;
+    if (
+      section < 0 ||
+      section >= sections ||
+      amount < 1 ||
+      amount > 8 ||
+      count < 1 ||
+      offset + count > 4096 ||
+      start < previousEnd
+    )
+      return false;
+    previousEnd = start + count;
+  }
+  return true;
+}
+
 async function metadata(): Promise<Usage[]> {
   const db = await deadline(database.open(), READ_DEADLINE_MS);
   const tx = db.transaction(USAGE);
@@ -200,8 +257,10 @@ export async function getCachedMesh(parts: MeshCacheKeyParts): Promise<CachedMes
         async () => {
           const usage = await tx.objectStore(USAGE).get(key);
           if (!usage || Date.now() - usage.accessedAt > TTL_MS) return undefined;
-          const mesh = await tx.objectStore(STORE).get(key);
-          return mesh && usage ? { ...usage, data: mesh.data } : undefined;
+          const data = (await tx.objectStore(STORE).get(key))?.data;
+          if (!data || data.mode !== (parts.step === 1 ? 'full' : 'lod') || (data.column && !validColumn(data.column)))
+            return undefined;
+          return { ...usage, data };
         },
         READ_DEADLINE_MS,
       );

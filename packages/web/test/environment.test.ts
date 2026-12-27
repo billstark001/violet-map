@@ -41,6 +41,58 @@ test('spatial sampling blends adjacent columns across negative world coordinates
   assert.ok(environmentAt(nether, biomes, source, { ...camera, x: -1 }, 0).fogColor[0] > center.fogColor[0]);
 });
 
+test('camera fog and submersion use the same snapshot for each of the nine intersected columns', () => {
+  const seen = new Set<string>();
+  const source = {
+    climateAt(cx: number, cz: number) {
+      const key = [cx, cz].join(',');
+      assert.ok(!seen.has(key), 'duplicate lookup for ' + key);
+      seen.add(key);
+      const water = cx === -1 && cz === -1 ? String.fromCharCode(32, 8 * 4096, 4128) : '';
+      return { minY: 64, samples: '', water, palette: ['minecraft:plains'] };
+    },
+  };
+  assert.equal(environmentAt(overworld, biomes, source, camera, 0).skyVisible, false);
+  assert.equal(seen.size, 9);
+});
+
+test('column-local palette accumulation agrees with direct 6×6×6 fog sampling', () => {
+  const palette = ['minecraft:soul_sand_valley', 'minecraft:nether_wastes'];
+  const grid = {
+    minY: -16,
+    samples: '!  !""!'.repeat(18) + '!"',
+    water: '',
+    palette,
+  };
+  const uniform = { ...grid, samples: '' };
+  const source = {
+    climateAt: (cx: number, cz: number) => (cx < 0 ? grid : cz < 0 ? uniform : undefined),
+  };
+  const axis = (v: number) => {
+    const kernel = [0, 1, 4, 6, 4, 1, 0];
+    const q = v / 4 - 0.5;
+    const f = q - Math.floor(q);
+    return Array.from({ length: 6 }, (_, i) => ({
+      cell: Math.floor(q) + i - 2,
+      weight: (kernel[i] * f + kernel[i + 1] * (1 - f)) / 16,
+    }));
+  };
+  for (const y of [-30, -5.2, 3.1, 20]) {
+    const pos = { x: -1.5, y, z: 0.7 };
+    let valleyWeight = 0;
+    for (const a of axis(pos.x))
+      for (const b of axis(y))
+        for (const c of axis(pos.z)) {
+          const col = source.climateAt(Math.floor(a.cell / 4), Math.floor(c.cell / 4));
+          const row = Math.max(0, Math.min(7, b.cell + 4));
+          const slot = row * 16 + (c.cell & 3) * 4 + (a.cell & 3);
+          if (col === uniform || col?.samples[slot] === '!') valleyWeight += a.weight * b.weight * c.weight;
+        }
+    const red = environmentAt(nether, biomes, source, pos, 0).fogColor[0] * 255;
+    assert.ok(Math.abs(red - (27 * valleyWeight + 51 * (1 - valleyWeight))) < 1e-9);
+  }
+});
+
 test('midnight sky light stays blue and light tint wraps at sunrise', () => {
   const at = (time: number) => environmentAt(overworld, biomes, null, camera, time);
   assert.deepEqual(rgb(at(0).skyLight), [255, 255, 255]);

@@ -10,43 +10,66 @@ const kernel = [0, 1, 4, 6, 4, 1, 0];
 
 function axis(pos: number) {
   const center = pos / 4 - 0.5;
-  const f = center - Math.floor(center);
-  return Array.from({ length: 6 }, (_, i) => ({
-    cell: Math.floor(center) + i - 2,
-    weight: (kernel[i + 1] * (1 - f) + kernel[i] * f) / 16,
-  }));
+  const base = Math.floor(center);
+  const f = center - base;
+  const weights: number[] = [];
+  for (let i = 0; i < 6; i++) weights.push((kernel[i + 1] * (1 - f) + kernel[i] * f) / 16);
+  return { start: base - 2, weights };
 }
 
-// The spatial interpolator samples quart centers. Group by biome before
-// evaluating any visual attributes. At most nine column lookups per camera.
-function weights(source: ClimateSource | null, home: string, x: number, y: number, z: number) {
-  const counts = new Map<string, number>();
-  if (!source) return counts.set(home, 1);
+// A six-cell kernel crosses two or three chunks on each horizontal axis.
+function spans({ start, weights }: ReturnType<typeof axis>) {
+  const result = [];
+  for (let i = 0; i < weights.length;) {
+    const chunk = Math.floor((start + i) / 4);
+    const first = i;
+    const end = Math.min(weights.length, i + 4 - ((start + i) & 3));
+    let weight = 0;
+    while (i < end) weight += weights[i++];
+    result.push({ chunk, first, end, weight });
+  }
+  return result;
+}
+
+// Visit each column once, summing local palette indices before resolving
+// biome names. Uniform columns contribute one weight regardless of height.
+function sampleClimate(source: ClimateSource | null, home: string, x: number, y: number, z: number) {
+  const samples = new Map<string, number>();
+  if (!source) return { samples: samples.set(home, 1), wet: false };
   const xs = axis(x),
     ys = axis(y),
     zs = axis(z);
-  const columns = new Map<number, Climate | undefined>();
-  for (const a of xs)
-    for (const c of zs) {
-      const cx = Math.floor(a.cell / 4),
-        cz = Math.floor(c.cell / 4);
-      const slot = (cx - Math.floor(xs[0].cell / 4)) * 3 + cz - Math.floor(zs[0].cell / 4);
-      if (!columns.has(slot)) columns.set(slot, source.climateAt(cx, cz));
-      const column = columns.get(slot);
-      const offset = (c.cell & 3) * 4 + (a.cell & 3);
-      const horizontal = a.weight * c.weight;
+  const zSpans = spans(zs);
+  let wet = false;
+  for (const a of spans(xs))
+    for (const c of zSpans) {
+      const column = source.climateAt(a.chunk, c.chunk);
+      if (a.chunk === Math.floor(x / 16) && c.chunk === Math.floor(z / 16)) wet = underwater(column, x, y, z);
       if (!column?.samples) {
         const id = column?.palette[0] ?? home;
-        counts.set(id, (counts.get(id) ?? 0) + horizontal);
+        samples.set(id, (samples.get(id) ?? 0) + a.weight * c.weight);
         continue;
       }
-      for (const b of ys) {
-        const row = Math.max(0, Math.min(column.samples.length / 16 - 1, b.cell - column.minY / 4));
-        const id = column.palette[column.samples.charCodeAt(row * 16 + offset) - 33] ?? home;
-        counts.set(id, (counts.get(id) ?? 0) + horizontal * b.weight);
+      // ASCII space means missing data. Palette slots start at '!'.
+      const local = new Array<number>(column.palette.length + 1).fill(0);
+      for (let j = 0; j < ys.weights.length; j++) {
+        const row = Math.max(0, Math.min(column.samples.length / 16 - 1, ys.start + j - column.minY / 4));
+        for (let k = c.first; k < c.end; k++) {
+          const offset = row * 16 + ((zs.start + k) & 3) * 4;
+          const weight = ys.weights[j] * zs.weights[k];
+          for (let i = a.first; i < a.end; i++) {
+            const slot = column.samples.charCodeAt(offset + ((xs.start + i) & 3)) - 32;
+            local[slot >= 0 && slot < local.length ? slot : 0] += weight * xs.weights[i];
+          }
+        }
+      }
+      for (let i = 0; i < local.length; i++) {
+        if (!local[i]) continue;
+        const id = column.palette[i - 1] ?? home;
+        samples.set(id, (samples.get(id) ?? 0) + local[i]);
       }
     }
-  return counts;
+  return { samples, wet };
 }
 
 function amountAt(runs: string, index: number) {
@@ -98,8 +121,7 @@ export function environmentAt(
 ) {
   const { x, y, z } = pos;
   const home = dim.defaultBiome;
-  const samples = weights(source, home, x, y, z);
-  const wet = underwater(source?.climateAt(Math.floor(x / 16), Math.floor(z / 16)), x, y, z);
+  const { samples, wet } = sampleClimate(source, home, x, y, z);
   // UI time zero is local noon, Minecraft time zero is sunrise.
   const ticks = (time + 0.25) * 24000;
   const sample = (field: keyof VisualAttributes, shift?: number) => {

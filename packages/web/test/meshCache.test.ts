@@ -125,6 +125,75 @@ test('retained backing bytes bound the memory cache and pending writes', async (
   assert.deepEqual(await getMeshCacheStats(), { entries: 0, bytes: 0 });
 });
 
+function waterRun(section: number, amount: number, offset: number, count: number) {
+  return String.fromCharCode(section + 32, amount * 4096 + offset, count + 32);
+}
+
+test('corrupt camera metadata in persistent meshes falls back to a cache miss', async (t) => {
+  await import('fake-indexeddb/auto');
+  await clearMeshCache();
+  t.after(clearMeshCache);
+  const climate = { minY: -64, samples: '!'.repeat(64), water: '', palette: ['minecraft:plains'] };
+  const column = { surfaceY: 91, biome: 'minecraft:plains', climate };
+  await putCachedMesh(parts, { ...data, column });
+  setMeshCacheEnabled(false);
+  setMeshCacheEnabled(true);
+  const db = await openDB('violet-map-mesh-cache');
+  t.after(() => db.close());
+  const [key] = await db.getAllKeys('meshes');
+  for (const change of [
+    { samples: new Uint8Array(64) },
+    { samples: '!' },
+    { samples: '\u001f'.repeat(64) },
+    { samples: '"'.repeat(64) },
+    { samples: '', palette: ['a', 'b'] },
+    { samples: '', palette: [], water: waterRun(0, 8, 0, 1) },
+    { minY: NaN },
+    { minY: -2064 },
+    { minY: 2032, samples: '!'.repeat(128) },
+    { palette: null },
+    { water: 'xx' },
+    { water: waterRun(-1, 8, 0, 1) },
+    { water: waterRun(1, 8, 0, 1) },
+    { samples: '', minY: 2032, water: waterRun(1, 8, 0, 1) },
+    { water: waterRun(0, 0, 0, 1) },
+    { water: waterRun(0, 9, 0, 1) },
+    { water: waterRun(0, 8, 0, 0) },
+    { water: waterRun(0, 1, 4095, 2) },
+    { water: waterRun(0, 8, 0, 4) + waterRun(0, 1, 3, 1) },
+    { samples: '', water: waterRun(1, 1, 0, 1) + waterRun(0, 8, 4095, 1) },
+  ]) {
+    await db.put('meshes', { key, data: { ...data, column: { ...column, climate: { ...climate, ...change } } } });
+    assert.equal(await getCachedMesh(parts), undefined);
+  }
+  await putCachedMesh(parts, { ...data, column });
+  setMeshCacheEnabled(false);
+  setMeshCacheEnabled(true);
+  assert.deepEqual((await getCachedMesh(parts))?.column, column);
+});
+
+test('cold meshes preserve sparse grids, full palette codes and water in uniform or missing biomes', async (t) => {
+  await import('fake-indexeddb/auto');
+  await clearMeshCache();
+  t.after(clearMeshCache);
+  const full = waterRun(0, 8, 0, 4096);
+  const palette = Array.from({ length: 256 }, (_, i) => 'test:biome_' + i);
+  const samples = String.fromCharCode(...palette.map((_, i) => i + 33));
+  for (const climate of [
+    { minY: 0, samples: '', palette: [], water: '' },
+    { minY: -2048, samples: '', palette: ['ocean'], water: full + waterRun(255, 8, 0, 4096) },
+    { minY: 2032, samples: ' '.repeat(64), palette: [], water: full },
+    { minY: -64, samples: ' !'.repeat(64), palette: ['ocean'], water: full + waterRun(1, 1, 0, 1) },
+    { minY: 0, samples, palette, water: waterRun(3, 1, 0, 4095) + waterRun(3, 8, 4095, 1) },
+  ]) {
+    const column = { surfaceY: 91, biome: 'minecraft:plains', climate };
+    await putCachedMesh(parts, { ...data, column });
+    setMeshCacheEnabled(false);
+    setMeshCacheEnabled(true);
+    assert.deepEqual((await getCachedMesh(parts))?.column, column);
+  }
+});
+
 test('aborted requests and transactions are both observed without unhandled rejections', async () => {
   await clearMeshCache();
   const put = IDBObjectStore.prototype.put;

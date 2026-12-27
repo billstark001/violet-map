@@ -62,6 +62,7 @@ function handle({ data: msg }: MessageEvent<WorkerRequest>) {
             dimension.cardinalLight === 'nether',
             new Uint8Array(chunk),
             entities ? new Uint8Array(entities) : empty,
+            msg.includeClimate,
           ),
         );
         worker.postMessage({
