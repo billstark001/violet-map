@@ -6,7 +6,7 @@ import { encode } from '@msgpack/msgpack';
 import { fetchChunkSourceCoverage, readChunks, resolveChunks } from '../src/api.js';
 import { decodeChunkCoverage } from '../src/resources/chunkCoverage.js';
 import { resourceClient } from '../src/resources/client.js';
-import { resourceDownloader } from '../src/resources/download.js';
+import { ResourceDownloader, resourceDownloader } from '../src/resources/download.js';
 import { ChunkRuntime } from '../src/runtime/chunkRuntime.js';
 import { chunkKey } from '../src/worker/protocol.js';
 
@@ -100,6 +100,11 @@ test('a packed chunk fetches just its gzip member and validates the decoded body
   });
   const [selected] = await resolveChunks(world, dimension, [position]);
   assert.ok(!selected.missing);
+  await assert.rejects(new ResourceDownloader(0, body.length).download(selected.resource), { code: 'RESOURCE_BUSY' });
+  await assert.rejects(
+    resourceDownloader.download({ ...selected.resource, range: { offset: 8 * 1024 ** 2, bytes: 1 } }),
+    /pack range/,
+  );
   const [result] = await readChunks([selected], 1);
   assert.ok('payload' in result);
   assert.deepEqual(result.payload.data, Uint8Array.of(42));

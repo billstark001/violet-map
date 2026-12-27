@@ -5,6 +5,7 @@ export type * from './resourceTypes.js';
 
 export {
   parseArtifactRef,
+  MAX_CHUNK_PACK_BYTES,
   parseChunkRange,
   parseResourceRef,
   parseResourceViewHead,

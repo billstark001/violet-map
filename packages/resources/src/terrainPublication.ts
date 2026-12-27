@@ -3,6 +3,7 @@ import type { ChunkCoverage } from '@violet-map/core/contracts';
 import { getRegionChunkRecord } from '@violet-map/core/region';
 import {
   canonicalJson,
+  MAX_CHUNK_PACK_BYTES,
   ResourceError,
   type ArtifactRef,
   type PublicationEntry,
@@ -33,7 +34,6 @@ export function terrainMetrics() {
 type Region = PublicationManifest['regions'][number];
 
 const MiB = 1024 ** 2;
-const packLimit = 8 * MiB;
 const sourceLimit = 32 * MiB;
 
 const snapshotChanged = () =>
@@ -163,8 +163,8 @@ export class TerrainPublication {
               dependencies: prepared.dependencies,
             }),
           };
-          const bytes = gzipSync(encoded, { level: 3, maxOutputLength: packLimit });
-          if (size + bytes.length > packLimit) await flush();
+          const bytes = gzipSync(encoded, { level: 3, maxOutputLength: MAX_CHUNK_PACK_BYTES });
+          if (size + bytes.length > MAX_CHUNK_PACK_BYTES) await flush();
           chunks.push(entry);
           slices.push({ entry, bytes });
           size += bytes.length;

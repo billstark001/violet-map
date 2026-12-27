@@ -39,9 +39,12 @@ export function parseArtifactRef(value: unknown): ArtifactRef {
   return { digest: digest(item.digest), bytes: integer(item.bytes), mediaType, format: text(item.format) };
 }
 
+export const MAX_CHUNK_PACK_BYTES = 8 * 1024 ** 2;
+
 export function parseChunkRange(offset: unknown, bytes: unknown) {
   const range = { offset: integer(offset), bytes: integer(bytes) };
-  if (!range.bytes || range.offset + range.bytes > 64 * 1024 ** 2) throw new TypeError('invalid chunk pack range');
+  if (!range.bytes || range.offset + range.bytes > MAX_CHUNK_PACK_BYTES)
+    throw new TypeError('invalid chunk pack range');
   return range;
 }
 

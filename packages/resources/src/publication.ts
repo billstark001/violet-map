@@ -5,6 +5,7 @@ import { Singleflight } from './singleflight.js';
 import { LruCache } from '@violet-map/core/cache';
 import {
   canonicalJson,
+  MAX_CHUNK_PACK_BYTES,
   parseArtifactRef,
   parseResourceSelector,
   ResourceError,
@@ -87,7 +88,7 @@ export function parsePublicationEntry(value: unknown): PublicationEntry {
       if (
         artifact.format !== 'chunk-pack-gzip-v1' ||
         artifact.mediaType !== 'application/octet-stream' ||
-        artifact.bytes > 8 * 1024 ** 2 ||
+        artifact.bytes > MAX_CHUNK_PACK_BYTES ||
         !Number.isSafeInteger(offset) ||
         offset < 0 ||
         !Number.isSafeInteger(bytes) ||

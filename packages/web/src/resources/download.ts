@@ -53,9 +53,10 @@ export class ResourceDownloader {
       if (job.key === key && !job.controller.signal.aborted) pending = job;
     }
     if (!pending) {
+      const reservation = ref.artifact.bytes + (ref.range?.bytes ?? 0);
       if (
-        ref.artifact.bytes > this.inFlightBytes ||
-        activeBytes > this.inFlightBytes - ref.artifact.bytes ||
+        reservation > this.inFlightBytes ||
+        activeBytes > this.inFlightBytes - reservation ||
         this.pending.size >= this.maxRequests
       )
         throw new ResourceError('RESOURCE_BUSY', 'resource download budget exhausted', true);
@@ -65,7 +66,7 @@ export class ResourceDownloader {
       const generation = store?.generation ?? 0;
       const job: DownloadJob = {
         key,
-        bytes: ref.artifact.bytes,
+        bytes: reservation,
         controller,
         users: 0,
         promise: (async () => {
