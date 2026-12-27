@@ -32,12 +32,16 @@ export class PublicTarget {
     private readonly authority: PublicationStore,
     private readonly origins: readonly string[],
     private readonly work = new ByteBudget(128 * 1024 ** 2),
+    readonly objectSuffix: '' | '.bin' = '',
   ) {
     this.cas = new ContentAddressedStorage(reader, writer);
     this.url = createPublicObjectUrl(baseUrl);
   }
+  key(ref: ArtifactRef) {
+    return publicObjectKey(ref) + this.objectSuffix;
+  }
   async ensure(ref: ArtifactRef, bytes: Uint8Array): Promise<void> {
-    const key = publicObjectKey(ref);
+    const key = this.key(ref);
     const existing = await this.reader.stat(key);
     if (existing) {
       if (existing.size !== ref.bytes)
@@ -47,7 +51,7 @@ export class PublicTarget {
     if (!this.writer) throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'public object is not published');
     await this.authority.acquire();
     if (
-      await this.cas.ensure(ref, bytes, key, {
+      await this.cas.createIfMissing(ref, bytes, key, {
         contentType: ref.mediaType,
         cacheControl: 'public, max-age=31536000, immutable',
         digest: ref.digest,
@@ -67,7 +71,7 @@ export class PublicTarget {
         for (const origin of this.origins.length ? this.origins : ['*']) {
           signal.throwIfAborted();
           this.metrics.verifyGet++;
-          await verifyPublicArtifact(ref, this.url(publicObjectKey(ref)), {
+          await verifyPublicArtifact(ref, this.url(this.key(ref)), {
             origin: origin === '*' ? 'https://violet-resource-verification.invalid' : origin,
           });
         }
@@ -77,18 +81,21 @@ export class PublicTarget {
     });
   }
   async exists(ref: ArtifactRef): Promise<boolean> {
-    const info = await this.reader.stat(publicObjectKey(ref));
+    const info = await this.reader.stat(this.key(ref));
     if (!info) return false;
     if (info.size !== ref.bytes) throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'public object size mismatch');
     return true;
   }
   async *inventory() {
     if (!this.writer) throw new Error('public target is read-only');
-    yield* this.writer.scan('objects');
+    for await (const object of this.writer.scan('objects')) if (this.owns(object.path)) yield object;
+  }
+  private owns(key: string) {
+    const match = /^objects\/([a-f0-9]{2})\/([a-f0-9]{64})(\.bin)?$/.exec(key);
+    return match && match[2].startsWith(match[1]) && (match[3] ?? '') === this.objectSuffix;
   }
   async deleteObject(key: string) {
-    if (!this.writer || !/^objects\/[a-f0-9]{2}\/[a-f0-9]{64}$/.test(key))
-      throw new Error('invalid public object GC key');
+    if (!this.writer || !this.owns(key)) throw new Error('invalid public object GC key');
     await this.authority.assertWriter();
     await this.writer.delete(key);
   }

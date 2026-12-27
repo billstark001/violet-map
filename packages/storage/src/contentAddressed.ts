@@ -60,6 +60,16 @@ export class ContentAddressedStorage {
       if (!verified) throw new ResourceError('RESOURCE_BACKEND_UNAVAILABLE', 'content object disappeared', true);
       return false;
     }
+    return this.createVerified(ref, bytes, key, metadata);
+  }
+  /** The caller already observed a miss. Conditional PUT still arbitrates
+   * concurrent creators and a conflicting winner must pass full verification. */
+  createIfMissing(ref: ArtifactRef, bytes: Uint8Array, key: string, metadata: ObjectHttpMetadata) {
+    verifyArtifact(ref, bytes);
+    return this.createVerified(ref, bytes, key, metadata);
+  }
+  private async createVerified(ref: ArtifactRef, bytes: Uint8Array, key: string, metadata?: ObjectHttpMetadata) {
+    if (!this.writer) throw new Error('content store is read-only');
     const created = await this.writer.create(
       key,
       bytes,

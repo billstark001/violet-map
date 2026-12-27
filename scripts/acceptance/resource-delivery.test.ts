@@ -219,6 +219,7 @@ test(
         cache: { memoryBytes: 0 },
         delivery: {
           mode: 'public',
+          objectSuffix: '.bin',
           targetMount: { backend: 'data', prefix: 'public' },
           publicBaseUrl: publicOrigin + '/public/',
         },
@@ -299,6 +300,8 @@ test(
     assert.equal(writer.resources.target!.metrics.uploadedBytes, before.uploaded);
     await writer.close();
     settings.deployment.profile = 'public';
+    // The public reader needs no access to the target bucket credentials.
+    Reflect.deleteProperty(settings.resources.delivery, 'targetMount');
     settings.features = { contentReads: false, contentWrites: false };
     settings.resources.roles = ['serve'];
     await fs.writeFile(file, JSON.stringify(settings));

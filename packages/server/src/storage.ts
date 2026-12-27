@@ -46,12 +46,15 @@ export async function createStorageMounts(config: ServerConfig, onWorldMutation?
   const resourceMount = async (m: import('./configuration.js').StorageMount | null, role: string) =>
     m ? openMount(m, undefined, true, role) : undefined;
   const http = config.resources.delivery.httpPublisher;
-  const httpTarget = http
-    ? new (await import('@violet-map/storage/http-cas')).HttpCasStorage(
-        config.resources.delivery.publicBaseUrl!,
-        http.token ? { url: http.url, token: http.token } : undefined,
-      )
-    : undefined;
+  // A pure reader can consume the same anonymous URL as the viewer without
+  // S3 credentials or an artificial upload endpoint.
+  const httpTarget =
+    http || (config.resources.delivery.mode === 'public' && !config.resources.delivery.targetMount)
+      ? new (await import('@violet-map/storage/http-cas')).HttpCasStorage(
+          config.resources.delivery.publicBaseUrl!,
+          http?.token ? { url: http.url, token: http.token } : undefined,
+        )
+      : undefined;
   return {
     metrics: () => observations.map(({ role, storage }) => ({ role, backend: storage.kind, ...storage.metrics })),
     close: async () => {

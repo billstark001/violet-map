@@ -1,4 +1,4 @@
-import { publicObjectKey, sha256 } from '@violet-map/storage';
+import { sha256 } from '@violet-map/storage';
 import type { PublicationStore } from './publication.js';
 import type { PublicTarget } from './publicTarget.js';
 
@@ -39,7 +39,7 @@ export async function collectPublicationGarbage(
     deletedBytes = 0,
     controlDeleted = 0;
   const artifact = (ref: import('@violet-map/core/resources').ArtifactRef) => {
-    marks.add('public:' + publicObjectKey(ref));
+    marks.add('public:' + target.key(ref));
     marked++;
   };
   for await (const root of store.roots(options.retainedMs, orphanMs)) {

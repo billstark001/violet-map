@@ -104,6 +104,8 @@ Online body retention is configured only through `resources.cache`; active gener
 
 Chunk generation reads bounded region sectors and reserves 64 MiB per active task. Atlas and top-map tasks reserve 128 MiB. Source observation reserves memory according to the configured metadata budget instead of occupying a 128 MiB generation slot. Increasing task count alone does not increase the memory budget. See [loading performance verification](loading-performance.md) for browser residency, recovery and sustained-load checks.
 
+`resources.cache.metadataBytes` (`RESOURCES_CACHE_METADATA_BYTES`) defaults to 64 MiB for public readers and publishers, and 8 MiB for dynamic servers. This is a budget, not a startup allocation. A publication uses up to one quarter for preparing manifest metadata. Size it for the texture catalog and region count. The publisher overlaps up to eight operations within the configured task and byte limits. For CDN object paths see [public targets](../examples/resources/providers.md) and the `resources.delivery.objectSuffix` setting (`RESOURCES_DELIVERY_OBJECT_SUFFIX`, empty or `.bin`).
+
 `cache.storageStatMs` and `cache.storageListMs` apply only to non-authoritative mounted storage metadata. World mutation mounts and publication/cache authority mounts always bypass these TTLs.
 
 Cache and byte limits are bounded by safe integers. Protocol constants such as batch sizes remain in code. Limits/caches belong to instances, so applications in the same process do not share state.

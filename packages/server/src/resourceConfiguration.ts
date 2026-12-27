@@ -48,7 +48,11 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
   );
   const work = obj(root.work, ['memoryBytes', 'handoffBytes', 'handoffMs', 'maxTasks', 'workspace'], 'work');
   const source = obj(root.source, ['consistency', 'revalidateMs', 'scope'], 'source');
-  const delivery = obj(root.delivery, ['mode', 'targetMount', 'publicBaseUrl', 'httpPublisher'], 'delivery');
+  const delivery = obj(
+    root.delivery,
+    ['mode', 'targetMount', 'publicBaseUrl', 'httpPublisher', 'objectSuffix'],
+    'delivery',
+  );
   const publication = obj(
     root.publication,
     ['storeMount', 'debounceMs', 'maxDelayMs', 'retainedMs', 'warmup'],
@@ -119,12 +123,15 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
       ? text(typeof tokenEnv === 'string' ? env[tokenEnv] : null, 'HTTP publisher token environment variable')
       : null;
   const httpPublisher = httpUrl === null ? null : { url: httpUrl as string, token: httpToken };
+  const objectSuffix = read(delivery, 'objectSuffix', 'RESOURCES_DELIVERY_OBJECT_SUFFIX', '');
+  if (objectSuffix !== '' && objectSuffix !== '.bin') throw new Error('delivery.objectSuffix must be empty or .bin');
+  if (objectSuffix && httpPublisher && roles.includes('publish'))
+    throw new Error('HTTP CAS publishers require extensionless public objects');
   const storeMount = mount(publication, 'storeMount', 'RESOURCES_PUBLICATION_STORE_MOUNT');
-  if (
-    (mode === 'public' || roles.includes('publish')) &&
-    ((!targetMount && !httpPublisher) || !storeMount || !publicBaseUrl)
-  )
-    throw new Error('public/publish resources require targetMount, storeMount and publicBaseUrl');
+  if ((mode === 'public' || roles.includes('publish')) && (!storeMount || !publicBaseUrl))
+    throw new Error('public/publish resources require storeMount and publicBaseUrl');
+  if (roles.includes('publish') && !targetMount && !httpPublisher)
+    throw new Error('publishing requires targetMount or httpPublisher');
   const index = obj(cache.index, ['driver', 'path'], 'index');
   const driver = read(index, 'driver', 'RESOURCES_CACHE_INDEX_DRIVER', 'memory');
   const indexPath = read(index, 'path', 'RESOURCES_CACHE_INDEX_PATH', null);
@@ -143,7 +150,12 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
         'memoryBytes',
       ),
       metadataBytes: integer(
-        read(cache, 'metadataBytes', 'RESOURCES_CACHE_METADATA_BYTES', 8 * 1024 ** 2),
+        read(
+          cache,
+          'metadataBytes',
+          'RESOURCES_CACHE_METADATA_BYTES',
+          (mode === 'public' || roles.includes('publish') ? 64 : 8) * 1024 ** 2,
+        ),
         8192,
         'metadataBytes',
       ),
@@ -185,6 +197,7 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
     delivery: {
       mode: mode as 'server' | 'public',
       targetMount,
+      objectSuffix: objectSuffix as '' | '.bin',
       httpPublisher,
       publicBaseUrl: publicBaseUrl as string | null,
     },

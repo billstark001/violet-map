@@ -26,7 +26,7 @@ import {
   type ResourceSelector,
   type ResourceViewHead,
 } from '@violet-map/core/resources';
-import { ContentAddressedStorage, publicObjectKey, sha256 } from '@violet-map/storage';
+import { ContentAddressedStorage, sha256 } from '@violet-map/storage';
 import { createHash } from 'node:crypto';
 import type { BlobRepository } from './blobRepository.js';
 import { ByteBudget } from './budget.js';
@@ -142,7 +142,11 @@ export class ResourceEngine {
       );
     this.delivery =
       config.resources.delivery.mode === 'public'
-        ? new ResourceDelivery({ mode: 'public', publicBaseUrl: config.resources.delivery.publicBaseUrl! })
+        ? new ResourceDelivery({
+            mode: 'public',
+            publicBaseUrl: config.resources.delivery.publicBaseUrl!,
+            objectSuffix: target?.objectSuffix,
+          })
         : new ResourceDelivery({ mode: 'server', apiBasePath: '/api/resources' });
   }
   private worldObservation(world: string) {
@@ -568,7 +572,7 @@ export class ResourceEngine {
       read: (range?: { start: number; end: number }) =>
         this.repo().readObject(
           this.mounts.resourceTarget!,
-          publicObjectKey(resource.artifact),
+          this.target!.key(resource.artifact),
           resource.artifact,
           range,
         ),
@@ -618,7 +622,7 @@ export class ResourceEngine {
         ? this.repo().open(result.manifest.artifact)
         : await new ContentAddressedStorage(this.mounts.resourceTarget!).read(
             result.manifest.artifact,
-            publicObjectKey(result.manifest.artifact),
+            this.target!.key(result.manifest.artifact),
           );
     if (!bytes) throw new ResourceError('RESOURCE_BACKEND_UNAVAILABLE', 'atlas manifest is missing');
     const atlasData = JSON.parse(new TextDecoder().decode(bytes)) as AtlasDocument;

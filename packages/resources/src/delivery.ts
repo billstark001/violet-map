@@ -7,7 +7,9 @@ import {
 } from '@violet-map/core/resources';
 import { createPublicObjectUrl, publicObjectKey } from '@violet-map/storage';
 
-type DeliveryOptions = { mode: 'server'; apiBasePath: string } | { mode: 'public'; publicBaseUrl: string };
+type DeliveryOptions =
+  | { mode: 'server'; apiBasePath: string }
+  | { mode: 'public'; publicBaseUrl: string; objectSuffix?: '' | '.bin' };
 
 export class ResourceDelivery {
   private readonly publicUrl?: (key: string) => string;
@@ -24,7 +26,12 @@ export class ResourceDelivery {
   resolve(viewId: string, kind: ResourceKind, artifact: ArtifactRef, published: boolean): ResourceRef {
     if (this.options.mode === 'public') {
       if (!published) throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'resource is not in a committed publication');
-      return parseResourceRef({ schemaVersion: 1, kind, artifact, url: this.publicUrl!(publicObjectKey(artifact)) });
+      return parseResourceRef({
+        schemaVersion: 1,
+        kind,
+        artifact,
+        url: this.publicUrl!(publicObjectKey(artifact) + (this.options.objectSuffix ?? '')),
+      });
     }
     return parseResourceRef({
       schemaVersion: 1,

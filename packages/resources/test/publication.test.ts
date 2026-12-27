@@ -349,7 +349,7 @@ test('GC retains committed public closures and backup pins while never touching 
   const originals = new LocalStorage(path.join(root, 'originals'));
   const { PublicTarget, collectPublicationGarbage } = await import('../src/index.js');
   const store = new PublicationStore(control, control);
-  const target = new PublicTarget(objects, objects, 'https://resources.example/', store, ['*']);
+  const target = new PublicTarget(objects, objects, 'https://resources.example/', store, ['*'], undefined, '.bin');
   const liveBytes = new Uint8Array([1, 2, 3]),
     orphanBytes = new Uint8Array([4, 5, 6]);
   const live = artifactRef(liveBytes, 'image/png', 'png'),
@@ -357,9 +357,9 @@ test('GC retains committed public closures and backup pins while never touching 
   await originals.write('retained-original', liveBytes);
   await target.ensure(live, liveBytes);
   await target.ensure(orphan, orphanBytes);
-  const { publicObjectKey } = await import('@violet-map/storage');
+  assert.match(target.key(live), /\.bin$/);
   for (const ref of [live, orphan])
-    await fs.utimes(path.join(root, 'public', publicObjectKey(ref)), new Date(0), new Date(0));
+    await fs.utimes(path.join(root, 'public', target.key(ref)), new Date(0), new Date(0));
   const first = await store.commit(
     {
       ...manifest(),

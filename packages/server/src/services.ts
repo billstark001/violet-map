@@ -10,13 +10,7 @@ import {
   PublicTarget,
   ResourceEngine,
 } from '@violet-map/resources';
-import {
-  ContentAddressedStorage,
-  publicObjectKey,
-  ScopedStorage,
-  sha256,
-  requireStorageCapabilities,
-} from '@violet-map/storage';
+import { ContentAddressedStorage, ScopedStorage, sha256, requireStorageCapabilities } from '@violet-map/storage';
 import { createAuthorization, type Authentication } from './auth.js';
 import { createAuthentication } from './authentication.js';
 import type { ServerConfig } from './configuration.js';
@@ -65,6 +59,7 @@ export async function createServices(config: ServerConfig, factories: ServiceFac
           store,
           config.server.cors.origins,
           workBudget,
+          config.resources.delivery.objectSuffix,
         )
       : undefined;
   const needsDynamic =
@@ -129,7 +124,7 @@ export async function createServices(config: ServerConfig, factories: ServiceFac
         index,
         source: coordinator,
         layers,
-        ...(published ? { readPublishedDerived: (ref) => published.read(ref, publicObjectKey(ref)) } : {}),
+        ...(published && target ? { readPublishedDerived: (ref) => published.read(ref, target.key(ref)) } : {}),
       });
     }
     const content: ContentService | undefined =
