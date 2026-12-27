@@ -242,7 +242,21 @@ test('three origins: static prefixes, CORS pixels/WebGPU, uploads, capabilities 
       }
     });
     assert.ok(consumed.every(Boolean), `${mode}: navigation must be cancelled before target/bubble handlers`);
+    // Browsers may consume W themselves. Simulate the resulting unload
+    // while only the modifier key has reached the focused map.
+    const wouldLeave = () =>
+      viewer.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    for (const key of ['Control', 'Meta']) {
+      await viewer.keyboard.down(key);
+      assert.equal(await wouldLeave(), false, `${mode}: protect the tab while ${key} is down`);
+      await viewer.keyboard.up(key);
+      assert.equal(await wouldLeave(), true, 'normal navigation should remain available');
+    }
     await viewer.evaluate(() => document.exitPointerLock());
+    await viewer.locator('#coord-x').focus();
+    await viewer.keyboard.down('Control');
+    assert.equal(await wouldLeave(), true, 'editing a coordinate does not arm the close guard');
+    await viewer.keyboard.up('Control');
   }
   await viewer.locator('#view-mode').selectOption('perspective');
   // Exercise real fullscreen and the UI lifecycle with a deterministic keyboard

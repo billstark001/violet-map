@@ -1,7 +1,45 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { NavigationKeyboardLock, type KeyboardLockState } from '../src/runtime/keyboardLock.js';
+import { guardNavigationClose, NavigationKeyboardLock, type KeyboardLockState } from '../src/runtime/keyboardLock.js';
 import { NAVIGATION_KEYS } from '../src/view/navigationKeys.js';
+
+test('the close guard only lives during a viewport modifier chord', () => {
+  const viewport = new EventTarget();
+  const host = new EventTarget();
+  const dispose = guardNavigationClose(viewport as HTMLElement, viewport as Document, host as Window);
+  const key = (name: string, down: boolean) =>
+    viewport.dispatchEvent(
+      Object.assign(new Event(down ? 'keydown' : 'keyup'), {
+        key: name,
+        ctrlKey: name === 'Control' && down,
+        metaKey: name === 'Meta' && down,
+      }),
+    );
+  const wouldLeave = () => host.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  assert.ok(wouldLeave());
+  for (const name of ['Control', 'Meta']) {
+    key(name, true);
+    key(name, false);
+    assert.ok(wouldLeave());
+    key(name, true);
+    assert.equal(wouldLeave(), false);
+    assert.ok(wouldLeave(), 'no stale listener if a dialog consumes the release');
+    for (const [source, event] of [
+      [host, 'blur'],
+      [viewport, 'focusin'],
+      [viewport, 'visibilitychange'],
+    ] as const) {
+      key(name, true);
+      source.dispatchEvent(new Event(event));
+      assert.ok(wouldLeave());
+    }
+  }
+  key('Control', true);
+  dispose();
+  assert.ok(wouldLeave());
+  key('Control', true);
+  assert.ok(wouldLeave());
+});
 
 function fixture() {
   const events = new EventTarget();

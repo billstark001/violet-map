@@ -1,4 +1,5 @@
 import { readViewerCapabilities } from '../runtime/capabilities';
+import { guardNavigationClose } from '../runtime/keyboardLock';
 import { resolveViewerResourceBudget, type ViewerResourceBudget } from '../scheduling/resourceBudget';
 import { ChunkScene } from './chunkScene';
 import type { TopClipRange } from '../view/worldGeometry';
@@ -110,6 +111,7 @@ interface TerrainContext extends Pick<ViewerResources, 'renderRoot' | 'initPaylo
 }
 
 interface Engine extends TerrainContext, ViewerCameras {
+  releaseCloseGuard: () => void;
   display: Display;
   animation: number;
   activeCamera: ActiveCamera;
@@ -364,6 +366,7 @@ function createEngine(
   const topMap = new TopMapRuntime(new TopMapScene(display.terrain), terrain.budget.topMapResidentTiles);
 
   const engine: Engine = {
+    releaseCloseGuard: guardNavigationClose(canvas),
     ...terrain,
     ...cameras,
     display,
@@ -398,6 +401,7 @@ function createResizeHandler(engine: Engine, container: HTMLElement): () => void
 
 function disposeEngine(engine: Engine) {
   cancelAnimationFrame(engine.animation);
+  engine.releaseCloseGuard();
   engine.flyControls.dispose();
   engine.topPerspectiveControls.dispose();
   engine.topOrthographicControls.dispose();

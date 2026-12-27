@@ -20,6 +20,39 @@ function browserKeyboard(): BrowserKeyboard | undefined {
   return (navigator as Navigator & { keyboard?: BrowserKeyboard }).keyboard;
 }
 
+/** A browser may consume W before the page sees the chord. Request its
+ * standard leave confirmation only while a navigation modifier is held. */
+export function guardNavigationClose(canvas: HTMLElement, doc: Document = document, host: Window = window) {
+  const confirm = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = true;
+  };
+  const clear = () => host.removeEventListener('beforeunload', confirm);
+  const key = (event: KeyboardEvent) => {
+    if (
+      (!event.ctrlKey && !event.metaKey) ||
+      event.isComposing ||
+      (event.target !== canvas && event.target !== doc.body)
+    ) {
+      clear();
+      return;
+    }
+    if (event.type === 'keydown' && ['Control', 'Meta', 'w', 'W'].includes(event.key))
+      host.addEventListener('beforeunload', confirm, { once: true });
+  };
+  const controller = new AbortController();
+  const { signal } = controller;
+  doc.addEventListener('keydown', key, { capture: true, signal });
+  doc.addEventListener('keyup', key, { capture: true, signal });
+  doc.addEventListener('focusin', clear, { signal });
+  doc.addEventListener('visibilitychange', clear, { signal });
+  host.addEventListener('blur', clear, { signal });
+  return () => {
+    clear();
+    controller.abort();
+  };
+}
+
 /** One explicit, user-initiated fullscreen/keyboard lifetime. Never locks Escape. */
 export class NavigationKeyboardLock {
   private session: Session | null = null;
