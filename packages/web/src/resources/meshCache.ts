@@ -4,6 +4,10 @@ import { cacheDatabase, deadline, transaction } from './cacheDatabase';
 import { LruCache } from '@violet-map/core/cache';
 import { meshByteLength } from '../view/meshBuffers';
 
+import type { Climate } from '../worker/protocol';
+
+type CachedMesh = TerrainMesh & { column?: { surfaceY: number; biome: string; climate: Climate } };
+
 const DB_NAME = 'violet-map-mesh-cache';
 const STORE = 'meshes';
 const USAGE = 'usage';
@@ -32,11 +36,11 @@ interface Usage {
 }
 
 interface MeshCacheRecord extends Usage {
-  data: TerrainMesh;
+  data: CachedMesh;
 }
 
 interface MeshCacheDb extends DBSchema {
-  meshes: { key: string; value: { key: string; data: TerrainMesh } };
+  meshes: { key: string; value: { key: string; data: CachedMesh } };
   usage: { key: string; value: Usage };
 }
 
@@ -45,7 +49,7 @@ export interface MeshCacheStats {
   bytes: number;
 }
 
-const database = cacheDatabase<MeshCacheDb>(DB_NAME, 9, (db) => {
+const database = cacheDatabase<MeshCacheDb>(DB_NAME, 10, (db) => {
   // Cached meshes are disposable: replace old formats without scanning geometry.
   for (const name of [...db.objectStoreNames]) db.deleteObjectStore(name);
   db.createObjectStore(STORE, { keyPath: 'key' });
@@ -80,16 +84,80 @@ function cacheKey(parts: MeshCacheKeyParts) {
     .join('|');
 }
 
-function byteLength(data: TerrainMesh) {
-  return data.mode === 'lod'
-    ? data.mesh
-      ? meshByteLength(data.mesh, 'retained')
-      : 0
-    : data.sections.reduce(
-        (total, s) =>
-          total + Object.values(s.layers).reduce((sum, b) => sum + (b ? meshByteLength(b, 'retained') : 0), 0),
-        0,
-      );
+function byteLength(data: CachedMesh) {
+  const climate = data.column?.climate;
+  const metadata = climate
+    ? (climate.samples.length + climate.water.length) * 2 + climate.palette.reduce((n, s) => n + 2 * s.length, 64)
+    : 0;
+  return (
+    metadata +
+    (data.mode === 'lod'
+      ? data.mesh
+        ? meshByteLength(data.mesh, 'retained')
+        : 0
+      : data.sections.reduce(
+          (total, s) =>
+            total + Object.values(s.layers).reduce((sum, b) => sum + (b ? meshByteLength(b, 'retained') : 0), 0),
+          0,
+        ))
+  );
+}
+
+// Check the compact camera data once on a cold read. Keep this in sync
+// with renderer/core/src/stream.rs and stream/water.rs.
+function validColumn(column: NonNullable<CachedMesh['column']>) {
+  const { climate } = column;
+  if (!Number.isSafeInteger(column.surfaceY) || typeof column.biome !== 'string' || !climate) return false;
+  const { minY, palette, samples, water } = climate;
+  if (
+    !Number.isSafeInteger(minY) ||
+    minY < -2048 ||
+    minY >= 2048 ||
+    minY % 16 !== 0 ||
+    !Array.isArray(palette) ||
+    palette.length > 256 ||
+    typeof samples !== 'string' ||
+    samples.length % 64 !== 0 ||
+    typeof water !== 'string' ||
+    water.length % 3 !== 0
+  )
+    return false;
+  for (const name of palette) if (typeof name !== 'string') return false;
+
+  // A uniform biome omits the grid, so only the signed section range
+  // bounds the water runs. A column with no sections omits both.
+  const maxSections = 128 - minY / 16;
+  if (!samples.length && palette.length !== 1) return !palette.length && !water.length;
+  const sections = samples.length ? samples.length / 64 : maxSections;
+  if (sections > maxSections || water.length > sections * 4096 * 3) return false;
+  for (let i = 0; i < samples.length; i++) {
+    // Space is a missing cell. Codes starting at '!' index the local palette.
+    const slot = samples.charCodeAt(i) - 32;
+    if (slot < 0 || slot > palette.length) return false;
+  }
+
+  // The camera binary-searches non-overlapping runs in ascending YZX order.
+  let previousEnd = 0;
+  for (let i = 0; i < water.length; i += 3) {
+    const section = water.charCodeAt(i) - 32;
+    const packed = water.charCodeAt(i + 1);
+    const amount = packed >>> 12;
+    const offset = packed & 4095;
+    const count = water.charCodeAt(i + 2) - 32;
+    const start = section * 4096 + offset;
+    if (
+      section < 0 ||
+      section >= sections ||
+      amount < 1 ||
+      amount > 8 ||
+      count < 1 ||
+      offset + count > 4096 ||
+      start < previousEnd
+    )
+      return false;
+    previousEnd = start + count;
+  }
+  return true;
 }
 
 async function metadata(): Promise<Usage[]> {
@@ -98,7 +166,7 @@ async function metadata(): Promise<Usage[]> {
   return transaction(tx, () => tx.store.getAll(), READ_DEADLINE_MS);
 }
 
-async function write(record: Usage & { data?: TerrainMesh }, generation = cacheGeneration): Promise<boolean> {
+async function write(record: Usage & { data?: CachedMesh }, generation = cacheGeneration): Promise<boolean> {
   const retainedBytes = record.data ? record.bytes : 128;
   if (
     !cacheEnabled ||
@@ -175,7 +243,7 @@ export function isMeshCacheEnabled(): boolean {
 }
 
 /** Optional storage has a bounded latency and never owns a worker execution slot. */
-export async function getCachedMesh(parts: MeshCacheKeyParts): Promise<TerrainMesh | undefined> {
+export async function getCachedMesh(parts: MeshCacheKeyParts): Promise<CachedMesh | undefined> {
   const key = cacheKey(parts);
   if (!cacheEnabled) return undefined;
   const generation = cacheGeneration;
@@ -189,8 +257,10 @@ export async function getCachedMesh(parts: MeshCacheKeyParts): Promise<TerrainMe
         async () => {
           const usage = await tx.objectStore(USAGE).get(key);
           if (!usage || Date.now() - usage.accessedAt > TTL_MS) return undefined;
-          const mesh = await tx.objectStore(STORE).get(key);
-          return mesh && usage ? { ...usage, data: mesh.data } : undefined;
+          const data = (await tx.objectStore(STORE).get(key))?.data;
+          if (!data || data.mode !== (parts.step === 1 ? 'full' : 'lod') || (data.column && !validColumn(data.column)))
+            return undefined;
+          return { ...usage, data };
         },
         READ_DEADLINE_MS,
       );
@@ -208,7 +278,7 @@ export async function getCachedMesh(parts: MeshCacheKeyParts): Promise<TerrainMe
   return record.data;
 }
 
-export async function putCachedMesh(parts: MeshCacheKeyParts, data: TerrainMesh): Promise<void> {
+export async function putCachedMesh(parts: MeshCacheKeyParts, data: CachedMesh): Promise<void> {
   const key = cacheKey(parts);
   if ((parts.step === 1 ? 'full' : 'lod') !== data.mode) throw new Error('mesh cache representation mismatch');
   if (!cacheEnabled) return;

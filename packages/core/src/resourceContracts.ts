@@ -1,5 +1,8 @@
 import { isWorldName } from './worldName.js';
 import { isDimensionId } from './dimensionId.js';
+import type { AtlasFrameRect } from './assets.js';
+import type { AtlasDocument } from './contracts.js';
+import { canonicalJson } from './resourceCanonical.js';
 import {
   RESOURCE_ERROR_CODES,
   RESOURCE_KINDS,
@@ -115,6 +118,62 @@ export class ResourceError extends Error {
   }
 }
 
+function atlasFrame(frame: AtlasFrameRect): boolean {
+  return (
+    Number.isFinite(frame?.u0) &&
+    Number.isFinite(frame?.v0) &&
+    Number.isFinite(frame?.u1) &&
+    Number.isFinite(frame?.v1) &&
+    frame.u0 >= 0 &&
+    frame.v0 >= 0 &&
+    frame.u0 < frame.u1 &&
+    frame.v0 < frame.v1 &&
+    frame.u1 <= 1 &&
+    frame.v1 <= 1
+  );
+}
+
+/** Validate the whole atlas once. The renderer consumes every entry, even
+ * when the caller only requests a subset of the published texture IDs. */
+export function parseAtlasDocument(bytes: Uint8Array, image: ArtifactRef): AtlasDocument {
+  let doc: AtlasDocument;
+  try {
+    doc = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (
+      doc?.schemaVersion !== 2 ||
+      canonicalJson(parseArtifactRef(doc.image)) !== canonicalJson(image) ||
+      ![doc.width, doc.height].every((n) => Number.isSafeInteger(n) && n > 0 && n <= 8192) ||
+      ![doc.index, doc.avgColors, doc.hasAlpha].every((v) => v && typeof v === 'object' && !Array.isArray(v))
+    )
+      throw new TypeError('invalid atlas header');
+  } catch {
+    throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'invalid atlas manifest or image mismatch');
+  }
+  for (const [id, rect] of Object.entries(doc.index)) {
+    const rgba = doc.avgColors[id];
+    if (
+      !atlasFrame(rect) ||
+      typeof doc.hasAlpha[id] !== 'boolean' ||
+      !Array.isArray(rgba) ||
+      rgba.length !== 4 ||
+      !rgba.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)
+    )
+      throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'invalid atlas sprite: ' + id);
+    const animation = rect.animation;
+    if (
+      animation !== undefined &&
+      (!Array.isArray(animation?.frames) ||
+        !Array.isArray(animation.times) ||
+        !animation.frames.length ||
+        animation.frames.length !== animation.times.length ||
+        !animation.frames.every(atlasFrame) ||
+        !animation.times.every((n) => Number.isSafeInteger(n) && n > 0 && n <= 255))
+    )
+      throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'invalid atlas animation: ' + id);
+  }
+  return doc;
+}
+
 export function parseResourceError(value: unknown): ResourceError {
   const item = record(value, ['code', 'message', 'retryable']);
   if (!RESOURCE_ERROR_CODES.some((code) => code === item.code) || typeof item.retryable !== 'boolean')
@@ -202,7 +261,7 @@ export function parseResolvedResource(value: unknown): import('./resourceTypes.j
     if (
       manifest.kind !== 'atlas-manifest' ||
       image.kind !== 'atlas-image' ||
-      manifest.artifact.format !== 'atlas-manifest-v1' ||
+      manifest.artifact.format !== 'atlas-manifest-v2' ||
       manifest.artifact.mediaType !== 'application/json' ||
       image.artifact.mediaType !== 'image/png' ||
       image.artifact.format !== 'png'

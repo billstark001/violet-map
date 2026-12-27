@@ -15,11 +15,12 @@ test('registry conversion and ordered wildcard patches have identical shared sem
     'minecraft:*_leaves': { tint: 'foliage', filter: 1 },
     'minecraft:spruce_leaves': { fixedTint: 12 },
     'custom:block': { emit: 15 },
+    'custom:*': { filter: 2 },
   });
   assert.equal(map['minecraft:oak_leaves'].tint, 'foliage');
   assert.equal(map['minecraft:spruce_leaves'].filter, 1);
   assert.equal(map['minecraft:spruce_leaves'].fixedTint, 12);
-  assert.deepEqual(map['custom:block'], { occludes: false, emit: 15, filter: 0, layer: 'cutout', tint: 'none' });
+  assert.deepEqual(map['custom:block'], { occludes: false, emit: 15, filter: 2, layer: 'cutout', tint: 'none' });
   applyBlockInfoOverrides(map, { 'minecraft:oak_*': { emit: 3 } });
   assert.equal(map['minecraft:spruce_leaves'].emit, 0, 'entries must never share mutable defaults');
 });

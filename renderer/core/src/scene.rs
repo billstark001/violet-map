@@ -1,5 +1,7 @@
 //! Runtime scene loader. Only the atlas and extraction from the save happen
 //! offline. No pre-baked geometry, face masks or per-vertex light are loaded.
+mod cover;
+
 use crate::{
     atlas::{Atlas, Texture},
     camera::Camera,
@@ -29,13 +31,23 @@ impl Layer {
 }
 
 pub struct Fluid {
+    /// Fluid identity must not depend on shared or missing atlas sprites.
+    pub kind: Box<str>,
+    /// FluidState.getAmount(), including the full amount of falling water.
+    pub amount: u8,
+    pub overlay_texture: Option<u32>,
     pub texture: u32,
     pub flow_texture: Option<u32>,
     pub layer: Layer,
     tint: Tint,
 }
 impl Fluid {
-    pub(crate) fn parse(v: &Value, ids: &HashMap<String, u32>) -> Option<Self> {
+    pub(crate) fn parse(
+        kind: &str,
+        level: u8,
+        v: &Value,
+        ids: &HashMap<String, u32>,
+    ) -> Option<Self> {
         let index = |key: &str| {
             ids.get(key)
                 .or_else(|| ids.get("__missing__"))
@@ -43,6 +55,15 @@ impl Fluid {
                 .unwrap_or(0)
         };
         Some(Self {
+            kind: kind.into(),
+            amount: if (1..8).contains(&level) {
+                8 - level
+            } else {
+                8
+            },
+            overlay_texture: v["overlayTexture"]
+                .as_str()
+                .and_then(|id| ids.get(id).copied()),
             texture: index(v["texture"].as_str()?),
             flow_texture: v["flowTexture"].as_str().map(index),
             layer: Layer::of(&v["layer"], Layer::Translucent),
@@ -55,11 +76,17 @@ pub struct State {
     pub name: String,
     pub properties: Value,
     pub variants: Vec<Variant>,
+    pub(crate) conduit: Option<Box<crate::model::Conduit>>,
     pub occludes: bool,
     pub cull_same: bool,
     pub layer: Layer,
     pub tinted: bool,
-    pub waterlogged: bool,
+    /// Number of completely covered rows from the low edge of each face.
+    pub cover: [u8; 6],
+    pub(crate) water_overlay: bool,
+    pub(crate) fluid_solid: bool,
+    pub(crate) blocks_fluid_flow: bool,
+    pub(crate) lighting: crate::vanilla::Properties,
     pub fluid: Option<Fluid>,
     pub filter: u8,
     pub emit: u8,
@@ -71,6 +98,7 @@ impl State {
         p: &Value,
         block_info: &Value,
         ids: &HashMap<String, u32>,
+        textures: &[Texture],
         baker: &mut Baker<'_>,
         air: bool,
     ) -> Result<Self> {
@@ -83,27 +111,53 @@ impl State {
             }
         });
         let props = &p["properties"];
-        let fluid = Fluid::parse(&meta["fluid"], ids);
-        let variants = if air || fluid.is_some() {
+        let standalone = meta["fluid"].is_object();
+        // Only a liquid block owns a fluid level. Host properties such as
+        // light[level=7] are independent of the contained source.
+        let fluid = if standalone {
+            let level = props["level"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| props["level"].as_u64().and_then(|n| u8::try_from(n).ok()))
+                .unwrap_or(0);
+            Fluid::parse(name, level, &meta["fluid"], ids)
+        } else if crate::vanilla::holds_water(name, props) || meta["waterlogged"] == true {
+            Fluid::parse(
+                "minecraft:water",
+                0,
+                &block_info["minecraft:water"]["fluid"],
+                ids,
+            )
+        } else {
+            None
+        };
+        let variants = if air || standalone {
             vec![]
         } else {
             baker.bake(p)
         };
-        let level = |k: &str| meta[k].as_u64().unwrap_or(0).min(15) as u8;
+        let lighting = crate::vanilla::resolve(name, props, meta);
+        let vanilla = crate::vanilla::block(name);
+        let fluid_solid = vanilla.map_or(meta["occludes"] == true, |b| b.solid);
         Ok(Self {
             name: name.to_owned(),
             properties: props.clone(),
+            cover: cover::coverage(&variants, textures),
             variants,
-            occludes: meta["occludes"] == true,
+            conduit: baker.conduit(p),
+            water_overlay: vanilla.is_some_and(|b| b.water_overlay),
+            fluid_solid,
+            blocks_fluid_flow: vanilla.map_or(fluid_solid, |b| b.blocks_fluid_flow),
+            lighting,
+            occludes: lighting.solid_render,
             cull_same: meta["cullSameBlock"] == true,
             layer: Layer::of(&meta["layer"], Layer::Cutout),
             tinted: meta["tint"].as_str().is_some_and(|t| t != "none")
                 || !meta["fixedTint"].is_null(),
-            waterlogged: meta["waterlogged"] == true || props["waterlogged"] == "true",
             tint: Tint::parse(meta, props),
             fluid,
-            filter: level("filter"),
-            emit: level("emit"),
+            filter: lighting.filter,
+            emit: lighting.emit,
         })
     }
 }
@@ -176,16 +230,40 @@ pub struct Cell {
     pub light: u8,
 }
 
+/// The dimension selects cardinal shading separately from sky lighting.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CardinalLighting {
+    #[default]
+    Default,
+    Nether,
+}
+
+impl CardinalLighting {
+    #[inline]
+    pub fn by_face(self, dir: usize) -> f32 {
+        (match self {
+            Self::Default => [0.5, 1., 0.8, 0.8, 0.6, 0.6],
+            Self::Nether => [0.9, 0.9, 0.8, 0.8, 0.6, 0.6],
+        })[dir]
+    }
+}
+
 pub struct Scene {
+    pub cardinal: CardinalLighting,
     pub origin: [i32; 3],
     pub size: [usize; 3],
     pub cells: Vec<Cell>,
     pub states: Vec<State>,
     pub textures: Vec<Texture>,
     pub atlas: Atlas,
-    pub water: Option<Fluid>,
     pub instances: Vec<Instance>,
+    pub(crate) frame_counts: HashMap<[i32; 3], usize>,
     pub(crate) biomes: Vec<Biome>,
+    pub(crate) biome_neighbors: u16,
+    // Extra permeability samples one row beyond each 18-wide stream edge.
+    // Row order is north, south, west, east. Dense scenes read their cells directly.
+    pub(crate) ao_edges: Vec<[[bool; 18]; 4]>,
     pub(crate) stream_sections: Option<crate::stream::Sections>,
     pub camera: Camera,
     pub patch: Vec<[i32; 4]>,
@@ -293,11 +371,17 @@ impl Scene {
                 p,
                 &doc["blockInfo"],
                 &ids,
+                &textures,
                 &mut baker,
                 i == 0,
             )?);
         }
         let mut s = Self {
+            cardinal: doc
+                .get("cardinalLight")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()?
+                .unwrap_or_default(),
             origin,
             size,
             cells,
@@ -305,9 +389,11 @@ impl Scene {
             textures,
             atlas,
             biomes,
+            biome_neighbors: 0x1ff,
+            ao_edges: Vec::new(),
             stream_sections: None,
-            water: Fluid::parse(&doc["blockInfo"]["minecraft:water"]["fluid"], &ids),
             instances: Vec::new(),
+            frame_counts: HashMap::new(),
             camera: serde_json::from_value(doc["camera"].clone())?,
             patch: serde_json::from_value(
                 doc.get("patch")
@@ -382,6 +468,37 @@ impl Scene {
         self.states[id].tint.resolve(self.biome(p))
     }
     pub fn fluid_tint(&self, f: &Fluid, p: [i32; 3]) -> [f32; 3] {
-        f.tint.resolve(self.biome(p))
+        if !matches!(f.tint, Tint::Water) || self.biomes.len() == 1 {
+            return f.tint.resolve(self.biome(p));
+        }
+        // A 5×5 biome blend over the quart grid touches at most four
+        // distinct samples. Use the nearest point in each neighboring quart
+        // so the one-block halo suffices, even at a chunk corner.
+        let edge = |v: i32| match v.rem_euclid(4) {
+            0 => (v - 1, 2.),
+            1 => (v - 2, 1.),
+            2 => (v + 2, 1.),
+            _ => (v + 1, 2.),
+        };
+        let [x, y, z] = p;
+        let (nx, wx) = edge(x);
+        let (nz, wz) = edge(z);
+        let center = self.biome_id(p);
+        let sample = |u: i32, v: i32| {
+            let slot = 4 + ((v >> 4) - (z >> 4)) * 3 + ((u >> 4) - (x >> 4));
+            if self.biome_neighbors & (1 << slot) == 0 {
+                return center;
+            }
+            self.index([u, y, v])
+                .map_or(center, |i| self.cells[i].biome)
+        };
+        let ids = [center, sample(nx, z), sample(x, nz), sample(nx, nz)];
+        if ids == [center; 4] {
+            return self.biomes[center as usize].water;
+        }
+        let [a, b, c, d] = ids.map(|id| self.biomes[id as usize].water);
+        std::array::from_fn(|i| {
+            ((a[i] * (5. - wx) + b[i] * wx) * (5. - wz) + (c[i] * (5. - wx) + d[i] * wx) * wz) / 25.
+        })
     }
 }

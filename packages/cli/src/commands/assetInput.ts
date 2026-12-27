@@ -1,5 +1,5 @@
 import { defaultDataUrl } from '@violet-map/core/defaults';
-import type { Rgb } from '@violet-renderer/wasm/analysis';
+import type { Rgba } from '@violet-renderer/wasm/analysis';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,14 +9,14 @@ import { type AssetBundle, type BlockInfo, type BlockInfoMap } from '@violet-map
 import { PNG } from 'pngjs';
 import { isMissingPath, resolvePath } from './paths.js';
 
-export async function readTextureAverageColors(assetDirs: string[]): Promise<Record<string, Rgb>> {
+export async function readTextureAverageColors(assetDirs: string[]): Promise<Record<string, Rgba>> {
   const { averageTexture } = await loadCapability('@violet-renderer/wasm/analysis');
   const { createAssetPack } = await loadCapability('@violet-map/resources/asset-pack');
   const assets = createAssetPack({
     assets: { dirs: assetDirs },
     cache: { textureBytes: 0 },
   });
-  const colors: Record<string, Rgb> = Object.create(null);
+  const colors: Record<string, Rgba> = Object.create(null);
   for (const id of await assets.textureIds()) {
     const texture = await assets.readTextureFile(id);
     if (!texture) continue;

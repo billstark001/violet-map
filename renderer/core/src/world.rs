@@ -40,7 +40,29 @@ impl Scene {
         std::array::from_fn(|i| self.origin[i] + 16 * offsets[i] as i32)
     }
     pub fn mesh(&self, id: usize) -> SectionMesh {
-        crate::mesher::mesh(self, self.origin_of(id))
+        let origin = self.origin_of(id);
+        // Dense snapshots have no section occupancy flags. Avoid constructing
+        // the 18³ light neighborhood for air above terrain. Editable cells
+        // and independent instances are checked on every rebuild.
+        let [width, _, depth] = self.size;
+        let first = self.index(origin).unwrap();
+        let empty = (0..16).all(|y| {
+            (0..16).all(|z| {
+                let offset = first + (y * depth + z) * width;
+                self.cells[offset..offset + 16].iter().all(|c| c.state == 0)
+            })
+        });
+        if empty
+            && !self.instances.iter().any(|instance| {
+                (0..3).all(|i| (0.0..16.0).contains(&(instance.position[i] - origin[i] as f32)))
+            })
+        {
+            return SectionMesh {
+                visibility: crate::mesher::VISIBILITY_ALL,
+                ..Default::default()
+            };
+        }
+        crate::mesher::mesh(self, origin)
     }
 
     pub fn blocks(&self) -> usize {
@@ -68,6 +90,21 @@ impl Scene {
         }
     }
 
+    /// The furthest AO query checks permeability two steps along a face
+    /// normal and one step in a tangent. Lighting-only edits need no extra work.
+    pub(crate) fn affected_permeability(&self, p: [i32; 3], dirty: &mut [bool]) {
+        for axis in 0..3 {
+            let shift = match (p[axis] - self.origin[axis]).rem_euclid(16) {
+                1 => -1,
+                14 => 1,
+                _ => continue,
+            };
+            let mut edge = p;
+            edge[axis] += shift;
+            self.affected(edge, false, dirty);
+        }
+    }
+
     /// Validate the entire batch before mutating the first cell. Last write wins.
     pub fn set(&mut self, changes: &[[i32; 4]]) -> anyhow::Result<Vec<usize>> {
         let mut pending = std::collections::HashMap::new();
@@ -78,12 +115,26 @@ impl Scene {
         }
         let mut dirty = vec![false; self.sections()];
         let mut relight = Vec::new();
+        let frame = self.states.iter().find_map(|s| s.conduit.as_deref());
         for (i, (p, id)) in pending {
             if self.cells[i].state == id {
                 continue;
             }
             if self.relight != Lighting::Stored {
                 relight.push((i, self.cells[i].state));
+            }
+            let old = &self.states[self.cells[i].state as usize];
+            if old.lighting.light_permeable != self.states[id as usize].lighting.light_permeable {
+                self.affected_permeability(p, &mut dirty);
+            }
+            if let Some(frame) = frame
+                && frame.member(&old.name) != frame.member(&self.states[id as usize].name)
+            {
+                for q in crate::model::Conduit::frame(p) {
+                    if self.states[self.block(q)].conduit.is_some() {
+                        self.affected(q, false, &mut dirty);
+                    }
+                }
             }
             self.cells[i].state = id;
             self.affected(p, false, &mut dirty);
@@ -133,9 +184,30 @@ impl Scene {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dense_empty_section_keeps_instances_and_detects_new_cells() {
+        let mut world = crate::sample::world();
+        for cell in &mut world.cells {
+            cell.state = 0;
+        }
+        let mesh = world.mesh(0);
+        assert_eq!(mesh.visibility, crate::mesher::VISIBILITY_ALL);
+        assert_eq!(mesh.opaque.index_count(), 0);
+        world.instances.push(crate::scene::Instance {
+            position: [2., 4., 8.],
+            layer: crate::scene::Layer::Opaque,
+            quads: world.states[1].variants[0].quads.clone(),
+            block: None,
+        });
+        assert_eq!(world.mesh(0).opaque.index_count(), 36);
+        assert_eq!(world.mesh(1).opaque.index_count(), 0);
+        let index = world.index([15, 31, 15]).unwrap();
+        world.cells[index].state = 1;
+        assert_eq!(world.mesh(1).opaque.index_count(), 36);
+    }
 
     #[test]
-    fn initial_mesh_matches_browser_fixture() {
+    fn sample_mesh_geometry_visibility_and_vertex_brightness() {
         let world = crate::sample::world();
         assert_eq!(world.blocks(), 41079);
         let mut triangles = [0; 2];
@@ -152,7 +224,8 @@ mod tests {
             }
         }
         assert_eq!(triangles, [48568, 18240]);
-        // Captured from the two models with the original TS meshSection.
+        // The geometry is the original browser fixture. The histogram
+        // includes the client's AO and directional brightness quantization.
         let colors: Vec<_> = tones
             .into_iter()
             .enumerate()
@@ -162,13 +235,13 @@ mod tests {
             colors,
             [
                 (51, 28),
-                (61, 60),
-                (77, 3080),
-                (82, 60),
-                (92, 6698),
+                (61, 30),
+                (76, 3080),
+                (81, 29),
+                (91, 6728),
                 (102, 6098),
-                (122, 7996),
-                (128, 17258),
+                (122, 8027),
+                (127, 17258),
                 (153, 35632),
                 (163, 1298),
                 (204, 38032),
@@ -184,6 +257,61 @@ mod tests {
                 (34089189246, 36)
             ]
         );
+    }
+
+    #[test]
+    fn permeability_changes_reach_one_row_past_the_normal_halo() {
+        let mut world = crate::sample::world();
+        // The next section starts at x = 16. Light-permeable glass at
+        // x = 17 has no effect on the previous section, but brick does.
+        assert_eq!(world.set(&[[17, 8, 8, 2]]).unwrap(), [12]);
+        assert_eq!(world.set(&[[17, 8, 8, 1]]).unwrap(), [0, 12]);
+        assert_eq!(world.set(&[[14, 8, 8, 1]]).unwrap(), [0, 12]);
+        assert_eq!(world.set(&[[13, 8, 8, 1]]).unwrap(), [0]);
+    }
+
+    #[test]
+    fn changing_a_frame_diagonally_remeshes_the_owning_conduit() -> anyhow::Result<()> {
+        use crate::{atlas::Atlas, light::Lighting, model::Conduit, scene::Scene};
+        use serde_json::json;
+
+        let mut doc = json!({
+            "origin":[0,0,0],"size":[32,16,32],
+            "camera":{"eye":[0,2,5],"target":[0,0,0]},
+            "biomes":[{"grass":[0,1,0],"foliage":[0,1,0],"water":[0,0,1]}],
+            "blockInfo":{"minecraft:water":{"fluid":{"texture":"test:water"}}},
+            "palette":[
+                {"name":"minecraft:air"},
+                {"name":"minecraft:water"},
+                {"name":"minecraft:conduit","properties":{"waterlogged":"true"}},
+                {"name":"minecraft:prismarine"}
+            ]
+        });
+        doc["bundle"] = crate::resources::builtin()?;
+        let sprite = json!({"u0":0,"v0":0,"u1":1,"v1":1});
+        for skin in ["base", "cage", "closed_eye", "open_eye"] {
+            doc["atlas"][format!("minecraft:entity/conduit/{skin}")] = sprite.clone();
+        }
+        doc["atlas"]["test:water"] = sprite.clone();
+        doc["atlas"]["__missing__"] = sprite;
+        let mut world = Scene::build(
+            &doc,
+            &[1, 0, 0, 240].repeat(32 * 16 * 32),
+            Atlas::empty(),
+            Lighting::Stored,
+        )?;
+        let mut changes = vec![[15, 8, 15, 2]];
+        changes.extend(Conduit::frame([15, 8, 15]).map(|[x, y, z]| [x, y, z, 3]));
+        world.set(&changes)?;
+        let frame = world.states[2].conduit.as_ref().unwrap();
+        let eye = |n| frame.pose(n).unwrap().quads.last().unwrap().texture as u16;
+        let (closed, open) = (eye(41), eye(42));
+        let has = |s: &Scene, eye| s.mesh(0).opaque.vertices.iter().any(|v| v.texture == eye);
+        assert!(has(&world, open));
+        assert!(world.set(&[[17, 8, 17, 1]])?.contains(&0));
+        assert!(has(&world, closed));
+        assert!(!has(&world, open));
+        Ok(())
     }
 
     #[test]

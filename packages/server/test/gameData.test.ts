@@ -7,6 +7,22 @@ import { loadServerConfig } from '../src/configuration.js';
 import { createGameDataService } from '../src/gameData.js';
 import { LocalStorage } from '@violet-map/storage/local';
 
+test('legacy dimension metadata is rejected before entering a render root', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-dimensions-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const config = loadServerConfig({ env: { DEPLOYMENT_PROFILE: 'public', DATA_DIR: dir }, cwd: dir });
+  const data = createGameDataService(config);
+  const valid = await data.readDimensions();
+  const key = 'minecraft:overworld';
+  await fs.writeFile(
+    path.join(dir, 'dimensions.json'),
+    JSON.stringify({ [key]: { hasSkyLight: true, ambientLight: 0 } }),
+  );
+  await assert.rejects(data.readDimensions(), /dimension.*minecraft:overworld/);
+  await data.writeDataFile('dimensions.json', valid);
+  assert.deepEqual(await data.readDimensions(), valid);
+});
+
 test('game data rejects oversized selected input before reading a body and rejects invalid UTF-8', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-bounded-data-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

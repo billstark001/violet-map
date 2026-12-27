@@ -4,20 +4,20 @@ import { initNode } from './node.js';
 
 await initNode();
 
-export type Rgb = readonly [number, number, number];
+export type Rgba = readonly [number, number, number, number];
 
 export interface AnalysisInput {
   bundle: { blockstates: object; models: object };
   blockInfo?: object;
   biomes?: object | null;
-  avgColors?: Record<string, Rgb>;
+  avgColors?: Record<string, Rgba>;
   grass?: Uint8Array | null;
   foliage?: Uint8Array | null;
 }
 
-export function averageTexture(rgba: Uint8Array): Rgb | null {
+export function averageTexture(rgba: Uint8Array): Rgba | null {
   const result = average_texture(rgba);
-  return result.length === 3 ? [result[0], result[1], result[2]] : null;
+  return result.length === 4 ? [result[0], result[1], result[2], result[3]] : null;
 }
 
 /** A job owns its stream and model cache. Call free() at the end of the job. */

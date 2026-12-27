@@ -95,25 +95,26 @@ impl Stream {
         Ok(id)
     }
 
-    pub(super) fn intern_state(&mut self, raw: &Value, compact: bool) -> Result<u16> {
-        if mca::is_air(raw) {
+    pub(super) fn intern_state(&mut self, mut state: Value, compact: bool) -> Result<u16> {
+        if mca::is_air(&state) {
             return Ok(0);
         }
-        if !compact && let Some(&id) = self.state_ids.get(raw) {
-            return Ok(id);
-        }
-        let mut state = raw.clone();
         if compact {
             crate::resources::fill_defaults(&mut state)?;
-            if let Some(&id) = self.state_ids.get(&state) {
-                return Ok(id);
-            }
+        }
+        if let Some(&id) = self.state_ids.get(&state) {
+            return Ok(id);
         }
         let id = u16::try_from(self.scene.states.len())
             .context("more than 65536 block states in stream")?;
         let mut baker = Baker::new(&self.bundle, &self.ids).with_cache(&mut self.models);
         self.scene.states.push(State::parse(
-            &state, &self.info, &self.ids, &mut baker, false,
+            &state,
+            &self.info,
+            &self.ids,
+            &self.scene.textures,
+            &mut baker,
+            false,
         )?);
         if baker.malformed {
             self.malformed_states.insert(id);

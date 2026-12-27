@@ -4,6 +4,7 @@ mod glb;
 pub mod gpu;
 #[cfg(windows)]
 mod idle;
+pub mod lightmap;
 mod pipeline;
 mod targets;
 pub use pipeline::Phase;

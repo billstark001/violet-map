@@ -62,7 +62,6 @@ fn body(image: texture_2d<f32>, direction:vec3<f32>, ray:vec3<f32>, size:f32) ->
     let edge = (1.-vertical)*smoothstep(-0.12,0.24,dir.y)*sunset;
     var rgb=mix(sky.horizon.rgb,sky.top.rgb,vertical);
     rgb=mix(rgb,vec3(1.,0.48,0.16),clamp(glow*0.75+edge*0.38,0.,0.78));
-    rgb=mix(rgb,vec3(0.012,0.016,0.035),night*0.86);
     rgb+=body(sun_image,sun,dir,180.)*saturate(day*1.2);
     rgb+=body(moon_image,-sun,dir,120.)*(night*0.8);
     return vec4(rgb,1.);

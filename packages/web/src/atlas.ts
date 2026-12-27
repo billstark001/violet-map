@@ -1,4 +1,6 @@
 import { type AtlasIndex, type TextureAlphaMap } from '@violet-map/core/assets';
+import type { TextureAverages } from '@violet-map/core/contracts';
+import { ResourceError } from '@violet-map/core/resources';
 import { fetchTexture, fetchTextureAtlas } from './api';
 import { loadBrowserImage } from './browserImage';
 import { resourceDownloader } from './resources/download';
@@ -6,7 +8,7 @@ import { resourceDownloader } from './resources/download';
 export interface BuiltAtlas {
   canvas: HTMLCanvasElement;
   index: AtlasIndex;
-  avgColors: Record<string, [number, number, number]>;
+  avgColors: TextureAverages;
   hasAlpha: TextureAlphaMap;
   animations: TextureAnimationData;
 }
@@ -70,6 +72,8 @@ export async function loadTextureImage(id: string, signal?: AbortSignal): Promis
 export async function buildAtlas(ids: string[], signal?: AbortSignal): Promise<BuiltAtlas> {
   const manifest = await fetchTextureAtlas(ids, signal);
   const image = await resourceImage(manifest.image, signal);
+  if (image.naturalWidth !== manifest.width || image.naturalHeight !== manifest.height)
+    throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'atlas image dimensions differ from the manifest');
   const canvas = document.createElement('canvas');
   canvas.width = manifest.width;
   canvas.height = manifest.height;

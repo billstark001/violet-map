@@ -3,7 +3,6 @@
 use crate::model::Quad;
 
 const EPS: f32 = 1e-4;
-pub(super) const SHADE: [f32; 6] = [0.5, 1.0, 0.8, 0.8, 0.6, 0.6];
 pub(super) const AXES: [[usize; 3]; 6] = [
     [1, 0, 2],
     [1, 0, 2],
@@ -99,6 +98,9 @@ mod tests {
             cull: Some(d),
             texture: 0,
             tint: -1,
+            color: [255; 3],
+            shade_direction: None,
+            light_emission: 0,
             shade: true,
             ao: true,
         }

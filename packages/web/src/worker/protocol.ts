@@ -2,13 +2,14 @@ import type { MeshBuffers, SectionMesh } from '@violet-renderer/data/mesh';
 import type { LodStep } from '../view/terrain';
 import type { AssetBundle, AtlasIndex, BlockInfoMap, TextureAlphaMap } from '@violet-map/core/assets';
 import type { BiomeMap, DimensionDef } from '@violet-map/core/domain';
+import type { TextureAverages } from '@violet-map/core/contracts';
 
 interface MeshAssets {
   bundle: AssetBundle;
   blockInfo: BlockInfoMap;
   biomes: BiomeMap;
   atlasIndex: AtlasIndex;
-  avgColors: Record<string, [number, number, number]>;
+  avgColors: TextureAverages;
   textureHasAlpha: TextureAlphaMap;
   textureAnimationIds: Record<string, number>;
 }
@@ -38,7 +39,9 @@ export type WorkerRequest =
       contentDigest: string;
       cx: number;
       cz: number;
-      dimension: DimensionDef;
+      dimension: Pick<DimensionDef, 'hasSkyLight' | 'cardinalLight'>;
+      /** All workers store the column, only one returns the camera grid and water runs. */
+      includeClimate?: boolean;
       chunk: ArrayBuffer;
       entities?: ArrayBuffer;
     }
@@ -61,12 +64,21 @@ export interface WorkerMeshProfile {
   missingInput?: boolean;
 }
 
+/** YZX order in four-block cells. A single biome needs no sample string. */
+export interface Climate {
+  minY: number;
+  samples: string;
+  water: string;
+  palette: string[];
+}
+
 export type WorkerResponse =
   | {
       type: 'chunkReady';
       key: string;
       contentDigest: string;
       biome: string;
+      climate?: Climate;
       surfaceY: number;
       profile?: WorkerChunkProfile;
     }

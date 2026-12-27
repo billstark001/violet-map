@@ -124,7 +124,12 @@ impl Viewer {
             .map_err(error)?;
         let stats = self
             .gpu
-            .present(&matrices, [ambient, sky, tick as f32, 0.], Cull::Frustum)
+            .present(
+                &matrices,
+                violet_gpu::lightmap::Lighting::fixed(self.scene.cardinal, Some(ambient), sky),
+                tick,
+                Cull::Frustum,
+            )
             .map_err(error)?;
         Ok(
             json!({"triangles":stats.triangles,"batches":stats.batches,"blocks":self.blocks,

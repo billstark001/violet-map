@@ -24,7 +24,7 @@ import { getCachedMesh, putCachedMesh, type MeshCacheKeyParts } from '../resourc
 import { hasChunkSource, type ChunkSourceCoverage } from '../resources/chunkCoverage';
 import { resourceClient } from '../resources/client';
 import { type TerrainMesh } from '../view/terrain';
-import { chunkKey, type WorkerInit, type WorkerRequest, type WorkerResponse } from '../worker/protocol';
+import { chunkKey, type Climate, type WorkerInit, type WorkerRequest, type WorkerResponse } from '../worker/protocol';
 import { ChunkScheduler } from '../scheduling/chunkScheduler';
 import {
   type ChunkDemand,
@@ -137,6 +137,7 @@ interface ChunkEntry extends ChunkSchedulerEntry, ChunkDisplayState {
   pendingMeshVersion: number | null;
   dirtyToken: number;
   biome: string;
+  climate?: Climate;
   surfaceY: number;
   contentDigest: string | null;
   resolution?: ResolvedChunk;
@@ -318,7 +319,7 @@ export class ChunkRuntime {
     for (const worker of this.workers) worker.postMessage(msg);
   }
   private sendChunkToWorkers(
-    msg: Omit<Extract<WorkerRequest, { type: 'chunk' }>, 'chunk' | 'entities'>,
+    msg: Omit<Extract<WorkerRequest, { type: 'chunk' }>, 'chunk' | 'entities' | 'includeClimate'>,
     chunk: ArrayBuffer,
     entities?: ArrayBuffer,
   ) {
@@ -327,7 +328,12 @@ export class ChunkRuntime {
       const copy = i === last ? chunk : chunk.slice(0);
       const entityCopy = entities ? (i === last ? entities : entities.slice(0)) : undefined;
       this.workers[i].postMessage(
-        { ...msg, chunk: copy, ...(entityCopy ? { entities: entityCopy } : {}) } satisfies WorkerRequest,
+        {
+          ...msg,
+          chunk: copy,
+          includeClimate: i === 0,
+          ...(entityCopy ? { entities: entityCopy } : {}),
+        } satisfies WorkerRequest,
         entityCopy ? [copy, entityCopy] : [copy],
       );
     }
@@ -381,10 +387,15 @@ export class ChunkRuntime {
 
   // #region Public queries
 
-  biomeAt(cx: number, cz: number): string | null {
-    const e = this.chunks.get(this.key(cx, cz));
-    return e && e.state !== 'absent' && e.state !== 'error' && e.displayed !== 'none' ? e.biome : null;
+  get activeRadiusChunks() {
+    return this.opts.scheduling?.activeRadiusChunks;
   }
+
+  climateAt(cx: number, cz: number): Climate | undefined {
+    const e = this.chunks.get(this.key(cx, cz));
+    return e && e.state !== 'absent' && e.state !== 'error' ? e.climate : undefined;
+  }
+
   setScheduling(scheduling: ChunkSchedulingTuning | undefined) {
     this.opts = { ...this.opts, scheduling };
   }
@@ -603,7 +614,7 @@ export class ChunkRuntime {
       dirty: false,
       dirtyToken: 0,
       meshBytes: 0,
-      biome: 'minecraft:plains',
+      biome: this.opts.dimensionDef.defaultBiome,
       surfaceY: 64,
       contentDigest: null,
     };
@@ -811,7 +822,7 @@ export class ChunkRuntime {
   private dropEntry(key: string, e: ChunkEntry) {
     if (!chunkWorkIdle(e)) throw new Error('cannot apply eviction to a chunk with active work: ' + key);
     this.removeDisplayedMesh(e);
-    if (e.state === 'stored' || e.state === 'decoding') this.broadcast({ type: 'drop', key });
+    this.dropWorkerColumn(e);
     this.chunks.delete(key);
     this.scheduler.notify({ type: 'chunkDropped', key });
   }
@@ -954,14 +965,17 @@ export class ChunkRuntime {
           this.finishMeshJob(version);
           return;
         }
-        if (!hit) {
+        if (!hit?.column) {
           if (kind === 'full') this.fullCacheMisses++;
           else this.lodCacheMisses++;
           job.state = { phase: 'waiting-input' };
           this.flushMeshQueue();
           return;
         }
+        // A neighbor can change while IndexedDB is reading the old key.
+        // Leave the current display intact and let the scheduler retry.
         if (
+          e.dirtyToken === job.dirtyToken &&
           this.scheduler.shouldAcceptMeshResult({
             entry: e,
             kind: kind,
@@ -970,6 +984,9 @@ export class ChunkRuntime {
             now: performance.now(),
           })
         ) {
+          e.surfaceY = hit.column.surfaceY;
+          e.biome = hit.column.biome;
+          e.climate = hit.column.climate;
           if (hit.mode === 'full') {
             this.fullCacheHits++;
             this.applyMesh(e, { mode: 'full', sections: hit.sections }, version, 1);
@@ -1059,20 +1076,40 @@ export class ChunkRuntime {
     return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
   }
 
+  private dropWorkerColumn(e: ChunkEntry) {
+    if (e.state === 'stored' || e.state === 'decoding' || e.workerReadyMask)
+      this.broadcast({ type: 'drop', key: e.key });
+    e.workerReadyMask = 0;
+    e.decodingStartedAt = null;
+  }
+
+  // A replacement or deletion invalidates both camera data and the halo
+  // used by every worker. Ordinary worker eviction keeps the camera data.
+  private discardColumn(e: ChunkEntry) {
+    this.dropWorkerColumn(e);
+    e.estimatedColumnBytes = 0;
+    e.climate = undefined;
+    e.biome = this.opts.dimensionDef.defaultBiome;
+    e.surfaceY = 64;
+    e.announcedContentDigest = undefined;
+  }
+
   private markUnavailable(
     e: ChunkEntry,
     state: Extract<ChunkState, 'absent' | 'error'>,
     clearSource = false,
     removeMesh = true,
   ) {
-    e.state = state;
+    const wasAbsent = e.state === 'absent';
     if (state === 'absent') this.resetIoRetry(e);
     if (clearSource) {
+      this.discardColumn(e);
       e.contentDigest = null;
       e.resolution = undefined;
-    }
+    } else this.dropWorkerColumn(e);
+    e.state = state;
     this.invalidatePendingMeshes(e);
-    if (state === 'absent') this.markNeighborsDirty(e);
+    if (state === 'absent' && !wasAbsent) this.markNeighborsDirty(e);
     if (removeMesh) this.removeDisplayedMesh(e);
   }
 
@@ -1103,19 +1140,19 @@ export class ChunkRuntime {
     debugLog('chunk-runtime', 'io-retry', { key: e.key, attempt: e.retryAttempts, error: e.lastError });
   }
 
-  private resetAfterSourceChange(e: ChunkEntry) {
+  private resetAfterSourceChange(e: ChunkEntry, digest: string) {
     this.removeDisplayedMesh(e);
-    this.broadcast({ type: 'drop', key: e.key });
+    this.discardColumn(e);
     this.invalidatePendingMeshes(e);
     this.markNeighborsDirty(e);
+    e.announcedContentDigest = digest;
     e.displayedVersion = -1;
     e.dirty = false;
   }
 
   private releaseWorkerData(e: ChunkEntry): boolean {
     if (!workerDataReleasable(e, performance.now())) return false;
-    this.broadcast({ type: 'drop', key: e.key });
-    e.workerReadyMask = 0;
+    this.dropWorkerColumn(e);
     e.state = 'hashed';
     return true;
   }
@@ -1178,7 +1215,7 @@ export class ChunkRuntime {
         // The new source revision supersedes the old body request as well as
         // its geometry. Its late reply must not regain ownership of this entry.
         entry.ioRequest = undefined;
-        this.resetAfterSourceChange(entry);
+        this.resetAfterSourceChange(entry, row.contentDigest);
         this.resetIoRetry(entry);
         entry.contentDigest = row.contentDigest ?? null;
         entry.state = 'hashed';
@@ -1200,7 +1237,7 @@ export class ChunkRuntime {
     const oldContentHash = e.contentDigest;
     const newContentHash = payload.contentDigest ?? null;
     if (oldContentHash && newContentHash && oldContentHash !== newContentHash) {
-      this.resetAfterSourceChange(e);
+      this.resetAfterSourceChange(e, newContentHash);
     } else if (!oldContentHash && newContentHash) {
       // A mesh cache hit can satisfy this neighbor without any chunkReady.
       // Repair only geometry built while its digest was still unknown.
@@ -1275,7 +1312,7 @@ export class ChunkRuntime {
     }
     const oldContentHash = e.contentDigest;
     if (oldContentHash && oldContentHash !== contentHash) {
-      this.resetAfterSourceChange(e);
+      this.resetAfterSourceChange(e, contentHash);
     }
     e.contentDigest = payload.contentDigest ?? null;
     // IO may finish while a failed pool is backing off. No Worker can
@@ -1297,7 +1334,17 @@ export class ChunkRuntime {
     if (payload.entities) this.chunkBytesDecoded += payload.entities.byteLength;
     try {
       this.sendChunkToWorkers(
-        { type: 'chunk', key, contentDigest: contentHash, cx: e.cx, cz: e.cz, dimension: this.opts.dimensionDef },
+        {
+          type: 'chunk',
+          key,
+          contentDigest: contentHash,
+          cx: e.cx,
+          cz: e.cz,
+          dimension: {
+            hasSkyLight: this.opts.dimensionDef.hasSkyLight,
+            cardinalLight: this.opts.dimensionDef.cardinalLight,
+          },
+        },
         chunk,
         entities,
       );
@@ -1416,6 +1463,7 @@ export class ChunkRuntime {
         e.workerReadyMask |= 1 << workerIndex;
         e.estimatedColumnBytes = Math.max(e.estimatedColumnBytes, msg.profile?.estimatedColumnBytes ?? 0);
         e.biome = msg.biome;
+        if (msg.climate) e.climate = msg.climate;
         e.surfaceY = msg.surfaceY;
         this.terrain.updateSurface(e.key, e.surfaceY);
         if (e.workerReadyMask !== this.allWorkersMask()) break;
@@ -1466,8 +1514,15 @@ export class ChunkRuntime {
           version: msg.version,
           now: performance.now(),
         });
-        if (cacheParts)
-          void putCachedMesh({ ...cacheParts, step: 1 }, { mode: 'full', sections: msg.sections }).catch(() => {});
+        if (cacheParts && e.climate)
+          void putCachedMesh(
+            { ...cacheParts, step: 1 },
+            {
+              mode: 'full',
+              sections: msg.sections,
+              column: { surfaceY: e.surfaceY, biome: e.biome, climate: e.climate },
+            },
+          ).catch(() => {});
         if (!shouldDisplay) {
           this.rescheduleStoredIfFresh(e);
           this.reportStats();
@@ -1504,7 +1559,11 @@ export class ChunkRuntime {
           version: msg.version,
           now: performance.now(),
         });
-        if (cacheParts) void putCachedMesh({ ...cacheParts, step }, { mode: 'lod', mesh: msg.mesh }).catch(() => {});
+        if (cacheParts && e.climate)
+          void putCachedMesh(
+            { ...cacheParts, step },
+            { mode: 'lod', mesh: msg.mesh, column: { surfaceY: e.surfaceY, biome: e.biome, climate: e.climate } },
+          ).catch(() => {});
         if (!shouldDisplay) {
           this.rescheduleStoredIfFresh(e);
           this.reportStats();

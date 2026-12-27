@@ -1,11 +1,18 @@
 //! Resolve the seed-zero upward model face and texture average once per
 //! state. At mesh time only the biome-dependent multiplier remains.
 use super::shape::{self, Shape, local};
-use crate::scene::{Scene, State};
+use crate::{
+    scene::{Layer, Scene, State},
+    top_map::Approach,
+};
 use serde_json::Value;
 use std::collections::HashMap;
 
 type Rgb = [f64; 3];
+type Rgba = [f64; 4];
+fn rgb([r, g, b, _]: Rgba) -> Rgb {
+    [r, g, b]
+}
 const WHITE: Rgb = [1.; 3];
 
 #[derive(Clone, Copy)]
@@ -15,7 +22,6 @@ enum Tint {
     Fluid,
     Grass,
     Foliage,
-    Water,
 }
 
 #[derive(Clone, Copy)]
@@ -33,7 +39,6 @@ impl Paint {
             Tint::Fluid => scene.fluid_tint(scene.states[id].fluid.as_ref().unwrap(), p),
             Tint::Grass => scene.grass_tint(p),
             Tint::Foliage => scene.foliage_tint(p),
-            Tint::Water => scene.water_tint(p),
         };
         // Restore normalized byte colors to JS precision before averaging.
         multiply(
@@ -76,20 +81,57 @@ fn hash_tint(info: &Value) -> Rgb {
 struct Metadata {
     explicit_tint: bool,
     hash: Rgb,
-    fluid: Option<String>,
 }
 
 struct Profile {
     lod: Paint,
     surface: Paint,
-    alpha: Option<f64>,
+    alpha: [Option<f64>; 2],
     air: bool,
+    blend: Option<Box<Blend>>,
+}
+
+/// Only hosts that contribute geometry share a face with a liquid. The
+/// weights are normalized so Top Map can composite this cell once over the
+/// remaining column and LOD can use the same estimate on an opaque face.
+struct Blend {
+    liquid: Paint,
+    weights: [f64; 6],
+}
+
+pub(super) struct Colors<'a> {
+    model: Rgb,
+    liquid: Option<(Rgb, &'a [f64; 6])>,
+}
+
+impl Colors<'_> {
+    pub(super) fn face(&self, dir: usize) -> Rgb {
+        if let Some((water, weights)) = self.liquid {
+            let w = weights[dir];
+            std::array::from_fn(|i| self.model[i] * (1. - w) + water[i] * w)
+        } else {
+            self.model
+        }
+    }
+}
+
+impl Profile {
+    fn resolve(&self, paint: Paint, scene: &Scene, state: usize, p: [i32; 3]) -> Colors<'_> {
+        Colors {
+            model: paint.resolve(scene, state, p),
+            liquid: self
+                .blend
+                .as_deref()
+                .map(|blend| (blend.liquid.resolve(scene, state, p), &blend.weights)),
+        }
+    }
 }
 
 /// One palette per stream. State indices are stable and only appended.
 pub struct Palette {
-    averages: HashMap<String, Rgb>,
-    sprites: Vec<Option<Rgb>>,
+    averages: HashMap<String, Rgba>,
+    sprites: Vec<Option<Rgba>>,
+    fluids: HashMap<Box<str>, u32>,
     missing: Option<u32>,
     metadata: HashMap<String, Metadata>,
     profiles: Vec<Profile>,
@@ -101,10 +143,13 @@ impl Palette {
         let colors = init["avgColors"].as_object();
         let mut averages = HashMap::new();
         for (name, value) in colors.into_iter().flatten() {
-            if let (Some(r), Some(g), Some(b)) =
-                (value[0].as_f64(), value[1].as_f64(), value[2].as_f64())
-            {
-                averages.insert(name.clone(), [r, g, b]);
+            if let (Some(r), Some(g), Some(b), Some(a)) = (
+                value[0].as_f64(),
+                value[1].as_f64(),
+                value[2].as_f64(),
+                value[3].as_f64(),
+            ) {
+                averages.insert(name.clone(), [r, g, b, a.clamp(0., 1.)]);
             }
         }
         let atlas = init["atlasIndex"]
@@ -132,13 +177,13 @@ impl Palette {
                 Metadata {
                     hash: multiply(hash_color(fluid.unwrap_or(name)), tint),
                     explicit_tint: info["tint"].as_str().is_some_and(|t| t != "none"),
-                    fluid: fluid.map(str::to_owned),
                 },
             );
         }
         Self {
             averages,
             sprites,
+            fluids: HashMap::new(),
             missing,
             metadata,
             profiles: Vec::new(),
@@ -149,19 +194,80 @@ impl Palette {
     /// Call after preparing a new stream neighborhood and before top-map sampling.
     pub fn prepare(&mut self, scene: &Scene) {
         for state in scene.states.iter().skip(self.profiles.len()) {
-            self.shapes.push(Shape::of(state));
-            let (lod, surface) = self.colors(state);
-            self.profiles.push(Profile {
-                lod,
-                surface,
-                alpha: crate::top_map::overlay_alpha(state),
-                air: shape::air(&state.name),
+            let kind = state.fluid.as_ref().map(|f| {
+                let next = self.fluids.len() as u32;
+                *self.fluids.entry(f.kind.clone()).or_insert(next)
             });
+            self.shapes.push(Shape::of(state, kind));
+            self.profiles.push(self.profile(state));
         }
     }
 
-    fn average(&self, texture: u32) -> Option<Rgb> {
+    fn average(&self, texture: u32) -> Option<Rgba> {
         self.sprites.get(texture as usize).copied().flatten()
+    }
+
+    fn profile(&self, state: &State) -> Profile {
+        let mut alpha = [None; 2];
+        let mut blend = None;
+        if let Some(liquid) = &state.fluid {
+            let rgba = self.average(liquid.texture).unwrap_or([1.; 4]);
+            let paint = Paint(rgb(rgba), Tint::Fluid);
+            let opacity = if liquid.layer == Layer::Translucent {
+                rgba[3]
+            } else {
+                1.
+            };
+            let areas = state.fluid_projection(f64::from(liquid.amount) / 9.);
+            if areas.iter().all(|&(host, _)| host == 0.) {
+                return Profile {
+                    lod: paint,
+                    surface: paint,
+                    alpha: [(opacity < 1.).then_some(opacity); 2],
+                    air: opacity == 0.,
+                    blend: None,
+                };
+            }
+            let weights = std::array::from_fn(|dir| {
+                let (host, front) = areas[dir];
+                let combined = host + (1. - host) * opacity;
+                if dir < 2 && combined < 1. {
+                    alpha[dir] = Some(combined);
+                }
+                if combined == 0. {
+                    0.
+                } else {
+                    opacity * (1. - front) / combined
+                }
+            });
+            blend = Some(Box::new(Blend {
+                liquid: paint,
+                weights,
+            }));
+        } else if (state.layer == Layer::Translucent || state.cull_same)
+            && let Some(model) = state.variants.first()
+        {
+            for (face, opacity) in alpha.iter_mut().enumerate() {
+                if let Some(q) = model
+                    .quads
+                    .iter()
+                    .find(|q| q.face == face)
+                    .or_else(|| model.quads.first())
+                    && let Some([_, _, _, a]) = self.average(q.texture)
+                    && a < 1.
+                {
+                    *opacity = Some(a);
+                }
+            }
+        }
+        let (lod, surface) = self.model_colors(state);
+        Profile {
+            lod,
+            surface,
+            alpha,
+            air: shape::air(&state.name),
+            blend,
+        }
     }
 
     fn fallback_texture(&self, name: &str) -> Option<Rgb> {
@@ -180,7 +286,12 @@ impl Palette {
             "minecraft:fern" => &["fern"],
             _ => &[],
         };
-        let lookup = |s: &str| self.averages.get(&format!("minecraft:block/{s}")).copied();
+        let lookup = |s: &str| {
+            self.averages
+                .get(&format!("minecraft:block/{s}"))
+                .copied()
+                .map(rgb)
+        };
         let local = local(name);
         candidates
             .iter()
@@ -190,28 +301,12 @@ impl Palette {
             .or_else(|| lookup(local))
     }
 
-    fn colors(&self, state: &State) -> (Paint, Paint) {
+    fn model_colors(&self, state: &State) -> (Paint, Paint) {
         let meta = self.metadata.get(&state.name);
         let hash = Paint(
             meta.map_or_else(|| hash_color(&state.name), |m| m.hash),
             Tint::None,
         );
-        if let Some(fluid) = &state.fluid {
-            let avg = meta
-                .and_then(|m| m.fluid.as_ref())
-                .and_then(|key| self.averages.get(key).copied())
-                .or_else(|| self.average(fluid.texture))
-                .unwrap_or(WHITE);
-            let paint = Paint(avg, Tint::Fluid);
-            return (
-                paint,
-                if self.averages.is_empty() {
-                    hash
-                } else {
-                    paint
-                },
-            );
-        }
         // ModelBaker.getQuads(state, 0) selects the first weighted variant.
         let quads = state
             .variants
@@ -220,7 +315,10 @@ impl Palette {
         let up = quads.iter().find(|q| q.face == 1).or_else(|| quads.first());
         let model = up.and_then(|q| {
             Some(Paint(
-                self.average(q.texture)?,
+                multiply(
+                    rgb(self.average(q.texture)?),
+                    q.color.map(|v| f64::from(v) / 255.),
+                ),
                 if q.tint >= 0 { Tint::State } else { Tint::None },
             ))
         });
@@ -262,11 +360,6 @@ impl Palette {
         } else if let Some(avg) = fallback {
             let tint = if state.tinted {
                 Tint::State
-            } else if local.contains("water")
-                || local.contains("seagrass")
-                || local.contains("kelp")
-            {
-                Tint::Water
             } else if local.contains("leaves") || local.contains("vine") {
                 Tint::Foliage
             } else if local.contains("grass") || local.contains("fern") {
@@ -275,18 +368,15 @@ impl Palette {
                 Tint::None
             };
             Paint(avg, tint)
-        } else if local.contains("water") {
-            Paint(WHITE, Tint::Water)
-        } else if local.contains("lava") {
-            Paint([1., 0.34, 0.05], Tint::None)
         } else {
             hash
         };
         (lod, surface)
     }
 
-    pub(super) fn color(&self, scene: &Scene, state: usize, p: [i32; 3]) -> Rgb {
-        self.profiles[state].lod.resolve(scene, state, p)
+    pub(super) fn colors(&self, scene: &Scene, state: usize, p: [i32; 3]) -> Colors<'_> {
+        let profile = &self.profiles[state];
+        profile.resolve(profile.lod, scene, state, p)
     }
 
     pub(crate) fn surface(
@@ -294,8 +384,15 @@ impl Palette {
         scene: &Scene,
         state: usize,
         p: [i32; 3],
+        approach: Approach,
     ) -> Option<(Rgb, Option<f64>)> {
         let profile = &self.profiles[state];
-        (!profile.air).then(|| (profile.surface.resolve(scene, state, p), profile.alpha))
+        let dir = usize::from(approach == Approach::Top);
+        (!profile.air).then(|| {
+            (
+                profile.resolve(profile.surface, scene, state, p).face(dir),
+                profile.alpha[dir],
+            )
+        })
     }
 }

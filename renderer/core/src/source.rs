@@ -166,7 +166,7 @@ impl Input {
         if let Some(path) = &self.plan {
             overlay(&mut doc, &mut bytes, origin, size, crate::plan::read(path)?)?;
         }
-        for field in ["camera", "patch", "brush"] {
+        for field in ["camera", "patch", "brush", "cardinalLight"] {
             if let Some(v) = region.get(field) {
                 doc[field] = v.clone();
             }

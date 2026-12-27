@@ -438,6 +438,7 @@ test('reloaded identical columns do not invalidate neighbors, and stale worker r
     dirty: false,
     dirtyToken: 0,
   };
+  const requested: boolean[] = [];
   const manager = Object.assign(Object.create(ChunkRuntime.prototype), {
     metrics: new LoadingMetrics(),
     opts: { world: 'world', dimension: 'minecraft:overworld' },
@@ -445,19 +446,32 @@ test('reloaded identical columns do not invalidate neighbors, and stale worker r
       [center.key, center],
       [neighbor.key, neighbor],
     ]),
-    workers: [{}, {}],
+    workers: [0, 1].map(() => ({
+      postMessage: (message: { includeClimate: boolean }) => requested.push(message.includeClimate),
+    })),
     terrain: { updateSurface() {} },
     scheduler: { notify() {} },
     flushMeshQueue() {},
     reportStats() {},
   });
+  manager.sendChunkToWorkers({ type: 'chunk', key: center.key }, new ArrayBuffer(1));
+  assert.deepEqual(requested, [true, false]);
+  const climate = { minY: 0, samples: '', water: '', palette: ['minecraft:plains'] };
   const ready = (contentDigest: string, index: number) =>
     manager.handleMessage(
-      { type: 'chunkReady', key: center.key, contentDigest, surfaceY: 64, biome: 'minecraft:plains' },
+      {
+        type: 'chunkReady',
+        key: center.key,
+        contentDigest,
+        surfaceY: 64,
+        biome: 'minecraft:plains',
+        climate: requested[index] ? climate : undefined,
+      },
       index,
     );
   ready('same', 0);
   ready('same', 1);
+  assert.equal(manager.climateAt(0, 0), climate, 'a later worker acknowledgement must preserve the camera grid');
   assert.equal(neighbor.dirtyToken, 1);
   center.state = 'decoding';
   center.workerReadyMask = 0;
@@ -511,6 +525,66 @@ test('active neighborhood pins prevent eviction and settle exactly once', async 
   assert.equal(drops.length, 1);
 });
 
+test('a replaced or deleted column retires its climate and all worker copies before neighbor repairs', () => {
+  for (const missing of [false, true]) {
+    const drops: string[] = [];
+    const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+      metrics: new LoadingMetrics(),
+      opts: {
+        world: 'world',
+        dimension: 'minecraft:overworld',
+        renderRoot: 'root',
+        dimensionDef: { defaultBiome: 'minecraft:plains' },
+      },
+      chunks: new Map(),
+      workers: [0, 1].map(() => ({
+        postMessage(message: { type: string; key: string }) {
+          assert.equal(message.type, 'drop');
+          drops.push(message.key);
+        },
+      })),
+      terrain: { remove() {}, updateSurface() {} },
+      scheduler: { notify() {} },
+      flushMeshQueue() {},
+      reportStats() {},
+    });
+    const center = runtime.ensureEntry(0, 0);
+    const neighbor = runtime.ensureEntry(-1, 1);
+    neighbor.displayed = 'full';
+    const climate = { minY: 0, samples: '', water: String.fromCharCode(32, 8 * 4096, 33), palette: ['ocean'] };
+    Object.assign(center, {
+      state: missing ? 'stored' : 'hashed',
+      contentDigest: 'old',
+      workerReadyMask: missing ? 3 : 0,
+      estimatedColumnBytes: 4000,
+      biome: 'ocean',
+      surfaceY: 120,
+      climate,
+    });
+    assert.equal(runtime.climateAt(0, 0), climate);
+    if (missing) {
+      runtime.markUnavailable(center, 'absent', true);
+      assert.deepEqual(drops, [center.key, center.key], 'absent neighbors must be absent from every worker snapshot');
+      runtime.markUnavailable(center, 'absent', true);
+    } else {
+      runtime.handleFetchedResolution({ head: { renderRoot: 'root' }, cx: 0, cz: 0, contentDigest: 'new' });
+      assert.equal(center.state, 'hashed');
+    }
+    assert.equal(runtime.climateAt(0, 0), undefined);
+    assert.equal(center.climate, undefined);
+    assert.equal(center.biome, 'minecraft:plains');
+    assert.equal(center.surfaceY, 64);
+    assert.equal(center.workerReadyMask, 0);
+    assert.equal(center.estimatedColumnBytes, 0);
+    if (!missing) {
+      center.state = 'decoding';
+      for (const index of [1, 0])
+        runtime.handleMessage({ type: 'chunkReady', key: center.key, contentDigest: 'new', surfaceY: 90 }, index);
+    }
+    assert.equal(neighbor.dirtyToken, 1, 'one source change only needs one neighbor repair');
+  }
+});
+
 test('a known neighborhood hits cached geometry before restoring any worker columns', async () => {
   await import('fake-indexeddb/auto');
   const { putCachedMesh, clearMeshCache, setMeshCacheEnabled } = await import('../src/resources/meshCache.js');
@@ -536,13 +610,20 @@ test('a known neighborhood hits cached geometry before restoring any worker colu
   const manager = Object.assign(Object.create(ChunkRuntime.prototype), {
     metrics: new LoadingMetrics(),
     chunks: new Map(entries.map((e) => [e.key, e])),
-    opts: { sourceScope: 'scope', world: 'world', dimension: 'minecraft:overworld', renderRoot: 'r' },
+    opts: {
+      sourceScope: 'scope',
+      world: 'world',
+      dimension: 'minecraft:overworld',
+      dimensionDef: { defaultBiome: 'minecraft:plains' },
+      renderRoot: 'r',
+    },
     workers: [{}],
     meshJobs: new Map(),
     versionCounter: 0,
     fullCacheHits: 0,
     disposed: false,
-    scheduler: { shouldAcceptMeshResult: () => true },
+    scheduler: { shouldAcceptMeshResult: () => true, notify() {} },
+    terrain: { remove() {} },
     flushMeshQueue() {},
     ensureNeighborhoodWorkerData() {
       throw Error('cached geometry must not require resident NBT');
@@ -553,12 +634,26 @@ test('a known neighborhood hits cached geometry before restoring any worker colu
   });
   const cache = manager.neighborhoodCacheParts(center);
   assert.equal(cache.stable, true, 'digests stay known when columns are evicted');
-  await putCachedMesh({ ...cache.parts, step: 1 }, { mode: 'full', sections: [] });
+  const climate = { minY: 0, samples: '', water: '', palette: ['minecraft:crimson_forest'] };
+  await putCachedMesh(
+    { ...cache.parts, step: 1 },
+    { mode: 'full', sections: [], column: { climate, biome: 'minecraft:plains', surfaceY: 128 } },
+  );
   assert.equal(manager.requestMesh(center, 'full', 1), true);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(displays, 1);
+  assert.deepEqual(manager.climateAt(center.cx, center.cz), climate);
+  assert.equal(center.surfaceY, 128);
   assert.equal(manager.meshJobs.size, 0);
   assert.equal(manager.workerExecution().activeTasks, 0);
+  // Change a diagonal after the lookup begins, before the cached promise settles.
+  assert.ok(manager.requestMesh(center, 'full', 1));
+  manager.markUnavailable(entries[0], 'absent', true);
+  await nextTurn();
+  assert.equal(displays, 1, 'stale cached geometry must not replace a visible mesh');
+  assert.equal(center.dirty, true);
+  assert.equal(center.pendingFull, false);
+  assert.notEqual(manager.neighborhoodCacheParts(center).parts.contentKey, cache.parts.contentKey);
   await clearMeshCache();
 });
 
@@ -571,7 +666,13 @@ test('late neighbor digests repair provisional full and LOD boundaries even with
   for (const kind of ['full', 'lod'] as const) {
     const step = kind === 'full' ? 1 : 2;
     const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
-      opts: { world: 'world', dimension: 'minecraft:overworld', renderRoot: 'r', sourceScope: kind },
+      opts: {
+        world: 'world',
+        dimension: 'minecraft:overworld',
+        renderRoot: 'r',
+        sourceScope: kind,
+        dimensionDef: { defaultBiome: 'minecraft:plains' },
+      },
       chunks: new Map(),
       meshJobs: new Map(),
       metrics: new LoadingMetrics(),
@@ -619,13 +720,20 @@ test('late neighbor digests repair provisional full and LOD boundaries even with
     assert.equal(center.dirtyToken, 1, 'duplicate metadata must not repeat the repair');
     const complete = runtime.neighborhoodCacheParts(center);
     assert.equal(complete.stable, true);
+    const column = {
+      surfaceY: 90,
+      biome: 'minecraft:plains',
+      climate: { minY: 0, palette: ['minecraft:plains'], samples: '', water: '' },
+    };
     await putCachedMesh(
       { ...complete.parts, step },
-      kind === 'full' ? { mode: kind, sections: [] } : { mode: kind, mesh: null },
+      kind === 'full' ? { mode: kind, sections: [], column } : { mode: kind, mesh: null, column },
     );
     runtime.requestMesh(center, kind, step);
     await nextTurn();
     assert.equal(center.dirty, false);
+    assert.equal(center.surfaceY, 90);
+    assert.deepEqual(runtime.climateAt(0, 0), column.climate);
     assert.equal(center.displayedUnknownMask, 0);
     assert.equal(runtime.activity.meshRequests, 1, 'the repaired mesh was cached and required no Worker input');
     assert.equal(runtime.activity.meshApplications, 2);
@@ -838,6 +946,7 @@ test('display residency is observed from geometry even during transport failure 
   const empty = { key: 'empty', state: 'stored', displayed: 'full', meshBytes: 0 };
   const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
     chunks: new Map([full, lod, empty].map((entry) => [entry.key, entry])),
+    workers: [],
     terrain: { hasVisibleMesh: (key: string) => key === full.key },
   });
   runtime.markUnavailable(full, 'error', false, false);

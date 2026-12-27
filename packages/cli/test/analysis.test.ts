@@ -47,7 +47,12 @@ function chunk(): Buffer {
 }
 
 test('analysis returns an entire column with model colors, stored light and rebaked light', () => {
-  assert.deepEqual(averageTexture(Uint8Array.of(0, 4, 8, 31, 32, 64, 128, 32)), [32 / 255, 64 / 255, 128 / 255]);
+  assert.deepEqual(averageTexture(Uint8Array.of(0, 4, 8, 31, 32, 64, 128, 32)), [
+    32 / 255,
+    64 / 255,
+    128 / 255,
+    31.5 / 255,
+  ]);
   assert.equal(averageTexture(Uint8Array.of(0, 0, 0, 0)), null);
   const analysis = createAnalysis({
     blockInfo: info,
@@ -60,7 +65,7 @@ test('analysis returns an entire column with model colors, stored light and reba
         },
       },
     },
-    avgColors: { 'test:block/surface': [1, 0.5, 0] },
+    avgColors: { 'test:block/surface': [1, 0.5, 0, 1] },
   });
   try {
     const data = chunk();

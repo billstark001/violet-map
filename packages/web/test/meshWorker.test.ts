@@ -65,7 +65,7 @@ function chunkNbt(blockEntityY?: number): ArrayBuffer {
 }
 
 test('worker reports meshing failures and renders objects outside stored sections', async () => {
-  const messages: Array<{ type: string; version?: number; kind?: string }> = [];
+  const messages: Array<{ type: string; version?: number; kind?: string; climate?: unknown }> = [];
   const previousSelf = globalThis.self;
   const worker = Object.assign(Object.create(globalThis), {
     postMessage: (message: { type: string }) => {
@@ -100,8 +100,16 @@ test('worker reports meshing failures and renders objects outside stored section
       foliageColormap: null,
     });
     const key = 'test|minecraft:overworld|0,0';
-    send({ type: 'chunk', key, cx: 0, cz: 0, dimension: { hasSkyLight: false }, chunk: chunkNbt() });
-    assert.ok(messages.some((message) => message.type === 'chunkReady'));
+    send({
+      type: 'chunk',
+      key,
+      cx: 0,
+      cz: 0,
+      dimension: { hasSkyLight: false },
+      includeClimate: true,
+      chunk: chunkNbt(),
+    });
+    assert.ok(messages.some((message) => message.type === 'chunkReady' && message.climate));
     send({ type: 'mesh', key, version: 7 });
     send({ type: 'lod', key, step: 2, version: 8 });
     assert.ok(
@@ -136,7 +144,17 @@ test('worker reports meshing failures and renders objects outside stored section
       grassColormap: null,
       foliageColormap: null,
     });
-    send({ type: 'chunk', key, cx: 0, cz: 0, dimension: { hasSkyLight: false }, chunk: chunkNbt(32) });
+    send({
+      type: 'chunk',
+      key,
+      cx: 0,
+      cz: 0,
+      dimension: { hasSkyLight: false },
+      includeClimate: false,
+      chunk: chunkNbt(32),
+    });
+    assert.equal(messages.at(-1)?.type, 'chunkReady');
+    assert.equal(messages.at(-1)?.climate, undefined);
     send({ type: 'mesh', key, version: 9 });
     const mesh = messages.find((message) => message.type === 'meshResult' && message.version === 9) as
       | { sections: { sy: number; layers: Record<string, unknown> }[] }

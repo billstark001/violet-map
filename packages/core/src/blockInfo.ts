@@ -32,13 +32,17 @@ export function createBlockInfoMap(blocks: readonly BlockDefinition[]): BlockInf
 /** Apply ordered exact/glob patches in place. `*` is the only wildcard; new exact
  * IDs receive nonoccluding defaults. Later patches win for overlapping fields. */
 export function applyBlockInfoOverrides(map: BlockInfoMap, overrides: Record<string, Partial<BlockInfo>>): void {
+  let ids: string[] | undefined;
   for (const [pattern, patch] of Object.entries(overrides)) {
     if (pattern.includes('*')) {
       const expression = new RegExp(`^${pattern.replace(REGEXP_META, '\\$&').replace(/\*/g, '.*')}$`);
-      for (const key of Object.keys(map)) if (expression.test(key)) Object.assign(map[key], patch);
+      ids ??= Object.keys(map);
+      for (const key of ids) if (expression.test(key)) Object.assign(map[key], patch);
     } else {
       // Treat dictionary keys as data even for names such as __proto__.
-      const previous = Object.hasOwn(map, pattern) ? map[pattern] : DEFAULT_OVERRIDE_INFO;
+      const exists = Object.hasOwn(map, pattern);
+      if (!exists) ids?.push(pattern);
+      const previous = exists ? map[pattern] : DEFAULT_OVERRIDE_INFO;
       Object.defineProperty(map, pattern, {
         value: { ...previous, ...patch },
         writable: true,

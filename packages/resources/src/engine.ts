@@ -6,7 +6,6 @@ import { ResourcePublisher } from './publisher.js';
 import { mapWithConcurrency } from '@violet-map/core/async';
 import { isWorldName } from '@violet-map/core/domain';
 import type {
-  AtlasDocument,
   ChunkCoverage,
   PublishedCoverage,
   TextureAtlasManifest,
@@ -17,6 +16,7 @@ import type {
 import type { OverlayManifest } from '@violet-map/core/overlays';
 import {
   canonicalJson,
+  parseAtlasDocument,
   parseResourceSelector,
   ResourceError,
   type ArtifactRef,
@@ -619,6 +619,8 @@ export class ResourceEngine {
     }
     const result = (await this.resolve(view.viewId, [{ kind: 'atlas', textureSetId }])).resources[0];
     if (!('manifest' in result)) throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'atlas unavailable');
+    if (result.manifest.artifact.format !== 'atlas-manifest-v2' || result.image.artifact.format !== 'png')
+      throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'invalid atlas resource');
     const bytes =
       view.mode === 'server'
         ? this.repo().open(result.manifest.artifact)
@@ -627,7 +629,7 @@ export class ResourceEngine {
             this.target!.key(result.manifest.artifact),
           );
     if (!bytes) throw new ResourceError('RESOURCE_BACKEND_UNAVAILABLE', 'atlas manifest is missing');
-    const atlasData = JSON.parse(new TextDecoder().decode(bytes)) as AtlasDocument;
+    const atlasData = parseAtlasDocument(bytes, result.image.artifact);
     if (ids.some((id) => !Object.hasOwn(atlasData.index, id)))
       throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'texture set is not in the current render root');
     return {

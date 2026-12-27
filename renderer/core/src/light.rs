@@ -121,11 +121,11 @@ impl Scene {
         let mut filter = Vec::with_capacity(count);
         let mut levels = vec![0u8; count];
         let mut queue = Vec::with_capacity(count);
-        for i in 0..count {
+        for (i, level) in levels.iter_mut().enumerate() {
             let state = &self.states[self.cells[offset(i)].state as usize];
             filter.push(state.filter);
             if block && state.emit != 0 {
-                levels[i] = state.emit;
+                *level = state.emit;
                 queue.push(i);
             }
         }
@@ -200,6 +200,13 @@ mod tests {
                     z + (i / sx % sz) as i32,
                 ];
                 scene.affected(p, false, &mut expected);
+                if scene.states[before[i].state as usize]
+                    .lighting
+                    .light_permeable
+                    != scene.states[cell.state as usize].lighting.light_permeable
+                {
+                    scene.affected_permeability(p, &mut expected);
+                }
             }
         }
         let expected: Vec<_> = (0..expected.len()).filter(|&i| expected[i]).collect();

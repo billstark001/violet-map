@@ -30,7 +30,12 @@ fn layer(section: &mut ResidentSection, glass: bool) -> &mut Option<Geometry> {
 impl Gpu {
     fn sample(&self, matrices: &Matrices, culling: Cull) -> Result<Sample> {
         let start = Instant::now();
-        let (index, draws) = self.submit(matrices, [0.18, 1., 0., 0.], culling)?;
+        let (index, draws) = self.submit(
+            matrices,
+            crate::lightmap::Lighting::fixed(Default::default(), None, 1.),
+            0,
+            culling,
+        )?;
         let rgba = self.pixels(index)?;
         Ok(Sample {
             rgba,

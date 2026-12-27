@@ -42,7 +42,7 @@ function startupResponse(body: string) {
       if (selector.kind === 'atlas')
         return {
           selector,
-          manifest: resource('atlas-manifest', 'application/json', 'atlas-manifest-v1'),
+          manifest: resource('atlas-manifest', 'application/json', 'atlas-manifest-v2'),
           image: resource('atlas-image', 'image/png', 'png'),
         };
       return { selector, resource: resource(selector.kind, 'application/json', selector.kind + '-json-v1') };

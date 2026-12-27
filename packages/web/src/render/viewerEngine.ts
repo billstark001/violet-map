@@ -8,12 +8,13 @@ import { TOP_MAP_MANIFEST_RETRY_MS, TOP_MAP_MAX_RADIUS_BLOCKS } from '../schedul
 import { RESOURCE_LOAD_TIMEOUT_MS } from '../scheduling/resourcePolicy';
 import { schedulerTuningForPreset, type SchedulerPreset } from '../scheduling/profiles';
 import { type WorldCapabilities } from '@violet-map/core/contracts';
+import { environmentAt } from './environment';
 import type { BiomeMap, DimensionMap } from '@violet-map/core/domain';
 import { ResourceError } from '@violet-map/core/resources';
 
 import { PerspectiveCamera, OrthographicCamera, type ActiveCamera } from './camera';
 import { fetchWorldCapabilities } from '../api';
-import { Display, TerrainBuffers, type Rgb, type TransparencyDiagnosticSnapshot } from './display';
+import { Display, TerrainBuffers, type TransparencyDiagnosticSnapshot } from './display';
 import { loadViewerResources, type ViewerResources } from '../runtime/viewerResources';
 import { browserStorage, readStored } from '../browserStorage';
 import { resourceClient } from '../resources/client';
@@ -41,12 +42,6 @@ const TOP_CAMERA_HEIGHT = 1024;
 const TOP_ORTHO_HEIGHT = 512;
 const TOP_PERSPECTIVE_FOV = 50;
 const LONG_RANGE_CAMERA_FAR = TOP_MAP_MAX_RADIUS_BLOCKS + 2 * 512;
-const DEFAULT_DIMENSION_DEF = {
-  hasSkyLight: true,
-  ambientLight: 0.18,
-  sky: 'normal' as const,
-  defaultBiome: 'minecraft:plains',
-};
 
 export type ViewMode = 'perspective' | 'topPerspective' | 'topOrthographic';
 
@@ -104,7 +99,7 @@ export interface ViewerDiagnosticSnapshot {
   sky: SkyDiagnosticSnapshot;
 }
 
-type ViewerDimensionDef = DimensionMap[string] | typeof DEFAULT_DIMENSION_DEF;
+type ViewerDimensionDef = DimensionMap[string];
 
 type SkyDiagnosticSnapshot = ReturnType<Display['setSky']>;
 
@@ -155,10 +150,6 @@ interface FrameContext {
   props: ViewerOptions;
   capabilities: WorldCapabilities | null;
   state: FrameState;
-}
-
-function clamp01(value: number): number {
-  return Math.min(Math.max(value, 0), 1);
 }
 
 function persistView(view: FlyView, updateUrl: boolean) {
@@ -261,7 +252,10 @@ function topMapAvailable(capabilities: WorldCapabilities | null, dimension: stri
 }
 
 function dimensionDefinition(dimensions: DimensionMap, dimension: string): ViewerDimensionDef {
-  return dimensions[dimension] ?? DEFAULT_DIMENSION_DEF;
+  const def = dimensions[dimension];
+  if (!def?.visual || !def.tracks)
+    throw new Error(`Missing visual attributes for ${dimension}. Re-import the client and republish resources.`);
+  return def;
 }
 
 function pixelRatio() {
@@ -350,7 +344,6 @@ function createEngine(
   const { canvas } = display;
   display.setAtlas(resources.atlas);
   const sky = display.setSky(resources.sky);
-  display.frame.clear = hexToRgb(0x78a7ff);
   const controls = createControls(canvas, cameras, initialView);
   const overlayScene = new OverlayScene(display, createOverlayMediaLoader(decodeOverlayMedia));
   const topMap = new TopMapRuntime(new TopMapScene(display.terrain), terrain.budget.topMapResidentTiles);
@@ -452,55 +445,6 @@ function updateChunksAndTopMap(
   return dimDef;
 }
 
-function dayFactorForDimension(dimDef: ViewerDimensionDef, timeOfDay: number): number {
-  if (!dimDef?.hasSkyLight) return 0;
-  return clamp01(Math.cos(timeOfDay * Math.PI * 2) * 2 + 0.5);
-}
-
-function resolveBiomeName(chunks: ChunkRuntime | null, dimDef: ViewerDimensionDef, camera: ActiveCamera): string {
-  const ccx = Math.floor(camera.position.x / 16);
-  const ccz = Math.floor(camera.position.z / 16);
-  return chunks?.biomeAt(ccx, ccz) ?? dimDef?.defaultBiome ?? 'minecraft:plains';
-}
-
-function dimensionSkyMode(dimDef: ViewerDimensionDef): 'normal' | 'nether' | 'end' {
-  if (dimDef?.sky === 'nether' || dimDef?.sky === 'end') return dimDef.sky;
-  return 'normal';
-}
-
-function skyHexForBiome(dimensionSky: 'normal' | 'nether' | 'end', biome: BiomeMap[string]): number {
-  if (dimensionSky === 'normal') return biome.effects.sky_color;
-  if (dimensionSky === 'end') return 0x05010a;
-  return biome.effects.fog_color;
-}
-
-function skyDimFactor(dimensionSky: 'normal' | 'nether' | 'end'): number {
-  if (dimensionSky === 'nether') return 0.45;
-  if (dimensionSky === 'end') return 0.8;
-  return 1;
-}
-
-function fogDensity(dimensionSky: 'normal' | 'nether' | 'end'): number {
-  if (dimensionSky === 'normal') return 0.0016;
-  if (dimensionSky === 'nether') return 0.009;
-  // End terrain should recede into the vanilla lavender void, not an opaque
-  // overworld-grey volume. The linear render-distance fog still handles the
-  // far edge, so only a light environmental component is needed here.
-  return 0.0006;
-}
-
-function applyFogRange(engine: Engine, topView: boolean, dense: boolean, viewDistance: number, lodDistance: number) {
-  const viewBlocks = viewDistance * 16;
-  if (topView) {
-    engine.display.frame.fogNear = 1e7;
-    engine.display.frame.fogFar = 2e7;
-    engine.display.frame.envFogDensity = 0;
-    return;
-  }
-  engine.display.frame.fogNear = dense ? viewBlocks * 0.1 : viewBlocks * 0.6;
-  engine.display.frame.fogFar = (viewDistance + lodDistance) * 16 * (dense ? 0.6 : 0.95);
-}
-
 function applyLightingAndFog(
   engine: Engine,
   chunks: ChunkRuntime | null,
@@ -508,48 +452,20 @@ function applyLightingAndFog(
   dimDef: ViewerDimensionDef,
   topView: boolean,
 ) {
-  const camera = engine.activeCamera;
-  const dayFactor = dayFactorForDimension(dimDef, props.timeOfDay);
-  const dense = dimDef?.sky === 'nether';
-
-  engine.display.frame.skyDarken = dimDef?.hasSkyLight ? 0.05 + 0.95 * dayFactor : 0;
-  engine.display.frame.ambient = dimDef?.ambientLight ?? 0.18;
-  applyFogRange(engine, topView, dense, props.viewDistance, props.lodDistance);
-
-  const biomeName = resolveBiomeName(chunks, dimDef, camera);
-  const biome = engine.biomes[biomeName] ?? engine.biomes['default'];
-  if (!biome) return;
-
-  const dimensionSky = dimensionSkyMode(dimDef);
-  // The End's biome JSON historically carries a generic fog colour. Vanilla
-  // supplies its own lavender End fog instead.
-  const fog = dimensionSky === 'end' ? hexToRgb(0xa080a0) : hexToRgb(biome.effects.fog_color);
-  const sky = hexToRgb(skyHexForBiome(dimensionSky, biome));
-  const bright = 0.15 + 0.85 * (dimDef?.hasSkyLight ? dayFactor : 1);
-  const skyDim = skyDimFactor(dimensionSky);
-
   const frame = engine.display.frame;
-  const fogBright = dimensionSky === 'normal' ? bright : 1;
-  for (let i = 0; i < 3; i++) {
-    const skyColor = sky[i] * bright * skyDim;
-    frame.sky[i] = skyColor;
-    frame.clear[i] += (skyColor - frame.clear[i]) * 0.05;
-    const horizon = (frame.horizon[i] = mix(fog[i] * fogBright, skyColor, dimensionSky === 'normal' ? 0.3 : 0.1));
-    const fogColor = (frame.fogColor[i] = mix(horizon, frame.clear[i], dense ? 0.15 : 0.45));
-    frame.envFogColor[i] = mix(
-      fogColor,
-      frame.clear[i],
-      dimensionSky === 'normal' ? 0.35 : dimensionSky === 'end' ? 0.3 : 0.1,
-    );
+  const requested = props.viewDistance + props.lodDistance;
+  const distance = Math.min(requested, chunks?.activeRadiusChunks ?? requested) * 16;
+  Object.assign(
+    frame,
+    environmentAt(dimDef, engine.biomes, topView ? null : chunks, engine.activeCamera.position, props.timeOfDay),
+  );
+  frame.fogFar = distance;
+  frame.fogNear = distance - Math.min(64, Math.max(4, distance / 10));
+  if (topView) {
+    frame.skyVisible = false;
+    frame.envFogNear = frame.fogNear = 1e7;
+    frame.envFogFar = frame.fogFar = 2e7;
   }
-  if (!topView) frame.envFogDensity = fogDensity(dimensionSky);
-  frame.timeOfDay = props.timeOfDay;
-  frame.dayFactor = dayFactor;
-  frame.skyVisible = !topView && dimensionSky === 'normal';
-}
-
-function mix(a: number, b: number, t: number) {
-  return a + (b - a) * t;
 }
 
 function getPersistableView(engine: Engine, camera: ActiveCamera, viewMode: ViewMode): FlyView {
@@ -609,9 +525,9 @@ function renderFrame({ engine, chunks, latestStats, props, capabilities, state }
     width: engine.display.canvas.clientWidth,
     height: engine.display.canvas.clientHeight,
     now,
-    dayFactor: dayFactorForDimension(dimDef, props.timeOfDay),
-    sky: dimensionSkyMode(dimDef),
-    ambient: dimDef.ambientLight,
+    dayFactor: engine.display.frame.dayFactor,
+    sky: dimDef.sky,
+    ambient: Math.max(...engine.display.frame.ambient),
     surfaceMaxY: props.topClipRange.maxY,
   });
   if (now - state.lastStatsReport > 250) props.onOverlayStatus?.(engine.overlays.diagnosticSnapshot());
@@ -1017,8 +933,4 @@ export class ViewerController {
     if (this.engine) disposeEngine(this.engine);
     this.engine = null;
   }
-}
-
-function hexToRgb(hex: number): Rgb {
-  return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 }

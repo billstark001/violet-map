@@ -100,6 +100,15 @@ pub(crate) fn nibble(data: &[u8], i: usize) -> u8 {
     (data.get(i / 2).copied().unwrap_or(0) >> (4 * (i & 1))) & 15
 }
 
+// Try the estimated packing first, then progressively wider deviations.
+// Ties go to the smaller width, as in an ascending stable sort by distance.
+fn height_widths(guess: usize, words: usize) -> impl Iterator<Item = usize> {
+    let guess = guess.clamp(1, 16);
+    std::iter::once(guess)
+        .chain((1..16).flat_map(move |d| [guess.saturating_sub(d), guess + d]))
+        .filter(move |&width| (1..=16).contains(&width) && 256usize.div_ceil(64 / width) == words)
+}
+
 impl Column {
     fn scan(&self, xz: usize) -> i32 {
         for (&sy, s) in self.sections.iter().rev() {
@@ -125,11 +134,7 @@ impl Column {
     pub fn surface(&self, low: i32, high: i32) -> [i32; 256] {
         let samples = [0, 68, 136, 204, 255, 240, 15, 56, 131].map(|i| (i, self.scan(i)));
         let guess = bits((high - low + 1) as usize, 1);
-        let mut widths: Vec<usize> = (1..=16)
-            .filter(|bits| 256usize.div_ceil(64 / bits) == self.heights.len())
-            .collect();
-        widths.sort_by_key(|&width| width.abs_diff(guess));
-        for width in widths {
+        for width in height_widths(guess, self.heights.len()) {
             let raw = unpack::<256>(&self.heights, width);
             let offsets = [0, 1, low, low + 1]
                 .into_iter()

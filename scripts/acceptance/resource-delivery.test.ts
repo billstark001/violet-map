@@ -347,7 +347,7 @@ test(
       [map.mapId, media.document.assetId, media.version.versionId],
     );
     assert.equal(result.viewId, second.publicationId);
-    assert.deepEqual(result.formats, ['chunk-msgpack-v1', 'atlas-manifest-v1', 'png', 'topmap-msgpack-v6', 'png']);
+    assert.deepEqual(result.formats, ['chunk-msgpack-v1', 'atlas-manifest-v2', 'png', 'topmap-msgpack-v6', 'png']);
     assert.equal(apiBodies, 0);
     assert.equal(publicRequests, 6, 'five bodies and the public region index');
     publicRequests = 0;

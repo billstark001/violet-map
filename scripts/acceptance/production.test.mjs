@@ -197,7 +197,7 @@ test('packed library/CLI exports exist and workspace versions are converted for 
         'biomes.json',
         'dimensions.json',
         'block-overrides.json',
-        'blocks-26.1.tsv',
+        'blocks.tsv',
         'mesh.d.ts',
         'assets/minecraft/models/violet_map/block_entity/chest.json',
       ])
@@ -212,7 +212,7 @@ test('packed library/CLI exports exist and workspace versions are converted for 
       // paths that work only while running inside the workspace.
       const modulePath = path.join(directory, metadata.exports['./analysis'].default);
       const { averageTexture } = await import(pathToFileURL(modulePath).href);
-      assert.deepEqual(averageTexture(new Uint8Array([255, 0, 0, 255])), [1, 0, 0]);
+      assert.deepEqual(averageTexture(new Uint8Array([255, 0, 0, 255])), [1, 0, 0, 1]);
     }
     for (const bin of Object.values(metadata.bin ?? {})) assert.ok((await fs.stat(path.join(directory, bin))).isFile());
     await assert.rejects(fs.stat(path.join(directory, 'src')), { code: 'ENOENT' });

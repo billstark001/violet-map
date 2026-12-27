@@ -10,7 +10,6 @@ struct SceneVertex {
     @builtin(position) @invariant clip: vec4f,
     @location(0) tint: vec4f,
     @location(1) uv: vec2f,
-    @location(2) light: vec2f,
     @location(3) @interpolate(flat) rect: vec4f,
     @location(4) @interpolate(flat) flags: vec2u,
     @location(5) relative: vec3f,
@@ -37,13 +36,13 @@ fn vs_scene(@location(0) packed: vec4u, @location(1) raw_uv: vec2u,
             let header = vec2u(sprites[packed.w].xy);
             if (header.y > 1u) {
                 let base = sprites[header.x];
-                let frame = sprites[header.x + u32(camera.lighting.z) % header.y];
+                let frame = sprites[header.x + camera.tick % header.y];
                 let local_uv = saturate((uv - base.xy) / max(base.zw - base.xy, vec2f(0.00001)));
                 uv = mix(frame.xy, frame.zw, local_uv);
             }
         }
     }
-    return SceneVertex(camera.view_proj * vec4f(relative,1.0), tint, uv, light, rect, flags, relative, mask_uv);
+    return SceneVertex(camera.view_proj * vec4f(relative,1.0), vec4f(tint.rgb * vertex_light(light),tint.a), uv, rect, flags, relative, mask_uv);
 }
 
 fn sample_sprite(v: SceneVertex) -> vec4f {
@@ -66,16 +65,17 @@ fn sample_sprite(v: SceneVertex) -> vec4f {
 }
 
 fn lit(v: SceneVertex, texel: vec4f) -> vec4f {
-    let light = max(v.light.y, v.light.x * camera.lighting.y);
-    var rgb = texel.rgb * v.tint.rgb * mix(camera.lighting.x, 1.0, light);
+    var rgb = texel.rgb * v.tint.rgb;
     if (camera.mask_rect.z > 0.0 && all(v.mask_uv >= vec2f(0.0)) && all(v.mask_uv <= vec2f(1.0))) {
         let m = textureSampleLevel(mask_image, mask_sampler, v.mask_uv, 0.0);
         rgb = rgb * (1.0 - m.a) + m.rgb;
     }
-    let distance_fog = smoothstep(camera.fog.a,camera.environment.a,length(v.relative.xz));
-    let environment_fog = 1.0 - exp(-max(camera.lighting.w,0.0) * length(v.relative));
-    let fog = mix(camera.environment.rgb,camera.fog.rgb,distance_fog);
-    return vec4f(mix(rgb,fog,saturate(max(distance_fog,environment_fog))), texel.a);
+    let cylindrical = max(length(v.relative.xz), abs(v.relative.y));
+    let distances = vec2f(length(v.relative), cylindrical);
+    let starts = vec2f(camera.environment.x, camera.fog.w);
+    let ends = camera.environment.yw;
+    let fog = saturate((distances - starts) / max(ends - starts, vec2f(0.0001)));
+    return vec4f(mix(rgb, camera.fog.rgb, max(fog.x, fog.y)), texel.a);
 }
 
 @fragment

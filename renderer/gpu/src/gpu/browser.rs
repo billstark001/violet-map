@@ -94,7 +94,8 @@ impl Gpu {
     pub fn present(
         &self,
         matrices: &[[f32; 16]; 2],
-        lighting: [f32; 4],
+        lighting: crate::lightmap::Lighting,
+        tick: u32,
         cull: Cull,
     ) -> Result<DrawStats> {
         let shared = &self.shared;
@@ -105,7 +106,7 @@ impl Gpu {
             status => bail!("Cannot acquire WebGPU canvas texture: {status:?}"),
         };
         let view = frame.texture.create_view(&Default::default());
-        let (encoder, stats) = self.encode(matrices, lighting, cull, &view);
+        let (encoder, stats) = self.encode(matrices, lighting, tick, cull, &view);
         // Only native backends return a submission index. WebGPU dispatches
         // validation failures through the device's error handler.
         shared.queue.submit([encoder.finish()]);

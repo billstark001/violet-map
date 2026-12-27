@@ -24,7 +24,7 @@ pub struct Request {
     pub angle: f64,
     pub cull: Option<Cull>,
     pub camera: Option<Camera>,
-    pub ambient: f32,
+    pub ambient: Option<f32>,
     #[serde(rename = "skyDarken")]
     pub sky_darken: f32,
     pub tick: u32,
@@ -37,7 +37,7 @@ impl Default for Request {
             angle: 0.6,
             cull: None,
             camera: None,
-            ambient: 0.18,
+            ambient: None,
             sky_darken: 1.,
             tick: 0,
             encode: true,
@@ -101,7 +101,8 @@ pub fn validate_frame(world: &Scene, request: Request) -> Result<Plan> {
     ensure!(request.angle.is_finite(), "Camera angle must be finite");
     let start = Instant::now();
     ensure!(
-        (0.0..=1.0).contains(&request.ambient) && (0.0..=1.0).contains(&request.sky_darken),
+        request.ambient.is_none_or(|a| (0.0..=1.0).contains(&a))
+            && (0.0..=1.0).contains(&request.sky_darken),
         "ambient and skyDarken must be in [0,1]"
     );
     let matrices = match &request.camera {
@@ -133,14 +134,12 @@ pub fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> R
     };
     let built = Instant::now();
     let dirty = ids.len();
-    gpu.reserve_quads(&meshes);
-    for (id, mesh) in ids.into_iter().zip(meshes) {
-        gpu.replace(id, mesh);
-    }
+    gpu.replace_batch(ids, meshes)?;
     let ready = Instant::now();
     let (submission, draws) = gpu.submit(
         &matrices,
-        [request.ambient, request.sky_darken, request.tick as f32, 0.],
+        violet_gpu::lightmap::Lighting::fixed(world.cardinal, request.ambient, request.sky_darken),
+        request.tick,
         request.cull.unwrap_or_default(),
     )?;
     let submitted = Instant::now();

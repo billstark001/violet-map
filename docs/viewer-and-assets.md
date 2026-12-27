@@ -23,6 +23,10 @@ assets:
 
 Keep the JAR and imported directory on the publishing machine. The public reader uses published objects. After upgrading the client, import into a fresh directory, update the configuration and run [world publication](world-storage.md#publish-all-generated-terrain) again. The importer reads the release ID from the JAR. Block metadata support is version-specific.
 
+The current importer requires Java clients with visual environment attributes. Both 26.1.2 and 26.4.1 have been checked. A custom dimension needs its own entry in `dimensions.json`, including visual attributes and tracks. The web map samples the camera biome in three dimensions, blends nearby colors and uses separate underwater fog. Daylight updates only the lightmap and sky uniforms.
+
+When upgrading from an RGB atlas, rebuild the workspace including WASM, re-import the client and republish the assets and any enabled Top Map layers. The new reader requires `atlas-manifest-v2` with RGBA sprite averages. The mesh cache uses a new key for data that includes camera biomes and water levels. Existing saves and terrain-only settings can stay in place.
+
 For assets alone, the CLI can also download a release.
 
 ```bash
@@ -42,7 +46,7 @@ The server default expects worlds under `data/worlds/<world-name>/`. Set `WORLDS
 
 Additional packs are supplied with `ASSETS_DIRS=base,override`; later paths take precedence.
 
-Block metadata in `block-overrides.json` distinguishes `occludes` (a solid model can block light and section visibility) from `cullSameBlock` (touching faces of the same block id may be removed despite texture alpha). Glass, connected glass panes and ice enable the latter; leaves keep their internal faces. Different stained-glass colors retain their shared border. Partial models must cover the actual shared boundary before they can remove another face. Replacing textures alone does not turn a porous block into a solid occluder.
+Block metadata from [the client registry](../renderer/data/README.md) and `block-overrides.json` distinguishes `occludes` (a solid model can block light and section visibility) from `cullSameBlock` (touching faces of the same block id may be removed despite texture alpha). Glass, connected glass panes and ice enable the latter; leaves keep their internal faces. Different stained-glass colors retain their shared border. Partial models must cover the actual shared boundary before they can remove another face. Replacing textures alone does not turn a porous block into a solid occluder.
 
 ## Viewer and asset tooling
 
@@ -84,10 +88,23 @@ pnpm violet-map --help
 
 ### Resource-driven special renderers
 
-Animated block and fluid textures use their resource-pack `.png.mcmeta` animation definitions. Special blocks and entities are declared, rather than named in the viewer, in `assets/<namespace>/violet_map/renderers.json`. Each entry points at an ordinary Java model JSON under `models/`, so packs can add geometry without a code change. The bundled registrations illustrate chest and sign block entities.
+Animated block and fluid textures use their resource-pack `.png.mcmeta` animation definitions. Resource packs can register special parts in `assets/<namespace>/violet_map/renderers.json`.
+
+- `blocks` maps a block ID to static parts selected by its palette properties. The renderer bakes these into the block mesh without reading block entities. Normal block model geometry takes precedence, including beds and signs in newer packs. A part with `overlay: true` adds geometry to an existing model, such as the bell inside its support. See the [generated layer format and extraction steps](../renderer/data/README.md).
+- `blockEntities` and `entities` register extra instances for maps that supply the corresponding records. Each entry references an ordinary Java model JSON under `models/`. Terrain-only exports omit those records.
 
 ```json
 {
+  "blocks": {
+    "example:box": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "example:entity/box",
+        "when": "type=single",
+        "rotation": "facing"
+      }
+    ]
+  },
   "blockEntities": {
     "minecraft:example": {
       "model": "minecraft:violet_map/block_entity/example",
@@ -105,7 +122,7 @@ Animated block and fluid textures use their resource-pack `.png.mcmeta` animatio
 }
 ```
 
-Only registered entities are rendered. There are deliberately no built-in legacy-entity meshes; provide a modern Java-model JSON in the resource pack for each entity that should appear. Resource models are shown only for full-detail chunks in the preset-dependent near radius (potato through extreme).
+The preset-dependent near radius limits extra entity instances. Static parts are terrain. The map shows closed containers, plain banners and pots, default player heads and blank signs. It omits block-entity text, custom skins, inventory contents, moving-piston payloads and other saved details. Full-detail conduits use nearby water and frame blocks to select a shell or cage with an open or closed eye. The eye has a fixed orientation and end portals use a static star texture.
 
 ## Limits
 
@@ -120,4 +137,8 @@ Build web/admin separately and serve their `dist` directories. Each loads runtim
 
 Build with `VITE_BASE_PATH=/map/` or `/console/` for static subpaths. Runtime config, workers and brand resources use the static base; API prefix is independent. Atlas, individual textures and colormaps support CORS Canvas reads and WebGPU uploads. Set the API CORS origins to the browser-visible frontend origins. See [deployment](deployment.md).
 
-Biome edits through `PUT /api/data/biomes` must be an object keyed by biome ID (or `default`). Each definition needs finite numeric `temperature` and `downfall` values and an `effects` object containing `sky_color`, `fog_color`, and `water_color` as integers from `0` to `0xffffff`. Optional grass/foliage colors use the same range; `grass_color_modifier` accepts `none`, `dark_forest`, or `swamp`. Extra fields are retained, and climate values outside 0–1 remain accepted because colormap sampling clamps them. Invalid JSON/schema returns 400, and bodies above the configured upload limit return 413. Successful edits publish a complete JSON file atomically; failed publication leaves the previous file usable.
+## Updating biome and dimension data
+
+Biome edits through `PUT /api/data/biomes` must be an object keyed by biome ID (or `default`). Each definition needs finite numeric `temperature` and `downfall` values and an `effects.water_color`. Sky, fog, water fog, grass and foliage colors are optional overrides. All colors are RGB integers from `0` to `0xffffff`. Light factors, fog distances and `waterFogMultiplier` must be finite. The `grass_color_modifier` field accepts `none`, `dark_forest`, or `swamp`. Extra fields are retained, and climate values outside 0–1 remain accepted because colormap sampling clamps them. Invalid JSON or schema returns 400, and bodies above the configured upload limit return 413. Successful edits publish a complete JSON file atomically. Failed publication leaves the previous file usable.
+
+When upgrading, re-import the client and republish resources. The server and viewer validate the complete `dimensions.json`, including custom dimensions. Each entry needs `hasSkyLight`, `cardinalLight` (`default` or `nether`), `sky`, `defaultBiome`, all [visual attributes](../packages/core/src/domain.ts) and a `tracks` array. Use an empty array for static lighting. Each track has a positive integer period and strictly increasing integer keyframe ticks from zero up to, but excluding, the period. Atlas schema 2 requires RGBA averages and alpha flags for every sprite. The viewer rebuilds cached meshes on first use after the move to cache key v22.

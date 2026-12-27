@@ -44,7 +44,7 @@ $raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.
 & $exe --scene results/my-scene --output cached.png
 ```
 
-`--region` 接受 JSON 文件。最低配置为 `{"origin":[-96,48,48],"size":[64,64,64]}`。坐标顺序是 XYZ，起点包含在内，终点不含，各分量须对齐 16。可选 camera、patch、brush。选区最多 128 Mi 格，所需内存和 GPU 资源仍取决于实际场景。`--prepare` 不使用 GPU，保留原始光照，不覆盖已有同名文件。直接出图只读输入，缓存仅在进程内生效。
+`--region` 接受 JSON 文件。最低配置为 `{"origin":[-96,48,48],"size":[64,64,64]}`。坐标顺序是 XYZ，起点包含在内，终点不含，各分量须对齐 16。可选 camera、patch、brush 和 cardinalLight。下界选区指定 `"cardinalLight":"nether"`，使用下界方向光与默认环境光。选区最多 128 Mi 格，所需内存和 GPU 资源仍取决于实际场景。`--prepare` 不使用 GPU，保留原始光照，不覆盖已有同名文件。直接出图只读输入，缓存仅在进程内生效。
 
 已验证 Windows、stable-x86_64-pc-windows-gnu、MinGW-w64。仅有 MinGW 链接器时，可用 `rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy` 和本目录的 `rustup override set stable-x86_64-pc-windows-gnu`。默认 Windows/Linux 走 Vulkan，macOS 走 Metal，Windows 可显式传 `--backend dx12`。GPU 支持 auto、intel、nvidia 或显卡名片段。透明合成要求 RGBA32F 混合，[详见能力表和实测](bench/native.md#兼容性)。
 
@@ -88,10 +88,12 @@ python -m http.server 9036 --bind 127.0.0.1 --directory viewer/site
 
 - [MCA 读取](core/src/mca.rs) 支持现代 Java 版 sections 和调色板，按需读取主世界 `dimensions/minecraft/overworld/region` 或旧布局 `region`，同时读取可选的 entities 文件。支持内置区块、外置 .mcc、gzip、zlib 和未压缩数据。缺地形列、LZ4 或旧式数值 ID 存档会报错。跨版本不会执行游戏的数据迁移。
 - [资源](core/src/pack.rs) 从客户端和项目内置声明出发，按需解压可达依赖。`--pack DIR_OR_ZIP` 可重复传入，后者优先。目录可以是包根或 assets。支持 blockstates、models、纹理、png.mcmeta 和 violet_map/renderers.json。只读 ZIP/JAR，不会把归档内容提取到磁盘。限制包括所有输入归档合计 256 MiB 和 131072 个条目。未实现完整的游戏资源包版本、过滤器及覆盖目录规则。
-- [元数据](core/src/resources.rs) 使用 [26.1 方块表](data/README.md)、项目覆盖、群系定义与颜色图，按需补默认状态。目标客户端 26.1.2，版本、未注册方块见 `stats.source`。模型和实体支持范围仍由项目注册表决定。`--tower --jar` 直接为回归楼加载砖和浅蓝色染色玻璃。`--synthetic` 是独立的两色测试。必须明确选择输入源。输出位置应在存档、快照和输入资源包目录之外。已有 PNG 允许替换，其他文件不会被覆盖。
+- [元数据](core/src/resources.rs) 使用 [26.4.1 方块表](data/README.md)、项目覆盖、群系定义与颜色图，按需补默认状态。已用 26.1.2 和 26.4.1 客户端检查模型覆盖，版本、未注册方块见 `stats.source`。模型和实体支持范围仍由项目注册表决定。`--tower --jar` 直接为回归楼加载砖和浅蓝色染色玻璃。`--synthetic` 是独立的两色测试。必须明确选择输入源。输出位置应在存档、快照和输入资源包目录之外。已有 PNG 允许替换，其他文件不会被覆盖。
 - **场景快照** 含 scene.json、atlas.png 和 cells.bin。前两者保存模型、注册信息、调色板、群系、机位和 RGBA8 图集。只读取渲染所需的实体字段，不含背包等完整 NBT。cells.bin 每格四字节，小端 u16 状态索引、u8 群系索引、天空光高四位和方块光低四位。顺序为 `x + sizeX * (z + sizeZ * y)`，索引 0 为空气。
 
 ## 光照和可见性
+
+- [客户端对照及性能记录](bench/vanilla.md)列出光照、含水与特殊模型的验证方法。光照属性在调色板阶段解析，局部面由顶点位置决定采样权重。16×16 RGB 光照贴图在环境参数变动时更新。
 
 - 默认保留存档光。`missingLight` 以 `[cx,cz,缺天空光,缺方块光]` 声明缺失通道，补算时已有通道固定，邻列可向内传播。默认编辑保留原光照场。
 - **需要编辑实时改变光线时加 `--relight`**。在整个选区传播天光、方块光，跨 X、Z 列和 Y 区段。编辑后清除失效光路、重传播并刷新取样受影响的网格。顶面视为露天，选区外部的光源和遮挡不参与重算。可扩大选区让关注区域远离边界。`--column-light` 仅用来复现原 JS 的逐列算法。
@@ -109,7 +111,7 @@ python -m http.server 9036 --bind 127.0.0.1 --directory viewer/site
 {"mode":"full","toggle":false}
 ```
 
-每条命令独立指定相机、亮度和动画帧，世界编辑会保留。angle 以弧度计，0.6 对应场景初始视角。可直接给出 eye、target、可选 up 和垂直 fov（默认 45 度），或用 orthoHeight 取代 fov。近裁剪面为 0.1，远裁剪面取 500 与目标距离两倍中的较大值。tick 为非负整数，20 tick 为一秒。skyDarken 和 ambient 均在 0 到 1 之间，默认 1 和 0.18。
+每条命令独立指定相机、亮度和动画帧，世界编辑会保留。angle 以弧度计，0.6 对应场景初始视角。可直接给出 eye、target、可选 up 和垂直 fov（默认 45 度），或用 orthoHeight 取代 fov。近裁剪面为 0.1，远裁剪面取 500 与目标距离两倍中的较大值。tick 为非负整数，20 tick 为一秒。skyDarken 和 ambient 均在 0 到 1 之间。skyDarken 默认 1，ambient 缺省时从所选光照配置读取 RGB 环境光，显式指定时使用等值灰度。原生离线相机使用固定光照，实时群系雾和昼夜时间线在 Web 地图中生效。
 
 set 使用绝对坐标 [x,y,z,paletteIndex]。整批验证后应用，重复位置取最后一次。patch、column、brush 在预设目标和场景初值之间切换。full 默认只重建，指定 toggle 为 true 时同时切换 patch。encode 为 false 会执行 GPU 回读，跳过 PNG 和像素传输。
 

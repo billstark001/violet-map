@@ -5,6 +5,7 @@ import { buildAtlas } from '../src/atlas.js';
 import { loadBrowserImage } from '../src/browserImage.js';
 import { ViewerController, type ViewerOptions } from '../src/render/viewerEngine.js';
 import { resourceClient } from '../src/resources/client.js';
+import { resourceDownloader } from '../src/resources/download.js';
 import { TOP_MAP_MANIFEST_RETRY_MS } from '../src/scheduling/topMapPolicy.js';
 
 function imageFixture(t: { after(callback: () => void): void }) {
@@ -50,6 +51,31 @@ test('image completion, failure and abort release handlers; pre-aborted loads cr
   await assert.rejects(loadBrowserImage('https://assets.test/not-started', controller.signal), { name: 'AbortError' });
   await assert.rejects(buildAtlas([], controller.signal), { name: 'AbortError' });
   assert.equal(images.length, 3);
+});
+
+test('atlas image dimensions must match the cropped manifest before allocating a canvas', async (t) => {
+  const images = imageFixture(t);
+  const image = { artifact: { format: 'png', bytes: 1, mediaType: 'image/png', digest: 'a'.repeat(64) } };
+  const manifest = { artifact: { format: 'atlas-manifest-v2', digest: 'b'.repeat(64) } };
+  const doc = {
+    schemaVersion: 2,
+    image: image.artifact,
+    width: 2048,
+    height: 1904,
+    index: {},
+    avgColors: {},
+    hasAlpha: {},
+  };
+  t.mock.method(resourceClient, 'resolve', async () => ({ resources: [{ manifest, image }] }));
+  t.mock.method(resourceClient, 'assertCurrent', () => {});
+  t.mock.method(resourceDownloader, 'download', async (ref) =>
+    ref === manifest ? new TextEncoder().encode(JSON.stringify(doc)) : Uint8Array.of(0),
+  );
+  const loading = buildAtlas([]);
+  await setImmediate();
+  Object.assign(images[0], { naturalWidth: 2048, naturalHeight: 2048 });
+  images[0].onload!();
+  await assert.rejects(loading, { code: 'RESOURCE_INTEGRITY_FAILED' });
 });
 
 test('disposing a viewer during bootstrap aborts metadata and colormap IO without ready/error callbacks', async (t) => {

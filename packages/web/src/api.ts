@@ -2,18 +2,18 @@ import { decode } from '@msgpack/msgpack';
 import type { AssetBundle, BlockInfoMap } from '@violet-map/core/assets';
 import { mapWithConcurrency } from '@violet-map/core/async';
 import type {
-  AtlasDocument,
   ChunkPayload,
   DiagnosticUploadResponse,
   TextureAtlasManifest,
   WorldCapabilities,
   WorldInfo,
 } from '@violet-map/core/contracts';
-import type { BiomeMap, DimensionMap } from '@violet-map/core/domain';
+import { parseDimensionMap, type BiomeMap } from '@violet-map/core/domain';
 import { prepareTopMapTile, type PreparedTopMapTile, type TopMapTilePayload } from '@violet-map/core/formats/top-map';
 import {
   ResourceError,
   canonicalJson,
+  parseAtlasDocument,
   type ResourceRef,
   type ResourceSelector,
   type ResourceViewHead,
@@ -58,7 +58,7 @@ export const fetchBiomes = (signal?: AbortSignal) =>
   resourceJson<BiomeMap>({ kind: 'game-data', name: 'biomes' }, signal);
 
 export const fetchDimensions = (signal?: AbortSignal) =>
-  resourceJson<DimensionMap>({ kind: 'game-data', name: 'dimensions' }, signal);
+  resourceJson({ kind: 'game-data', name: 'dimensions' }, signal).then(parseDimensionMap);
 
 export type ResolvedChunk = Extract<ResourceSelector, { kind: 'chunk' }> & {
   head: ResourceViewHead;
@@ -203,26 +203,15 @@ export async function fetchTextureAtlas(ids: string[], signal?: AbortSignal): Pr
   const result = resources[0];
   if (
     !('manifest' in result) ||
-    result.manifest.artifact.format !== 'atlas-manifest-v1' ||
+    result.manifest.artifact.format !== 'atlas-manifest-v2' ||
     result.image.artifact.format !== 'png'
   )
     throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'invalid atlas resource');
-  const document = JSON.parse(
-    new TextDecoder().decode(await resourceDownloader.download(result.manifest, signal)),
-  ) as AtlasDocument;
+  const bytes = await resourceDownloader.download(result.manifest, signal);
   resourceClient.assertCurrent(head);
-  if (
-    document.schemaVersion !== 1 ||
-    canonicalJson(document.image) !== canonicalJson(result.image.artifact) ||
-    !Number.isSafeInteger(document.width) ||
-    !Number.isSafeInteger(document.height) ||
-    document.width < 1 ||
-    document.height < 1 ||
-    document.width > 8192 ||
-    document.height > 8192 ||
-    ids.some((id) => !document.index[id])
-  )
-    throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'atlas manifest/image or texture-set mismatch');
+  const document = parseAtlasDocument(bytes, result.image.artifact);
+  if (ids.some((id) => !Object.hasOwn(document.index, id)))
+    throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'atlas texture-set mismatch');
   return {
     cacheKey: result.manifest.artifact.digest,
     image: result.image,

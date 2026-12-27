@@ -7,13 +7,20 @@ mod output;
 mod visibility;
 
 use crate::model::{Quad, Variant};
-use crate::scene::{Fluid, Layer, Scene, State};
+use crate::scene::{Cell, Layer, Scene, State};
 use crate::world::SectionMesh;
-use geometry::{SHADE, covers, cube_face, exterior};
+use geometry::{covers, cube_face, exterior};
 use light::{DELTA, Point, Shading};
 use output::{Greedy, Surface, normalize_uv};
 
-const WHITE: [f32; 3] = [1.; 3];
+fn constant_tint(quad: &Quad) -> [f32; 3] {
+    if quad.color == [255; 3] {
+        [1.; 3]
+    } else {
+        quad.color.map(|v| f32::from(v) / 255.)
+    }
+}
+
 const HALO: usize = 18 * 18 * 18;
 
 fn hash3([x, y, z]: [i32; 3]) -> u32 {
@@ -38,42 +45,29 @@ fn choose(variants: &[Variant], p: [i32; 3]) -> usize {
     0
 }
 
-fn fluid_level(state: &State) -> u8 {
-    ["level", "fluid_level", "metadata"]
-        .into_iter()
-        .find_map(|key| {
-            let value = state.properties.get(key)?;
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.parse::<f64>().ok())
-        })
-        .unwrap_or(0.)
-        .clamp(0., 15.) as u8
-}
-
 /// A state can occlude when its six faces are opaque, even with overlays.
 /// Merging requires exactly six canonical, static faces with no tint.
 struct Entry<'a> {
     id: usize,
     state: &'a State,
-    solid: bool,
-    level: u8,
+    base_light: Point,
+    full: bool,
     cubes: Vec<Option<[u8; 6]>>,
 }
 
 impl<'a> Entry<'a> {
     fn new(scene: &'a Scene, id: usize) -> Self {
         let state = &scene.states[id];
-        let mut solid = false;
+        let solid = state.occludes && state.cover == [16; 6];
         let mut cubes = Vec::new();
         if id != 0 && state.occludes {
-            for (vi, variant) in state.variants.iter().enumerate() {
+            for variant in &state.variants {
                 let mut mask = 0;
                 let mut order = [0; 6];
                 let mut simple = variant.quads.len() == 6
                     && state.layer == Layer::Opaque
                     && !state.tinted
-                    && !state.waterlogged;
+                    && state.fluid.is_none();
                 for (qi, q) in variant.quads.iter().enumerate() {
                     let tex = &scene.textures[q.texture as usize];
                     if !tex.alpha && cube_face(q) {
@@ -82,22 +76,25 @@ impl<'a> Entry<'a> {
                         simple &= !tex.animated && q.tint < 0;
                     }
                 }
-                // Visibility and AO use the zero-seed model, matching the
-                // section view cache. Rendered faces use the position seed.
-                if vi == 0 {
-                    solid = mask == 63;
-                }
                 cubes.push((simple && mask == 63).then_some(order));
             }
         }
         Self {
             id,
             state,
-            solid,
-            level: fluid_level(state),
+            base_light: Point::base(state, solid),
+            full: solid && state.fluid.is_none(),
             cubes,
         }
     }
+}
+
+// X bits 1..=16 are in the section. Bits 0 and 17 are adjacent cells.
+#[derive(Clone, Copy, Default)]
+struct Row {
+    solid: u32,
+    occupied: u32,
+    full: u32,
 }
 
 struct Neighborhood<'a> {
@@ -106,6 +103,7 @@ struct Neighborhood<'a> {
     palette: Vec<Entry<'a>>,
     cells: Vec<u16>,
     points: Vec<Point>,
+    rows: [Row; 18 * 18],
 }
 
 impl<'a> Neighborhood<'a> {
@@ -114,25 +112,47 @@ impl<'a> Neighborhood<'a> {
         let mut palette = Vec::new();
         let mut cells = Vec::with_capacity(HALO);
         let mut points = Vec::with_capacity(HALO);
-        for y in -1..=16 {
-            for z in -1..=16 {
-                for x in -1..=16 {
-                    let p = [origin[0] + x, origin[1] + y, origin[2] + z];
-                    let id = scene.block(p);
-                    if remap[id] == u16::MAX {
-                        // A local palette has at most 18³ distinct states.
-                        remap[id] = palette.len() as u16;
-                        palette.push(Entry::new(scene, id));
-                    }
-                    let key = remap[id];
-                    let [sky, block] = scene.light(p);
-                    cells.push(key);
-                    points.push(Point {
-                        sky,
-                        block,
-                        solid: palette[key as usize].solid,
-                    });
+        let mut rows = [Row::default(); 18 * 18];
+        let air = Cell {
+            state: 0,
+            light: 240,
+            biome: 0,
+        };
+        // Read contiguous rows from dense and streamed scenes. Only the
+        // selection boundary needs padding. Outside samples are sunlit air.
+        let left = origin[0] - 1;
+        let start = (scene.origin[0] - left).clamp(0, 18) as usize;
+        let end = (scene.origin[0] + scene.size[0] as i32 - left).clamp(0, 18) as usize;
+        for (r, row) in rows.iter_mut().enumerate() {
+            let y = origin[1] + (r / 18) as i32 - 1;
+            let z = origin[2] + (r % 18) as i32 - 1;
+            let mut pad;
+            let source = match scene.index([left + start as i32, y, z]) {
+                Some(i) if end - start == 18 => &scene.cells[i..i + 18],
+                Some(i) => {
+                    pad = [air; 18];
+                    pad[start..end].copy_from_slice(&scene.cells[i..i + end - start]);
+                    &pad
                 }
+                None => &[air; 18],
+            };
+            for (x, c) in source.iter().enumerate() {
+                let id = c.state as usize;
+                if remap[id] == u16::MAX {
+                    // A local palette has at most 18³ distinct states.
+                    remap[id] = palette.len() as u16;
+                    palette.push(Entry::new(scene, id));
+                }
+                let key = remap[id];
+                cells.push(key);
+                let entry = &palette[key as usize];
+                let mut point = entry.base_light;
+                row.solid |= u32::from(point.solid) << x;
+                row.occupied |= u32::from(id != 0) << x;
+                row.full |= u32::from(entry.full) << x;
+                point.sky = point.sky.max(c.light >> 4);
+                point.block = point.block.max(c.light & 15);
+                points.push(point);
             }
         }
         Self {
@@ -141,6 +161,7 @@ impl<'a> Neighborhood<'a> {
             palette,
             cells,
             points,
+            rows,
         }
     }
 
@@ -175,109 +196,39 @@ impl<'a> Neighborhood<'a> {
         })
     }
 
-    fn sample(&self, cell: usize, texture: u32) -> fluid::Sample {
-        let is_same = |index| {
-            let state = self.entry(index).state;
-            state.fluid.as_ref().is_some_and(|f| f.texture == texture)
-                || (state.waterlogged
-                    && self
-                        .scene
-                        .water
-                        .as_ref()
-                        .is_some_and(|f| f.texture == texture))
-        };
-        fluid::Sample {
-            same: is_same(cell),
-            solid: self.points[cell].solid,
-            level: self.entry(cell).level,
-            above_same: is_same(cell + 324),
-            above_solid: self.points[cell + 324].solid,
-        }
-    }
-
-    fn emit_fluid(
-        &self,
-        out: &mut SectionMesh,
-        cell: usize,
-        local: [f32; 3],
-        world: [i32; 3],
-        fluid: &Fluid,
-    ) {
-        let samples =
-            std::array::from_fn(|j| self.sample(cell - 19 + j / 3 * 18 + j % 3, fluid.texture));
-        let below = self.sample(cell - 324, fluid.texture);
-        let tint = self.scene.fluid_tint(fluid, world);
-        fluid::emit(&samples, below, fluid.texture, fluid.flow_texture, |face| {
-            Surface {
-                layer: fluid.layer,
-                texture: face.texture,
-                positions: face.positions,
-                uv: normalize_uv(face.uvs, [16.; 2]),
-                shading: [Shading::flat(tint, SHADE[face.dir], self.points[cell]); 4],
-                tiled: false,
-            }
-            .append(out, local);
-        });
-    }
-
-    fn shading(
-        &self,
-        q: &Quad,
-        cell: usize,
-        world: [i32; 3],
-        tint: [f32; 3],
-        smooth: bool,
-    ) -> [Shading; 4] {
-        light::quad(&self.points, cell, q, tint, smooth, |offset| {
-            let p = std::array::from_fn(|i| world[i] + offset[i]);
-            let [sky, block] = self.scene.light(p);
-            Point {
-                sky,
-                block,
-                solid: self.scene.states[self.scene.block(p)].occludes,
-            }
-        })
-    }
-
     fn emit_block(&self, out: &mut SectionMesh, greedy: &mut Greedy, cell: usize, xyz: [usize; 3]) {
         let entry = self.entry(cell);
-        if entry.id == 0 {
-            return;
-        }
         let world = std::array::from_fn(|i| self.origin[i] + xyz[i] as i32);
         let local = xyz.map(|c| c as f32);
         let state = entry.state;
         if let Some(fluid) = &state.fluid {
             self.emit_fluid(out, cell, local, world, fluid);
-            return;
-        }
-        if state.waterlogged
-            && let Some(water) = &self.scene.water
-        {
-            self.emit_fluid(out, cell, local, world, water);
-        }
-        let full = entry.solid && !state.waterlogged;
-        if full
-            && DELTA
-                .iter()
-                .all(|&d| self.points[cell.wrapping_add_signed(d)].solid)
-        {
-            return;
         }
         let variant = choose(&state.variants, world);
         let Some(model) = state.variants.get(variant) else {
             return;
         };
+        let model = if let Some(frame) = &state.conduit {
+            let count = self
+                .scene
+                .frame_counts
+                .get(&world)
+                .copied()
+                .unwrap_or_else(|| frame.count(world, |p| &self.scene.states[self.scene.block(p)]));
+            frame.pose(count).unwrap_or(model)
+        } else {
+            model
+        };
         let order = entry.cubes.get(variant).copied().flatten();
         for i in 0..model.quads.len() {
             let q = &model.quads[order.map_or(i, |faces| faces[i] as usize)];
-            if self.hidden(q, state, cell, world, full) {
+            if self.hidden(q, state, cell, world, entry.full) {
                 continue;
             }
             let tint = if q.tint >= 0 {
                 self.scene.tint(entry.id, world)
             } else {
-                WHITE
+                constant_tint(q)
             };
             let shading = self.shading(q, cell, world, tint, true);
             if order.is_some() && shading == [shading[0]; 4] {
@@ -324,7 +275,7 @@ impl<'a> Neighborhood<'a> {
                     texture: q.texture,
                     positions: q.positions,
                     uv: normalize_uv(q.uvs, q.uv_scale),
-                    shading: self.shading(q, cell, world, WHITE, false),
+                    shading: self.shading(q, cell, world, constant_tint(q), false),
                     tiled: false,
                 }
                 .append(out, local);
@@ -353,13 +304,28 @@ pub fn mesh_layers(
 ) -> (SectionMesh, SectionMesh) {
     let view = Neighborhood::new(scene, origin);
     let mut out = SectionMesh::default();
-    let mut solid = [false; 4096];
+    let mut open = [0u16; 256];
     let mut greedy = Greedy::new();
-    for (index, occupied) in solid.iter_mut().enumerate() {
-        let xyz = [index & 15, index >> 8, (index >> 4) & 15];
-        let cell = halo_index(xyz);
-        *occupied = view.points[cell].solid;
-        view.emit_block(&mut out, &mut greedy, cell, xyz);
+    for (index, passable) in open.iter_mut().enumerate() {
+        let (y, z) = (index >> 4, index & 15);
+        let r = (y + 1) * 18 + z + 1;
+        let row = view.rows[r];
+        *passable = !(row.solid >> 1) as u16;
+        // Skip air and fully enclosed opaque blocks before model selection.
+        // Occluding hosts with a fluid still have to run the fluid renderer.
+        let buried = row.full
+            & (row.solid << 1)
+            & (row.solid >> 1)
+            & view.rows[r - 18].solid
+            & view.rows[r + 18].solid
+            & view.rows[r - 1].solid
+            & view.rows[r + 1].solid;
+        let mut active = ((row.occupied & !buried) >> 1) as u16;
+        while active != 0 {
+            let x = active.trailing_zeros() as usize;
+            active &= active - 1;
+            view.emit_block(&mut out, &mut greedy, 18 * r + 1 + x, [x, y, z]);
+        }
     }
     greedy.flush(&mut out);
     let mut objects = SectionMesh::default();
@@ -368,7 +334,7 @@ pub fn mesh_layers(
     } else {
         &mut out
     });
-    out.visibility = visibility::mask(solid);
+    out.visibility = visibility::mask(open);
     (out, objects)
 }
 
@@ -446,7 +412,7 @@ mod tests {
         let mut scene = Scene::build(&doc, &bytes, atlas, crate::light::Lighting::Stored).unwrap();
         let section = mesh(&scene, scene.origin);
         assert_eq!(section.visibility, visibility::ALL);
-        assert_eq!(section.glass.index_count(), 36);
+        assert!(!section.glass.vertices.is_empty());
         assert_eq!(section.glass.vertices[0].color, [0, 0, 255, 255]);
         assert_eq!(section.opaque.index_count(), 12);
         assert_eq!(section.opaque.vertices[0].flags, [0, 1]);

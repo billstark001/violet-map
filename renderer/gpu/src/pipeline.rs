@@ -75,7 +75,16 @@ fn oit_source(source: &str, atomic: bool) -> String {
     } else {
         include_str!("bounds.wgsl")
     };
-    [source, "\n", bounds, "\n", include_str!("oit.wgsl")].concat()
+    [
+        include_str!("lightmap.wgsl"),
+        "\n",
+        source,
+        "\n",
+        bounds,
+        "\n",
+        include_str!("oit.wgsl"),
+    ]
+    .concat()
 }
 
 pub(crate) fn oit_shader(device: &Device, source: &str, atomic: bool) -> ShaderModule {
@@ -127,6 +136,16 @@ fn shared_layout(device: &Device, map: bool, atomic: bool) -> BindGroupLayout {
     for id in 4..=7 {
         add(id, ShaderStages::FRAGMENT, float);
     }
+    add(
+        8,
+        ShaderStages::VERTEX,
+        texture(TextureSampleType::Float { filterable: true }),
+    );
+    add(
+        9,
+        ShaderStages::VERTEX,
+        BindingType::Sampler(SamplerBindingType::Filtering),
+    );
     add(
         10,
         ShaderStages::VERTEX,
@@ -246,12 +265,15 @@ impl Pipelines {
         targets: &Targets,
         camera: &Buffer,
         sprites: &Buffer,
+        lightmap: &crate::lightmap::Lightmap,
         material: Material<'_>,
     ) -> [BindGroup; 5] {
         PHASES.map(|stage| {
             let mut entries = Vec::with_capacity(11);
             let mut add = |binding, resource| entries.push(BindGroupEntry { binding, resource });
             add(0, camera.as_entire_binding());
+            add(8, BindingResource::TextureView(&lightmap.view));
+            add(9, BindingResource::Sampler(&lightmap.sampler));
             add(10, sprites.as_entire_binding());
             match material {
                 Material::Scene(atlas) => add(1, BindingResource::TextureView(atlas)),

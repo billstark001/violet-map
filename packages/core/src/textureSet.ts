@@ -45,6 +45,10 @@ export function collectTextureIds(bundle: AssetBundle, blockInfo: BlockInfoMap):
     }
     for (const variant of Object.values(renderer.variants ?? {})) collectRenderer(variant);
   };
+  for (const [id, parts] of Object.entries(bundle.renderers?.blocks ?? {})) {
+    if (!Object.hasOwn(bundle.blockstates, id)) continue;
+    for (const part of parts) collectRenderer(part);
+  }
   for (const definition of Object.values(bundle.renderers?.blockEntities ?? {})) collectRenderer(definition);
   for (const definition of Object.values(bundle.renderers?.entities ?? {})) collectRenderer(definition);
 
@@ -63,6 +67,7 @@ export function collectTextureIds(bundle: AssetBundle, blockInfo: BlockInfoMap):
     if (!info.fluid) continue;
     add(info.fluid.texture);
     add(info.fluid.flowTexture);
+    add(info.fluid.overlayTexture);
   }
   return [...ids];
 }

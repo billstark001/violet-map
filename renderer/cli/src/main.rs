@@ -104,7 +104,7 @@ fn main() -> Result<()> {
                 first_request.sky_darken = args.next().context("Missing sky value")?.parse()?
             }
             "--ambient" => {
-                first_request.ambient = args.next().context("Missing ambient value")?.parse()?
+                first_request.ambient = Some(args.next().context("Missing ambient value")?.parse()?)
             }
             "--gpu" => name = args.next().context("Missing GPU name")?,
             "--backend" => {

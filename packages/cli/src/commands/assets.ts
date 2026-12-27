@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { dirname, join } from 'node:path';
 import { resolvePath } from './paths.js';
+import { readClientProfile } from './importClient.js';
 import { extractMinecraftAssets } from './assetArchive.js';
 
 const MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
@@ -164,80 +165,25 @@ export function assetCommands(cacheDir: string) {
     }
   }
 
-  async function generateBiomes(versionId: string, outputFile: string) {
+  async function generate(versionId: string, outputFile: string, key: 'biomes' | 'dimensions') {
+    const info = await getVersionInfo(versionId);
+    const archive = join(cacheDir, versionId + '.jar');
+    if (!info.downloads.client.sha1) throw new Error('missing client checksum for ' + versionId);
+    await downloadFile(info.downloads.client.url, archive, info.downloads.client.sha1);
+    const profile = await readClientProfile(archive);
+    if (profile.version !== versionId)
+      throw new Error(`client version mismatch: expected ${versionId}, found ${profile.version}`);
     const output = resolvePath(outputFile);
-    const mcData = await importMinecraftData(versionId);
-    const biomeMap: Record<string, unknown> = {
-      default: {
-        temperature: 0.8,
-        downfall: 0.4,
-        effects: { sky_color: 7907327, fog_color: 12638463, water_color: 4159204 },
-      },
-    };
-    for (const b of mcData.biomesArray ?? []) {
-      biomeMap[`minecraft:${b.name}`] = {
-        temperature: b.temperature ?? 0.5,
-        downfall: b.rainfall ?? 0.5,
-        effects: {
-          sky_color: b.color ?? 7907327,
-          fog_color: 12638463,
-          water_color: 4159204,
-          ...(b.name === 'swamp' ? { foliage_color: 6975545, grass_color_modifier: 'swamp' } : {}),
-          ...(b.name === 'mangrove_swamp' ? { foliage_color: 9285927, grass_color_modifier: 'swamp' } : {}),
-          ...(b.name === 'dark_forest' ? { grass_color_modifier: 'dark_forest' } : {}),
-          ...(b.name === 'badlands' || b.name === 'wooded_badlands'
-            ? { grass_color: 9470285, foliage_color: 10387789 }
-            : {}),
-          ...(b.name === 'cherry_grove' ? { grass_color: 11983713, foliage_color: 11983713 } : {}),
-        },
-      };
-    }
     await mkdir(dirname(output), { recursive: true });
-    await writeFile(output, `${JSON.stringify(biomeMap, null, 2)}\n`);
-    console.log(`Generated biomes: ${output}`);
-  }
-
-  async function generateDimensions(versionId: string, outputFile: string) {
-    const output = resolvePath(outputFile);
-    const dimensions: Record<string, unknown> = {
-      'minecraft:overworld': { hasSkyLight: true, ambientLight: 0.03, sky: 'normal', defaultBiome: 'minecraft:plains' },
-      'minecraft:the_nether': {
-        hasSkyLight: false,
-        ambientLight: 0.25,
-        sky: 'nether',
-        defaultBiome: 'minecraft:nether_wastes',
-      },
-      'minecraft:the_end': { hasSkyLight: false, ambientLight: 0.18, sky: 'end', defaultBiome: 'minecraft:the_end' },
-    };
-    try {
-      const mcData = await importMinecraftData(versionId);
-      for (const dim of mcData.dimensionTypes ?? []) {
-        if (dimensions[dim.name]) continue;
-        dimensions[dim.name] = {
-          hasSkyLight: dim.hasSkylight ?? true,
-          ambientLight: dim.ambientLight ?? 0.03,
-          sky: dim.name.includes('nether') ? 'nether' : dim.name.includes('end') ? 'end' : 'normal',
-          defaultBiome: dim.defaultBiome ?? 'minecraft:plains',
-        };
-      }
-    } catch {
-      // minecraft-data does not expose dimensionTypes for every version.
-    }
-    await mkdir(dirname(output), { recursive: true });
-    await writeFile(output, `${JSON.stringify(dimensions, null, 2)}\n`);
-    console.log(`Generated dimensions: ${output}`);
-  }
-
-  async function importMinecraftData(versionId: string): Promise<any> {
-    const mcDataModule = await import('minecraft-data');
-    return mcDataModule.default(versionId);
+    await writeFile(output, JSON.stringify(profile[key], null, 2) + '\n');
+    console.log(`Generated ${key}: ${output}`);
   }
 
   return {
     list: listVersions,
     extract: extractAssets,
     extractAll: extractAllAssets,
-    generateBiomes,
-    generateDimensions,
+    generateBiomes: (version: string, output: string) => generate(version, output, 'biomes'),
+    generateDimensions: (version: string, output: string) => generate(version, output, 'dimensions'),
   };
 }

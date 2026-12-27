@@ -16,6 +16,7 @@ pub mod scene;
 pub mod source;
 pub mod stream;
 pub mod top_map;
+pub(crate) mod vanilla;
 pub mod world;
 
 pub fn ms(start: std::time::Instant, end: std::time::Instant) -> f64 {

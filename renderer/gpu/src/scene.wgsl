@@ -2,7 +2,7 @@
 struct Camera {
     view_proj: mat4x4<f32>,
     inv_proj: mat4x4<f32>,
-    lighting: vec4<f32>, // ambient, sky darkening, animation tick, reserved
+    tick: u32,
 }
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -13,7 +13,6 @@ struct SceneVertex {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) tint: vec4<f32>,
     @location(1) uv: vec2<f32>,
-    @location(2) light: vec2<f32>,
     @location(3) @interpolate(flat) rect: vec4<f32>,
     @location(4) @interpolate(flat) flags: vec2<u32>,
 }
@@ -24,12 +23,12 @@ fn vs_scene(@location(0) packed: vec4<u32>, @location(1) color: vec4<f32>,
             @location(4) light: vec2<f32>, @location(5) flags: vec2<u32>) -> SceneVertex {
     let position = origin + (vec3<f32>(packed.xyz) / 65535.0 * 18.0 - 1.0);
     let header = vec2<u32>(sprites[packed.w].xy);
-    let frame = sprites[header.x + u32(camera.lighting.z) % header.y];
+    let frame = sprites[header.x + camera.tick % header.y];
     // The streaming mesh format packs ordinary atlas coordinates and tiled rects into UNORM16.
     let rect = floor(frame * 65535.0 + 0.5) / 65535.0;
     let mapped = floor(mix(frame.xy, frame.zw, uv) * 65535.0 + 0.5) / 65535.0;
-    return SceneVertex(camera.view_proj * vec4<f32>(position, 1.0), color,
-                       select(mapped, uv, flags.x != 0u), light, rect, flags);
+    return SceneVertex(camera.view_proj * vec4<f32>(position, 1.0), vec4f(color.rgb * vertex_light(light), color.a),
+                       select(mapped, uv, flags.x != 0u), rect, flags);
 }
 
 fn sample_sprite(v: SceneVertex) -> vec4<f32> {
@@ -44,9 +43,7 @@ fn sample_sprite(v: SceneVertex) -> vec4<f32> {
 }
 
 fn lit(v: SceneVertex, texel: vec4<f32>) -> vec4<f32> {
-    let light = max(v.light.y, v.light.x * camera.lighting.y);
-    let brightness = mix(camera.lighting.x, 1.0, light);
-    return vec4<f32>(texel.rgb * v.tint.rgb * brightness, texel.a * v.tint.a);
+    return texel * v.tint;
 }
 
 @fragment

@@ -209,3 +209,149 @@ fn missing_empty_unmatched_and_cyclic_resources() {
     }
     assert_eq!(baker.model("test:absent"), *missing);
 }
+
+#[test]
+fn element_light_and_shade_override_survive_model_rotation() {
+    let mut model = slab();
+    let element = &mut model["elements"][0];
+    element["shade_direction_override"] = json!("north");
+    element["light_emission"] = json!(9);
+    let bundle = json!({"models":{"minecraft:slab":model}});
+    let q = Baker::new(&bundle, &atlas())
+        .model_rotated("slab", 90, 0, false)
+        .remove(0);
+    assert_eq!(q.shade_direction, Some(2));
+    assert_eq!(q.light_emission, 9);
+    assert_eq!(q.color, [255; 3]);
+}
+
+fn static_parts() -> (Value, HashMap<String, u32>) {
+    let bundle = crate::resources::builtin().unwrap();
+    let mut textures = atlas();
+    for parts in bundle["renderers"]["blocks"].as_object().unwrap().values() {
+        for part in parts.as_array().unwrap() {
+            let id = part["texture"].as_str().unwrap();
+            let index = textures.len() as u32 + 100;
+            textures.entry(id.to_owned()).or_insert(index);
+        }
+    }
+    (bundle, textures)
+}
+
+#[test]
+fn all_static_parts_bake_without_block_entities_or_inventory() {
+    let (bundle, textures) = static_parts();
+    let mut baker = Baker::new(&bundle, &textures);
+    let blocks = bundle["renderers"]["blocks"].as_object().unwrap();
+    assert_eq!(blocks.len(), 153);
+    for (name, parts) in blocks {
+        let mut state = json!({"name":name, "properties":{}});
+        crate::resources::fill_defaults(&mut state).unwrap();
+        for part in parts.as_array().unwrap() {
+            if let Some(condition) = part["when"].as_str() {
+                let (key, value) = condition.split_once('=').unwrap();
+                state["properties"][key] = json!(value);
+            }
+            let sprite = textures[part["texture"].as_str().unwrap()];
+            let baked = baker.bake(&state);
+            assert_eq!(baked.len(), 1);
+            let active = baker.conduit(&state);
+            let count = part["minFrame"].as_u64().unwrap_or(0) as usize;
+            let quads = &active
+                .as_ref()
+                .and_then(|c| c.pose(count))
+                .unwrap_or(&baked[0])
+                .quads;
+            assert!(quads.iter().any(|q| q.texture == sprite), "{state}");
+            for q in quads {
+                assert!(q.uvs.as_flattened().iter().all(|v| (0.0..=1.0).contains(v)));
+                assert!(
+                    q.positions
+                        .as_flattened()
+                        .iter()
+                        .all(|v| (-1.0..=2.0).contains(v))
+                );
+                let [a, b, c, d] = q.positions.map(glam::Vec3::from_array);
+                assert!(
+                    (b - a).cross(d - a).length_squared() > 1e-12,
+                    "degenerate {state}"
+                );
+                assert!((b + d - a - c).length() < 1e-5);
+            }
+        }
+    }
+}
+
+#[test]
+fn client_geometry_takes_precedence_unless_a_part_is_an_overlay() {
+    let (mut bundle, textures) = static_parts();
+    for block in [
+        "oak_sign",
+        "red_bed",
+        "chest",
+        "lectern",
+        "bell",
+        "enchanting_table",
+    ] {
+        bundle["blockstates"][format!("minecraft:{block}")] =
+            json!({"variants":{"":{"model":"block/fixture"}}});
+    }
+    bundle["models"]["minecraft:block/fixture"] = slab();
+    let mut baker = Baker::new(&bundle, &textures);
+    let mut count = |name: &str, props: Value| {
+        baker.bake(&json!({"name":format!("minecraft:{name}"),"properties":props}))[0]
+            .quads
+            .len()
+    };
+    assert_eq!(count("oak_sign", json!({"rotation":"3"})), 1);
+    assert_eq!(count("red_bed", json!({"part":"head"})), 1);
+    assert_eq!(count("chest", json!({"type":"single"})), 1);
+    assert_eq!(count("lectern", json!({"has_book":"false"})), 1);
+    assert!(count("lectern", json!({"has_book":"true"})) > 1);
+    assert!(count("enchanting_table", json!({})) > 1);
+    assert_eq!(count("bell", json!({})), 13);
+}
+
+#[test]
+fn particle_only_chest_has_a_rotated_latch_and_banner_uses_dye_color() {
+    let (mut bundle, textures) = static_parts();
+    bundle["blockstates"]["minecraft:chest"] = json!({"variants":{"":{"model":"block/chest"}}});
+    bundle["models"]["minecraft:block/chest"] = json!({"textures":{"particle":"block/oak_planks"}});
+    let mut baker = Baker::new(&bundle, &textures);
+    for (facing, axis, expected) in [
+        ("north", 2, 0.),
+        ("south", 2, 1.),
+        ("west", 0, 0.),
+        ("east", 0, 1.),
+    ] {
+        let chest = baker.bake(
+            &json!({"name":"minecraft:chest","properties":{"type":"single","facing":facing}}),
+        );
+        let quads = &chest[0].quads;
+        assert_eq!(quads.len(), 18);
+        assert!(quads.iter().any(|q| {
+            q.positions
+                .iter()
+                .all(|p| (p[axis] - expected).abs() < 1e-6)
+        }));
+    }
+    let red = baker.bake(&json!({"name":"minecraft:red_banner","properties":{"rotation":"4"}}));
+    assert!(red[0].quads.iter().any(|q| q.color[0] > q.color[1]));
+    assert!(red[0].quads.iter().any(|q| q.color == [255; 3]));
+}
+
+#[test]
+fn conduit_frame_visits_each_ring_position_once_in_xyz_order() {
+    let mut expected = Vec::new();
+    for x in -2i32..=2 {
+        for y in -2i32..=2 {
+            for z in -2i32..=2 {
+                if [x, y, z].contains(&0) && [x.abs(), y.abs(), z.abs()].contains(&2) {
+                    expected.push([x - 17, y + 2, z + 15]);
+                }
+            }
+        }
+    }
+    assert_eq!(expected.len(), 42);
+    assert!(Conduit::frame([-17, 2, 15]).eq(expected));
+}

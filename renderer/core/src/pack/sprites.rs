@@ -260,37 +260,43 @@ fn pack(doc: &mut Value, sprites: BTreeMap<String, Arc<Sprite>>) -> Result<Atlas
                 .filter(|(key, _)| key.as_str() != "__missing__"),
         )
         .collect();
+    // Keep IDs and animation table order stable. Place the tallest frames
+    // together so large entity skins don't waste a row of small block tiles.
+    let mut tiles: Vec<_> = order
+        .iter()
+        .flat_map(|(_, s)| std::iter::repeat_n((s.w + 2 * PAD, s.h + 2 * PAD), s.frames.len()))
+        .enumerate()
+        .collect();
+    tiles.sort_by_key(|&(_, (_, h))| std::cmp::Reverse(h));
     let mut size = 1usize;
-    let mut placements = Vec::new();
-    loop {
+    let mut placements = vec![(0usize, 0usize); tiles.len()];
+    let height = loop {
         if size > 2048 {
             bail!("texture atlas exceeds the 2048 x 2048 pack budget");
         }
-        placements.clear();
         let (mut x, mut y, mut row) = (0, 0, 0);
-        for (_, s) in &order {
-            let (w, h) = (s.w + 2 * PAD, s.h + 2 * PAD);
+        for &(index, (w, h)) in &tiles {
             if w > size {
                 y = size + 1;
                 break;
             }
-            for _ in &s.frames {
-                if x + w > size {
-                    x = 0;
-                    y += row;
-                    row = 0;
-                }
-                placements.push((x, y));
-                row = row.max(h);
-                x += w;
+            if x + w > size {
+                x = 0;
+                y += row;
+                row = 0;
             }
+            placements[index] = (x, y);
+            row = row.max(h);
+            x += w;
         }
         if y + row <= size {
-            break;
+            // Avoid quadrupling storage when one new skin spills over
+            // the edge of a square. Align rows for the first four mip levels.
+            break (y + row).next_multiple_of(16);
         }
         size *= 2;
-    }
-    let mut pixels = vec![0; size * size * 4];
+    };
+    let mut pixels = vec![0; size * height * 4];
     let mut positions = placements.into_iter();
     let mut index = json!({});
     for (name, s) in order {
@@ -319,8 +325,9 @@ fn pack(doc: &mut Value, sprites: BTreeMap<String, Arc<Sprite>>) -> Result<Atlas
                 let bottom = start(PAD + s.h - 1);
                 pixels.copy_within(bottom..bottom + width, start(PAD + s.h + v));
             }
-            let uv = |n: usize| (n + PAD) as f64 / size as f64;
-            rects.push(json!({"u0":uv(x),"v0":uv(y),"u1":uv(x+s.w),"v1":uv(y+s.h)}));
+            let u = |n: usize| (n + PAD) as f64 / size as f64;
+            let v = |n: usize| (n + PAD) as f64 / height as f64;
+            rects.push(json!({"u0":u(x),"v0":v(y),"u1":u(x+s.w),"v1":v(y+s.h)}));
         }
         let mut rect = rects[0].clone();
         if rects.len() > 1 {
@@ -331,7 +338,7 @@ fn pack(doc: &mut Value, sprites: BTreeMap<String, Arc<Sprite>>) -> Result<Atlas
     doc["atlas"] = index;
     Ok(Atlas {
         width: size as u32,
-        height: size as u32,
+        height: height as u32,
         pixels,
         table: Vec::new(),
     })
@@ -522,6 +529,7 @@ mod tests {
                 ("test:new".to_string(), Arc::new(new)),
             ]),
         )?;
+        assert_eq!((next.width, next.height), (64, 32));
         let restored = Sprite::existing(&next, &doc["atlas"]["test:old"], &mut budget)?;
         assert_eq!(restored.frames, [vec![1, 2, 3, 0], vec![4, 5, 6, 255]]);
         assert_eq!(restored.times, [3, 2]);

@@ -57,13 +57,16 @@ export interface ChunkIdentityPayload {
   missing?: boolean;
 }
 
+/** Mean visible color and whole-sprite opacity, normalized to [0,1]. */
+export type TextureAverages = Record<string, [number, number, number, number]>;
+
 export interface AtlasDocument {
-  schemaVersion: 1;
+  schemaVersion: 2;
   image: import('./resourceTypes.js').ArtifactRef;
   width: number;
   height: number;
   index: AtlasIndex;
-  avgColors: Record<string, [number, number, number]>;
+  avgColors: TextureAverages;
   hasAlpha: TextureAlphaMap;
 }
 
@@ -73,7 +76,7 @@ export interface TextureAtlasManifest {
   width: number;
   height: number;
   index: AtlasIndex;
-  avgColors: Record<string, [number, number, number]>;
+  avgColors: TextureAverages;
   hasAlpha: TextureAlphaMap;
 }
 

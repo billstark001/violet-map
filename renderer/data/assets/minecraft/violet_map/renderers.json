@@ -1,158 +1,2195 @@
 {
-  "blockEntities": {
-    "minecraft:chest": {
-      "model": "minecraft:violet_map/block_entity/chest",
-      "layer": "opaque",
-      "texture": "minecraft:entity/chest/normal",
-      "variants": {
-        "type=left": {
-          "model": "minecraft:violet_map/block_entity/chest_right",
-          "texture": "minecraft:entity/chest/normal_left"
-        },
-        "type=right": {
-          "model": "minecraft:violet_map/block_entity/chest_left",
-          "texture": "minecraft:entity/chest/normal_right"
-        }
+  "blocks": {
+    "minecraft:acacia_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/acacia",
+        "when": "attached=false",
+        "rotation": "rotation"
       },
-      "rotationY": { "property": "facing", "values": { "north": 180, "south": 0, "west": 90, "east": 270 } }
-    },
-    "minecraft:trapped_chest": {
-      "model": "minecraft:violet_map/block_entity/trapped_chest",
-      "layer": "opaque",
-      "texture": "minecraft:entity/chest/trapped",
-      "variants": {
-        "type=left": {
-          "model": "minecraft:violet_map/block_entity/chest_right",
-          "texture": "minecraft:entity/chest/trapped_left"
-        },
-        "type=right": {
-          "model": "minecraft:violet_map/block_entity/chest_left",
-          "texture": "minecraft:entity/chest/trapped_right"
-        }
-      },
-      "rotationY": { "property": "facing", "values": { "north": 180, "south": 0, "west": 90, "east": 270 } }
-    },
-    "minecraft:ender_chest": {
-      "model": "minecraft:violet_map/block_entity/ender_chest",
-      "layer": "opaque",
-      "texture": "minecraft:entity/chest/ender",
-      "rotationY": { "property": "facing", "values": { "north": 180, "south": 0, "west": 90, "east": 270 } }
-    },
-    "minecraft:sign": {
-      "model": "minecraft:violet_map/block_entity/sign_standing",
-      "layer": "cutout",
-      "textureByBlock": {
-        "minecraft:oak_sign": "minecraft:entity/signs/oak",
-        "minecraft:spruce_sign": "minecraft:entity/signs/spruce",
-        "minecraft:birch_sign": "minecraft:entity/signs/birch",
-        "minecraft:jungle_sign": "minecraft:entity/signs/jungle",
-        "minecraft:acacia_sign": "minecraft:entity/signs/acacia",
-        "minecraft:dark_oak_sign": "minecraft:entity/signs/dark_oak",
-        "minecraft:mangrove_sign": "minecraft:entity/signs/mangrove",
-        "minecraft:cherry_sign": "minecraft:entity/signs/cherry",
-        "minecraft:bamboo_sign": "minecraft:entity/signs/bamboo",
-        "minecraft:crimson_sign": "minecraft:entity/signs/crimson",
-        "minecraft:warped_sign": "minecraft:entity/signs/warped",
-        "minecraft:pale_oak_sign": "minecraft:entity/signs/pale_oak",
-        "minecraft:oak_wall_sign": "minecraft:entity/signs/oak",
-        "minecraft:spruce_wall_sign": "minecraft:entity/signs/spruce",
-        "minecraft:birch_wall_sign": "minecraft:entity/signs/birch",
-        "minecraft:jungle_wall_sign": "minecraft:entity/signs/jungle",
-        "minecraft:acacia_wall_sign": "minecraft:entity/signs/acacia",
-        "minecraft:dark_oak_wall_sign": "minecraft:entity/signs/dark_oak",
-        "minecraft:mangrove_wall_sign": "minecraft:entity/signs/mangrove",
-        "minecraft:cherry_wall_sign": "minecraft:entity/signs/cherry",
-        "minecraft:bamboo_wall_sign": "minecraft:entity/signs/bamboo",
-        "minecraft:crimson_wall_sign": "minecraft:entity/signs/crimson",
-        "minecraft:warped_wall_sign": "minecraft:entity/signs/warped",
-        "minecraft:pale_oak_wall_sign": "minecraft:entity/signs/pale_oak"
-      },
-      "rotationY": {
-        "property": "rotation",
-        "values": {
-          "0": 0,
-          "1": 22.5,
-          "2": 45,
-          "3": 67.5,
-          "4": 90,
-          "5": 112.5,
-          "6": 135,
-          "7": 157.5,
-          "8": 180,
-          "9": 202.5,
-          "10": 225,
-          "11": 247.5,
-          "12": 270,
-          "13": 292.5,
-          "14": 315,
-          "15": 337.5
-        }
-      },
-      "variants": {
-        "rotation=": {
-          "model": "minecraft:violet_map/block_entity/sign_wall",
-          "rotationY": { "property": "facing", "values": { "north": 180, "south": 0, "west": 90, "east": 270 } }
-        }
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/acacia",
+        "when": "attached=true",
+        "rotation": "rotation"
       }
-    },
-    "minecraft:hanging_sign": {
-      "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
-      "layer": "cutout",
-      "textureByBlock": {
-        "minecraft:oak_hanging_sign": "minecraft:entity/signs/hanging/oak",
-        "minecraft:spruce_hanging_sign": "minecraft:entity/signs/hanging/spruce",
-        "minecraft:birch_hanging_sign": "minecraft:entity/signs/hanging/birch",
-        "minecraft:jungle_hanging_sign": "minecraft:entity/signs/hanging/jungle",
-        "minecraft:acacia_hanging_sign": "minecraft:entity/signs/hanging/acacia",
-        "minecraft:dark_oak_hanging_sign": "minecraft:entity/signs/hanging/dark_oak",
-        "minecraft:mangrove_hanging_sign": "minecraft:entity/signs/hanging/mangrove",
-        "minecraft:cherry_hanging_sign": "minecraft:entity/signs/hanging/cherry",
-        "minecraft:bamboo_hanging_sign": "minecraft:entity/signs/hanging/bamboo",
-        "minecraft:crimson_hanging_sign": "minecraft:entity/signs/hanging/crimson",
-        "minecraft:warped_hanging_sign": "minecraft:entity/signs/hanging/warped",
-        "minecraft:pale_oak_hanging_sign": "minecraft:entity/signs/hanging/pale_oak",
-        "minecraft:oak_wall_hanging_sign": "minecraft:entity/signs/hanging/oak",
-        "minecraft:spruce_wall_hanging_sign": "minecraft:entity/signs/hanging/spruce",
-        "minecraft:birch_wall_hanging_sign": "minecraft:entity/signs/hanging/birch",
-        "minecraft:jungle_wall_hanging_sign": "minecraft:entity/signs/hanging/jungle",
-        "minecraft:acacia_wall_hanging_sign": "minecraft:entity/signs/hanging/acacia",
-        "minecraft:dark_oak_wall_hanging_sign": "minecraft:entity/signs/hanging/dark_oak",
-        "minecraft:mangrove_wall_hanging_sign": "minecraft:entity/signs/hanging/mangrove",
-        "minecraft:cherry_wall_hanging_sign": "minecraft:entity/signs/hanging/cherry",
-        "minecraft:bamboo_wall_hanging_sign": "minecraft:entity/signs/hanging/bamboo",
-        "minecraft:crimson_wall_hanging_sign": "minecraft:entity/signs/hanging/crimson",
-        "minecraft:warped_wall_hanging_sign": "minecraft:entity/signs/hanging/warped",
-        "minecraft:pale_oak_wall_hanging_sign": "minecraft:entity/signs/hanging/pale_oak"
-      },
-      "rotationY": {
-        "property": "rotation",
-        "values": {
-          "0": 0,
-          "1": 22.5,
-          "2": 45,
-          "3": 67.5,
-          "4": 90,
-          "5": 112.5,
-          "6": 135,
-          "7": 157.5,
-          "8": 180,
-          "9": 202.5,
-          "10": 225,
-          "11": 247.5,
-          "12": 270,
-          "13": 292.5,
-          "14": 315,
-          "15": 337.5
-        }
-      },
-      "variants": {
-        "attached=true": { "model": "minecraft:violet_map/block_entity/hanging_sign_middle" },
-        "attached=": {
-          "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
-          "rotationY": { "property": "facing", "values": { "north": 180, "south": 0, "west": 90, "east": 270 } }
-        }
+    ],
+    "minecraft:acacia_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/acacia",
+        "rotation": "rotation"
       }
-    }
-  },
-  "entities": {}
+    ],
+    "minecraft:acacia_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/acacia",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:acacia_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/acacia",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:bamboo_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/bamboo",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/bamboo",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:bamboo_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/bamboo",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:bamboo_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/bamboo",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:bamboo_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/bamboo",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:bell": [
+      {
+        "model": "minecraft:violet_map/block_entity/bell",
+        "texture": "minecraft:entity/bell/bell_body",
+        "overlay": true
+      }
+    ],
+    "minecraft:birch_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/birch",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/birch",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:birch_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/birch",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:birch_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/birch",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:birch_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/birch",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:black_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 1908001
+      }
+    ],
+    "minecraft:black_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/black",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/black",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:black_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_black",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_black",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_black",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_black",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_black",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_black",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:black_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 1908001
+      }
+    ],
+    "minecraft:blue_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 3949738
+      }
+    ],
+    "minecraft:blue_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/blue",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/blue",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:blue_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_blue",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_blue",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_blue",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_blue",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_blue",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_blue",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:blue_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 3949738
+      }
+    ],
+    "minecraft:brown_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 8606770
+      }
+    ],
+    "minecraft:brown_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/brown",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/brown",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:brown_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_brown",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_brown",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_brown",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_brown",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_brown",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_brown",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:brown_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 8606770
+      }
+    ],
+    "minecraft:cherry_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/cherry",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/cherry",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:cherry_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/cherry",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:cherry_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/cherry",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:cherry_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/cherry",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/normal",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/normal_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/normal_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:conduit": [
+      {
+        "model": "minecraft:violet_map/block_entity/conduit",
+        "texture": "minecraft:entity/conduit/base",
+        "frame": {
+          "materials": [
+            "minecraft:dark_prismarine",
+            "minecraft:prismarine",
+            "minecraft:prismarine_bricks",
+            "minecraft:sea_lantern"
+          ],
+          "active": 16,
+          "hunting": 42
+        },
+        "maxFrame": 15
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/conduit_cage",
+        "texture": "minecraft:entity/conduit/cage",
+        "minFrame": 16
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/conduit_eye",
+        "texture": "minecraft:entity/conduit/closed_eye",
+        "minFrame": 16,
+        "maxFrame": 41
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/conduit_eye",
+        "texture": "minecraft:entity/conduit/open_eye",
+        "minFrame": 42
+      }
+    ],
+    "minecraft:copper_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/copper",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/copper_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/copper_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:copper_golem_statue": [
+      {
+        "model": "minecraft:violet_map/block_entity/golem_standing",
+        "texture": "minecraft:entity/copper_golem/copper_golem",
+        "when": "copper_golem_pose=standing",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_sitting",
+        "texture": "minecraft:entity/copper_golem/copper_golem",
+        "when": "copper_golem_pose=sitting",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_running",
+        "texture": "minecraft:entity/copper_golem/copper_golem",
+        "when": "copper_golem_pose=running",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_star",
+        "texture": "minecraft:entity/copper_golem/copper_golem",
+        "when": "copper_golem_pose=star",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:creeper_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/creeper_head",
+        "texture": "minecraft:entity/creeper/creeper",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:creeper_wall_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/creeper_wall_head",
+        "texture": "minecraft:entity/creeper/creeper",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:crimson_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/crimson",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/crimson",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:crimson_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/crimson",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:crimson_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/crimson",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:crimson_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/crimson",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:cyan_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 1481884
+      }
+    ],
+    "minecraft:cyan_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/cyan",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/cyan",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:cyan_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_cyan",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_cyan",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_cyan",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_cyan",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_cyan",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_cyan",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:cyan_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 1481884
+      }
+    ],
+    "minecraft:dark_oak_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/dark_oak",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/dark_oak",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:dark_oak_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/dark_oak",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:dark_oak_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/dark_oak",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:dark_oak_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/dark_oak",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:decorated_pot": [
+      {
+        "model": "minecraft:violet_map/block_entity/pot",
+        "texture": "minecraft:entity/decorated_pot/decorated_pot_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/pot_sides",
+        "texture": "minecraft:entity/decorated_pot/decorated_pot_side",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:dragon_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/dragon_head",
+        "texture": "minecraft:entity/enderdragon/dragon",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:dragon_wall_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/dragon_wall_head",
+        "texture": "minecraft:entity/enderdragon/dragon",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:enchanting_table": [
+      {
+        "model": "minecraft:violet_map/block_entity/enchanting_book",
+        "texture": "minecraft:entity/enchantment/enchanting_table_book",
+        "overlay": true
+      }
+    ],
+    "minecraft:end_gateway": [
+      { "model": "minecraft:violet_map/block_entity/gateway", "texture": "minecraft:entity/end_portal/end_portal" }
+    ],
+    "minecraft:end_portal": [
+      { "model": "minecraft:violet_map/block_entity/portal", "texture": "minecraft:entity/end_portal/end_portal" }
+    ],
+    "minecraft:ender_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/ender",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:exposed_copper_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/copper_exposed",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/copper_exposed_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/copper_exposed_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:exposed_copper_golem_statue": [
+      {
+        "model": "minecraft:violet_map/block_entity/golem_standing",
+        "texture": "minecraft:entity/copper_golem/copper_golem_exposed",
+        "when": "copper_golem_pose=standing",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_sitting",
+        "texture": "minecraft:entity/copper_golem/copper_golem_exposed",
+        "when": "copper_golem_pose=sitting",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_running",
+        "texture": "minecraft:entity/copper_golem/copper_golem_exposed",
+        "when": "copper_golem_pose=running",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_star",
+        "texture": "minecraft:entity/copper_golem/copper_golem_exposed",
+        "when": "copper_golem_pose=star",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:gray_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 4673362
+      }
+    ],
+    "minecraft:gray_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/gray",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/gray",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:gray_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_gray",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_gray",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_gray",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_gray",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_gray",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_gray",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:gray_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 4673362
+      }
+    ],
+    "minecraft:green_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 6192150
+      }
+    ],
+    "minecraft:green_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/green",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/green",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:green_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_green",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_green",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_green",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_green",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_green",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_green",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:green_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 6192150
+      }
+    ],
+    "minecraft:jungle_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/jungle",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/jungle",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:jungle_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/jungle",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:jungle_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/jungle",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:jungle_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/jungle",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:lectern": [
+      {
+        "model": "minecraft:violet_map/block_entity/lectern_book",
+        "texture": "minecraft:entity/enchantment/enchanting_table_book",
+        "when": "has_book=true",
+        "rotation": "facing",
+        "overlay": true
+      }
+    ],
+    "minecraft:light_blue_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 3847130
+      }
+    ],
+    "minecraft:light_blue_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/light_blue",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/light_blue",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:light_blue_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_light_blue",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_light_blue",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_light_blue",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_light_blue",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_light_blue",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_light_blue",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:light_blue_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 3847130
+      }
+    ],
+    "minecraft:light_gray_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 10329495
+      }
+    ],
+    "minecraft:light_gray_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/light_gray",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/light_gray",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:light_gray_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_light_gray",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_light_gray",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_light_gray",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_light_gray",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_light_gray",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_light_gray",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:light_gray_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 10329495
+      }
+    ],
+    "minecraft:lime_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 8439583
+      }
+    ],
+    "minecraft:lime_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/lime",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/lime",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:lime_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_lime",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_lime",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_lime",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_lime",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_lime",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_lime",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:lime_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 8439583
+      }
+    ],
+    "minecraft:magenta_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 13061821
+      }
+    ],
+    "minecraft:magenta_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/magenta",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/magenta",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:magenta_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_magenta",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_magenta",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_magenta",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_magenta",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_magenta",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_magenta",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:magenta_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 13061821
+      }
+    ],
+    "minecraft:mangrove_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/mangrove",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/mangrove",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:mangrove_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/mangrove",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:mangrove_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/mangrove",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:mangrove_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/mangrove",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:oak_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/oak",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/oak",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:oak_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/oak",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:oak_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/oak",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:oak_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/oak",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:orange_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 16351261
+      }
+    ],
+    "minecraft:orange_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/orange",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/orange",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:orange_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_orange",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_orange",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_orange",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_orange",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_orange",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_orange",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:orange_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 16351261
+      }
+    ],
+    "minecraft:oxidized_copper_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/copper_oxidized",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/copper_oxidized_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/copper_oxidized_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:oxidized_copper_golem_statue": [
+      {
+        "model": "minecraft:violet_map/block_entity/golem_standing",
+        "texture": "minecraft:entity/copper_golem/copper_golem_oxidized",
+        "when": "copper_golem_pose=standing",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_sitting",
+        "texture": "minecraft:entity/copper_golem/copper_golem_oxidized",
+        "when": "copper_golem_pose=sitting",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_running",
+        "texture": "minecraft:entity/copper_golem/copper_golem_oxidized",
+        "when": "copper_golem_pose=running",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_star",
+        "texture": "minecraft:entity/copper_golem/copper_golem_oxidized",
+        "when": "copper_golem_pose=star",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:pale_oak_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/pale_oak",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/pale_oak",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:pale_oak_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/pale_oak",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:pale_oak_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/pale_oak",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:pale_oak_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/pale_oak",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:piglin_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/piglin_head",
+        "texture": "minecraft:entity/piglin/piglin",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:piglin_wall_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/piglin_wall_head",
+        "texture": "minecraft:entity/piglin/piglin",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:pink_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 15961002
+      }
+    ],
+    "minecraft:pink_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/pink",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/pink",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:pink_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_pink",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_pink",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_pink",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_pink",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_pink",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_pink",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:pink_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 15961002
+      }
+    ],
+    "minecraft:player_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/player_head",
+        "texture": "minecraft:entity/player/slim/steve",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:player_wall_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/player_wall_head",
+        "texture": "minecraft:entity/player/slim/steve",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:purple_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 8991416
+      }
+    ],
+    "minecraft:purple_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/purple",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/purple",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:purple_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_purple",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_purple",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_purple",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_purple",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_purple",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_purple",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:purple_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 8991416
+      }
+    ],
+    "minecraft:red_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 11546150
+      }
+    ],
+    "minecraft:red_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/red",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/red",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:red_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_red",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_red",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_red",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_red",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_red",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_red",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:red_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 11546150
+      }
+    ],
+    "minecraft:shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:skeleton_skull": [
+      {
+        "model": "minecraft:violet_map/block_entity/skeleton_skull",
+        "texture": "minecraft:entity/skeleton/skeleton",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:skeleton_wall_skull": [
+      {
+        "model": "minecraft:violet_map/block_entity/skeleton_wall_skull",
+        "texture": "minecraft:entity/skeleton/skeleton",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:spruce_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/spruce",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/spruce",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:spruce_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/spruce",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:spruce_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/spruce",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:spruce_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/spruce",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:trapped_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/trapped",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/trapped_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/trapped_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:warped_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling",
+        "texture": "minecraft:entity/signs/hanging/warped",
+        "when": "attached=false",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_ceiling_middle",
+        "texture": "minecraft:entity/signs/hanging/warped",
+        "when": "attached=true",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:warped_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_standing",
+        "texture": "minecraft:entity/signs/warped",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:warped_wall_hanging_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/hanging_sign_wall",
+        "texture": "minecraft:entity/signs/hanging/warped",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:warped_wall_sign": [
+      {
+        "model": "minecraft:violet_map/block_entity/sign_wall",
+        "texture": "minecraft:entity/signs/warped",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:waxed_copper_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/copper",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/copper_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/copper_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:waxed_copper_golem_statue": [
+      {
+        "model": "minecraft:violet_map/block_entity/golem_standing",
+        "texture": "minecraft:entity/copper_golem/copper_golem",
+        "when": "copper_golem_pose=standing",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_sitting",
+        "texture": "minecraft:entity/copper_golem/copper_golem",
+        "when": "copper_golem_pose=sitting",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_running",
+        "texture": "minecraft:entity/copper_golem/copper_golem",
+        "when": "copper_golem_pose=running",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_star",
+        "texture": "minecraft:entity/copper_golem/copper_golem",
+        "when": "copper_golem_pose=star",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:waxed_exposed_copper_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/copper_exposed",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/copper_exposed_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/copper_exposed_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:waxed_exposed_copper_golem_statue": [
+      {
+        "model": "minecraft:violet_map/block_entity/golem_standing",
+        "texture": "minecraft:entity/copper_golem/copper_golem_exposed",
+        "when": "copper_golem_pose=standing",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_sitting",
+        "texture": "minecraft:entity/copper_golem/copper_golem_exposed",
+        "when": "copper_golem_pose=sitting",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_running",
+        "texture": "minecraft:entity/copper_golem/copper_golem_exposed",
+        "when": "copper_golem_pose=running",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_star",
+        "texture": "minecraft:entity/copper_golem/copper_golem_exposed",
+        "when": "copper_golem_pose=star",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:waxed_oxidized_copper_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/copper_oxidized",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/copper_oxidized_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/copper_oxidized_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:waxed_oxidized_copper_golem_statue": [
+      {
+        "model": "minecraft:violet_map/block_entity/golem_standing",
+        "texture": "minecraft:entity/copper_golem/copper_golem_oxidized",
+        "when": "copper_golem_pose=standing",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_sitting",
+        "texture": "minecraft:entity/copper_golem/copper_golem_oxidized",
+        "when": "copper_golem_pose=sitting",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_running",
+        "texture": "minecraft:entity/copper_golem/copper_golem_oxidized",
+        "when": "copper_golem_pose=running",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_star",
+        "texture": "minecraft:entity/copper_golem/copper_golem_oxidized",
+        "when": "copper_golem_pose=star",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:waxed_weathered_copper_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/copper_weathered",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/copper_weathered_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/copper_weathered_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:waxed_weathered_copper_golem_statue": [
+      {
+        "model": "minecraft:violet_map/block_entity/golem_standing",
+        "texture": "minecraft:entity/copper_golem/copper_golem_weathered",
+        "when": "copper_golem_pose=standing",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_sitting",
+        "texture": "minecraft:entity/copper_golem/copper_golem_weathered",
+        "when": "copper_golem_pose=sitting",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_running",
+        "texture": "minecraft:entity/copper_golem/copper_golem_weathered",
+        "when": "copper_golem_pose=running",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_star",
+        "texture": "minecraft:entity/copper_golem/copper_golem_weathered",
+        "when": "copper_golem_pose=star",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:weathered_copper_chest": [
+      {
+        "model": "minecraft:violet_map/block_entity/chest",
+        "texture": "minecraft:entity/chest/copper_weathered",
+        "when": "type=single",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_left",
+        "texture": "minecraft:entity/chest/copper_weathered_left",
+        "when": "type=left",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/chest_right",
+        "texture": "minecraft:entity/chest/copper_weathered_right",
+        "when": "type=right",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:weathered_copper_golem_statue": [
+      {
+        "model": "minecraft:violet_map/block_entity/golem_standing",
+        "texture": "minecraft:entity/copper_golem/copper_golem_weathered",
+        "when": "copper_golem_pose=standing",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_sitting",
+        "texture": "minecraft:entity/copper_golem/copper_golem_weathered",
+        "when": "copper_golem_pose=sitting",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_running",
+        "texture": "minecraft:entity/copper_golem/copper_golem_weathered",
+        "when": "copper_golem_pose=running",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/golem_star",
+        "texture": "minecraft:entity/copper_golem/copper_golem_weathered",
+        "when": "copper_golem_pose=star",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:white_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 16383998
+      }
+    ],
+    "minecraft:white_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/white",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/white",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:white_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_white",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_white",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_white",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_white",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_white",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_white",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:white_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 16383998
+      }
+    ],
+    "minecraft:wither_skeleton_skull": [
+      {
+        "model": "minecraft:violet_map/block_entity/wither_skeleton_skull",
+        "texture": "minecraft:entity/skeleton/wither_skeleton",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:wither_skeleton_wall_skull": [
+      {
+        "model": "minecraft:violet_map/block_entity/wither_skeleton_wall_skull",
+        "texture": "minecraft:entity/skeleton/wither_skeleton",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:yellow_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "rotation"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "rotation",
+        "color": 16701501
+      }
+    ],
+    "minecraft:yellow_bed": [
+      {
+        "model": "minecraft:violet_map/block_entity/bed_head",
+        "texture": "minecraft:entity/bed/yellow",
+        "when": "part=head",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/bed_foot",
+        "texture": "minecraft:entity/bed/yellow",
+        "when": "part=foot",
+        "rotation": "facing"
+      }
+    ],
+    "minecraft:yellow_shulker_box": [
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_down",
+        "texture": "minecraft:entity/shulker/shulker_yellow",
+        "when": "facing=down"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_up",
+        "texture": "minecraft:entity/shulker/shulker_yellow",
+        "when": "facing=up"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_north",
+        "texture": "minecraft:entity/shulker/shulker_yellow",
+        "when": "facing=north"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_south",
+        "texture": "minecraft:entity/shulker/shulker_yellow",
+        "when": "facing=south"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_west",
+        "texture": "minecraft:entity/shulker/shulker_yellow",
+        "when": "facing=west"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/shulker_east",
+        "texture": "minecraft:entity/shulker/shulker_yellow",
+        "when": "facing=east"
+      }
+    ],
+    "minecraft:yellow_wall_banner": [
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall",
+        "texture": "minecraft:entity/banner/banner_base",
+        "rotation": "facing"
+      },
+      {
+        "model": "minecraft:violet_map/block_entity/banner_wall_flag",
+        "texture": "minecraft:entity/banner/base",
+        "rotation": "facing",
+        "color": 16701501
+      }
+    ],
+    "minecraft:zombie_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/zombie_head",
+        "texture": "minecraft:entity/zombie/zombie",
+        "rotation": "rotation"
+      }
+    ],
+    "minecraft:zombie_wall_head": [
+      {
+        "model": "minecraft:violet_map/block_entity/zombie_wall_head",
+        "texture": "minecraft:entity/zombie/zombie",
+        "rotation": "facing"
+      }
+    ]
+  }
 }

@@ -4,6 +4,49 @@ use super::{Column, Section, air, id};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 
+// A section may store either 4³ biome cells or one index per voxel.
+// Publication and the stream palette both support up to 64 distinct biomes.
+const MAX_BIOME_WORDS: usize = 4096usize.div_ceil(64 / 6);
+
+fn biome_words(palette_len: usize, words: Vec<u64>) -> Result<Vec<u64>> {
+    if palette_len == 1 {
+        ensure!(words.is_empty(), "unexpected single-biome indices");
+        return Ok(words);
+    }
+    let width = super::bits(palette_len, 1);
+    let per_word = 64 / width;
+    let compact = 64usize.div_ceil(per_word);
+    let full = words.len() == 4096usize.div_ceil(per_word);
+    ensure!(
+        full || words.len() == compact,
+        "invalid packed biome array length {}",
+        words.len()
+    );
+    let mask = (1u64 << width) - 1;
+    let index = |i: usize| (words[i / per_word] >> (width * (i % per_word))) & mask;
+    // Reject bad indices even in cells dropped by center sampling. Ignore
+    // padding at each word boundary and after the last packed index.
+    if !palette_len.is_power_of_two() {
+        let cells = if full { 4096 } else { 64 };
+        ensure!(
+            (0..cells).all(|i| index(i) < palette_len as u64),
+            "invalid biome index"
+        );
+    }
+    if !full {
+        return Ok(words);
+    }
+    // Match terrainOnly: sample the center of each quart in YZX order.
+    let mut reduced = vec![0; compact];
+    for cell in 0..64 {
+        let x = (cell & 3) * 4 + 2;
+        let z = ((cell >> 2) & 3) * 4 + 2;
+        let y = (cell >> 4) * 4 + 2;
+        reduced[cell / per_word] |= index(y * 256 + z * 16 + x) << (width * (cell % per_word));
+    }
+    Ok(reduced)
+}
+
 struct Reader<'a> {
     rest: &'a [u8],
     retain_entity_fields: bool,
@@ -161,7 +204,7 @@ impl<'a> Reader<'a> {
 
     fn container(&mut self, biome: bool) -> Result<(Vec<Value>, Vec<u64>)> {
         let mut palette = Vec::new();
-        let mut data = Vec::new();
+        let mut data = None;
         while let Some((tag, name)) = self.field()? {
             match (tag, name) {
                 (9, b"palette") => {
@@ -175,16 +218,23 @@ impl<'a> Reader<'a> {
                         palette.push(self.palette_entry(kind, biome)?);
                     }
                 }
-                (12, b"data") => data = self.long_array(if biome { 64 } else { 4096 })?,
+                (12, b"data") => {
+                    ensure!(data.is_none(), "duplicate packed palette indices");
+                    data = Some(self.long_array(if biome { MAX_BIOME_WORDS } else { 4096 })?);
+                }
                 _ => self.skip(tag, 0)?,
             }
         }
         ensure!(!palette.is_empty(), "missing section palette");
+        let data = data.unwrap_or_default();
+        if biome {
+            let reduced = biome_words(palette.len(), data)?;
+            return Ok((palette, reduced));
+        }
         if palette.len() > 1 {
-            let (count, minimum) = if biome { (64usize, 1) } else { (4096usize, 4) };
-            let per_word = 64 / super::bits(palette.len(), minimum);
+            let per_word = 64 / super::bits(palette.len(), 4);
             ensure!(
-                data.len() >= count.div_ceil(per_word),
+                data.len() >= 4096usize.div_ceil(per_word),
                 "truncated packed palette indices"
             );
         }

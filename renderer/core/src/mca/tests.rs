@@ -1,6 +1,19 @@
 use super::*;
 
 #[test]
+fn height_candidates_preserve_stable_order() {
+    for guess in 0usize..=32 {
+        for words in 0..=65 {
+            let mut reference: Vec<usize> = (1..=16)
+                .filter(|width| 256usize.div_ceil(64 / width) == words)
+                .collect();
+            reference.sort_by_key(|width| width.abs_diff(guess));
+            assert!(height_widths(guess, words).eq(reference));
+        }
+    }
+}
+
+#[test]
 fn packed_indices_and_light_use_java_order() {
     let indices = unpack::<14>(&[(13 << 55) | 3 | (15 << 60), 22 | (11 << 5)], 5);
     assert_eq!(
@@ -107,14 +120,14 @@ fn reject_bad_selection_before_reading_files() {
 }
 
 #[test]
-#[ignore = "requires VIOLET_MCA_TEST_SAVE and the matching local TypeScript fixture"]
+#[ignore = "requires VIOLET_MCA_TEST_SAVE and a matching TypeScript or --prepare fixture"]
 fn compare_local_fixture() -> Result<()> {
     let save = std::env::var("VIOLET_MCA_TEST_SAVE")?;
     let path = std::env::var("VIOLET_MCA_TEST_FIXTURE")
         .unwrap_or_else(|_| "../results/fixtures/real".into());
     let dir = Path::new(&path);
-    let expected: Value = serde_json::from_slice(&std::fs::read(dir.join("scene.json"))?)?;
-    let (doc, cells) = read(
+    let mut expected: Value = serde_json::from_slice(&std::fs::read(dir.join("scene.json"))?)?;
+    let (mut doc, cells) = read(
         Path::new(&save),
         serde_json::from_value(expected["origin"].clone())?,
         serde_json::from_value(expected["size"].clone())?,
@@ -126,6 +139,15 @@ fn compare_local_fixture() -> Result<()> {
         None,
         "first differing cell byte"
     );
+    // Raw compact palettes omit default properties. Prepared snapshots and
+    // streamed columns expand them when binding the client registry.
+    if doc["worldDataVersion"].as_i64().is_some_and(|v| v >= 5023) {
+        for source in [&mut doc, &mut expected] {
+            for state in source["palette"].as_array_mut().unwrap() {
+                crate::resources::fill_defaults(state)?;
+            }
+        }
+    }
     // Pass both sides through the same JSON parser before comparing positions.
     let serialized: Value = serde_json::from_slice(&serde_json::to_vec(&doc)?)?;
     for (field, value) in serialized.as_object().unwrap() {
@@ -135,7 +157,7 @@ fn compare_local_fixture() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires VIOLET_MCA_TEST_SAVE and matching local TypeScript fixture"]
+#[ignore = "requires VIOLET_MCA_TEST_SAVE and a matching TypeScript or --prepare fixture"]
 fn stream_matches_fixture_interior_and_halos() -> Result<()> {
     let save = std::path::PathBuf::from(std::env::var("VIOLET_MCA_TEST_SAVE")?);
     let modern = save.join("dimensions/minecraft/overworld");
@@ -172,7 +194,7 @@ fn stream_matches_fixture_interior_and_halos() -> Result<()> {
                 .map(|c| c.decode())
                 .transpose()?
                 .unwrap_or_default();
-            stream.put(&key, cx, cz, true, &raw, &side)?;
+            stream.put(&key, [cx, cz], true, Default::default(), &raw, &side)?;
             keys.push((key, cx, cz));
         }
     }
@@ -208,4 +230,70 @@ fn stream_matches_fixture_interior_and_halos() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn biome_column(count: usize, data: &[u64], compounds: bool) -> Vec<u8> {
+    let mut bytes =
+        b"\x0a\0\0\x09\0\x08sections\x0a\0\0\0\x01\x01\0\x01Y\xff\x0a\0\x06biomes\x0c\0\x04data"
+            .to_vec();
+    bytes.extend((data.len() as i32).to_be_bytes());
+    for word in data {
+        bytes.extend(word.to_be_bytes());
+    }
+    bytes.extend(b"\x09\0\x07palette");
+    bytes.push(if compounds { 10 } else { 8 });
+    bytes.extend((count as i32).to_be_bytes());
+    for i in 0..count {
+        if compounds {
+            bytes.extend(b"\x08\0\x02id");
+        }
+        let name = format!("biome_{i}");
+        bytes.extend((name.len() as u16).to_be_bytes());
+        bytes.extend(name.as_bytes());
+        if compounds {
+            bytes.push(0);
+        }
+    }
+    bytes.extend([0, 0, 0]);
+    bytes
+}
+
+#[test]
+fn full_biome_grid_and_published_quarts_agree_in_both_readers() -> Result<()> {
+    for count in [2usize, 3, 5, 17, 64] {
+        let width = bits(count, 1);
+        let per = 64 / width;
+        let mut full = vec![0u64; 4096usize.div_ceil(per)];
+        let mut compact = vec![0u64; 64usize.div_ceil(per)];
+        for i in 0..64 {
+            let (x, z, y) = (i % 4, i / 4 % 4, i / 16);
+            let voxel = (y * 4 + 2) * 256 + (z * 4 + 2) * 16 + x * 4 + 2;
+            let val = ((x + 3 * y + 5 * z + 1) % count) as u64;
+            full[voxel / per] |= val << (voxel % per * width);
+            compact[i / per] |= val << (i % per * width);
+        }
+        for read in [nbt::parse, nbt::parse_stream] {
+            let raw = read(&biome_column(count, &full, true))?;
+            let filtered = read(&biome_column(count, &compact, false))?;
+            let a = &raw.sections[&-1];
+            let b = &filtered.sections[&-1];
+            assert_eq!(a.biomes, b.biomes);
+            assert_eq!(a.biome_ids, compact);
+            assert_eq!(a.biome_ids, b.biome_ids);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_biome_grid_is_rejected_before_sampling() {
+    assert!(nbt::parse(&biome_column(1, &[], false)).is_ok());
+    for (count, words) in [(1, 1), (2, 2), (64, 409), (64, 411), (65, 456)] {
+        assert!(nbt::parse(&biome_column(count, &vec![0; words], false)).is_err());
+    }
+    for len in [2, 128] {
+        let mut words = vec![0; len];
+        words[0] = 3; // Out of range, even though voxel zero is never sampled.
+        assert!(nbt::parse(&biome_column(3, &words, true)).is_err());
+    }
 }

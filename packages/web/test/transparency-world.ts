@@ -168,7 +168,7 @@ export function createTransparencyWorld() {
   try {
     // Load all four neighbors before meshing either side of a shared boundary.
     for (const { key, cx, cz, blocks } of columns) {
-      renderer.put(key, cx, cz, true, columnNbt(cx, cz, blocks), empty);
+      renderer.put(key, cx, cz, true, false, columnNbt(cx, cz, blocks), empty);
     }
     for (const { key, cx, cz } of columns) {
       const [section] = renderer.mesh(key);
