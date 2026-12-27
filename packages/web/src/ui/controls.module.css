@@ -142,3 +142,19 @@
     max-width: calc(100vw - 24px);
   }
 }
+[data-mobile-viewer] .tabs button,
+[data-mobile-viewer] .button {
+  min-height: 44px;
+  font-size: 14px;
+}
+[data-mobile-viewer] .tabs button {
+  padding-inline: 10px;
+}
+[data-mobile-viewer] .input,
+[data-mobile-viewer] .select {
+  height: 44px;
+  font-size: 16px;
+}
+[data-mobile-viewer] .range {
+  height: 34px;
+}

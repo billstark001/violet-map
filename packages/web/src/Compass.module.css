@@ -27,6 +27,24 @@
   border-radius: 7px;
   text-align: center;
 }
+[data-mobile-viewer] .compass {
+  top: var(--edge-top);
+  right: var(--edge-right);
+  bottom: auto;
+  width: 64px;
+}
+[data-mobile-viewer] .dial {
+  width: 100%;
+  height: auto;
+}
+[data-mobile-viewer] .heading {
+  padding: 2px;
+  width: 100%;
+  font-size: 10px;
+}
+[data-mobile-viewer] .pitch {
+  display: none;
+}
 .heading {
   margin-top: -6px;
   padding: 4px 7px;

@@ -1,4 +1,5 @@
 import { type PerspectiveCamera, OrthographicCamera, type ActiveCamera, Vector3 } from './camera';
+import { TouchGestures, type Pinch } from './touchGestures';
 import { FAST_MOVEMENT_KEYS, FLY_MOVEMENT_KEYS, TOP_MOVEMENT_KEYS } from '../view/navigationKeys';
 
 export interface FlyView {
@@ -182,11 +183,13 @@ class PitchInput {
   }
 }
 
-/** Pointer-lock flight with WASD, Space/Shift and Control/R acceleration. Call
+/** Pointer-lock or touch flight with WASD, Space/Shift and Control/R acceleration. Call
  * update with elapsed seconds; dispose disables movement and releases the lock. */
 export class FlyControls {
   private alwaysFast = false;
   private keys = new Set<string>();
+  private readonly touchKeys = new Set<string>();
+  private readonly touch: TouchGestures;
   private enabled = true;
   private yaw = 0;
   private pitch = 0;
@@ -236,8 +239,8 @@ export class FlyControls {
     if (!this.enabled) return;
     handleMovementKey(e, this.keys, FLY_KEYS, this.dom);
   };
-  private onClick = async () => {
-    if (!this.enabled) return;
+  private onClick = async (e: MouseEvent) => {
+    if (!this.enabled || this.touch.isTouchClick(e)) return;
     focusViewport(this.dom);
     if (document.pointerLockElement === this.dom || !this.dom.requestPointerLock) return;
     try {
@@ -264,7 +267,37 @@ export class FlyControls {
   private onBlur = () => {
     this.resetLook();
     this.keys.clear();
+    this.touchKeys.clear();
+    this.touch.reset();
     if (!this.inertiaEnabled) this.velocity.set(0, 0, 0);
+  };
+  private onTouchMove = (dx: number, dy: number, pinch?: Pinch) => {
+    // Screen-relative travel uses CSS coordinates, independently of render
+    // resolution. Touch deltas are absolute-position differences and don't
+    // need the filters for raw mouse movement spikes.
+    const span = Math.max(320, Math.min(this.dom.clientWidth, this.dom.clientHeight));
+    if (!pinch) {
+      const sensitivity = (0.75 * Math.PI) / span;
+      const pitch = clampFlyPitch(this.pitch - dy * sensitivity);
+      this.yaw = normalizeFlyYaw(this.yaw - dx * sensitivity * yawSensitivity((pitch + this.pitch) / 2));
+      this.pitch = pitch;
+      this.camera.rotation.set(pitch, this.yaw, 0);
+      return;
+    }
+    // Move the scene with the pair's midpoint. A doubling of the span
+    // advances one second of normal flight along the current sight line.
+    const right = (-dx * this.baseSpeed) / span;
+    const up = (dy * this.baseSpeed) / span;
+    const forward = Math.log2(pinch.factor) * this.baseSpeed;
+    const { position } = this.camera;
+    const sy = Math.sin(this.yaw),
+      cy = Math.cos(this.yaw);
+    const sp = Math.sin(this.pitch),
+      cp = Math.cos(this.pitch);
+    const back = up * sp - forward * cp;
+    position.x += right * cy + back * sy;
+    position.y += up * cp + forward * sp;
+    position.z += -right * sy + back * cy;
   };
 
   constructor(
@@ -274,12 +307,30 @@ export class FlyControls {
   ) {
     if (initial) this.setAngles(initial.yaw, initial.pitch);
     else this.syncFromCamera();
+    this.touch = new TouchGestures(dom, this.onTouchMove);
     dom.addEventListener('click', this.onClick);
     document.addEventListener('pointerlockchange', this.resetLook);
     document.addEventListener(this.movementEvent, this.onMouseMove);
     document.addEventListener('keydown', this.onKey, { capture: true, passive: false });
     document.addEventListener('keyup', this.onKey, true);
+    document.addEventListener('visibilitychange', this.onBlur);
     window.addEventListener('blur', this.onBlur);
+  }
+
+  /** Independent sources allow a physical key and its touch button to be
+   * held at the same time and released in either order. */
+  setTouchKey(code: string, down: boolean) {
+    if (!this.enabled || !FLY_KEYS.has(code)) return;
+    if (down) this.touchKeys.add(code);
+    else this.touchKeys.delete(code);
+  }
+
+  isInteracting() {
+    return this.keys.size > 0 || this.touchKeys.size > 0 || this.touch.active || this.velocity.lengthSq() > 0;
+  }
+
+  private held(code: string) {
+    return this.keys.has(code) || (this.touchKeys.size > 0 && this.touchKeys.has(code));
   }
 
   update(dt: number) {
@@ -289,18 +340,17 @@ export class FlyControls {
     this.yaw = normalizeFlyYaw(this.yaw - this.lookX.take() * yawSensitivity((this.pitch + pitch) / 2));
     this.pitch = pitch;
     this.camera.rotation.set(this.pitch, this.yaw, 0);
-    const multiplier =
-      this.alwaysFast || FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
+    const multiplier = this.alwaysFast || FAST_MOVEMENT_KEYS.some((key) => this.held(key)) ? this.fastMultiplier : 1;
     const speed = this.baseSpeed * multiplier;
     this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.right.set(-this.forward.z, 0, this.forward.x);
     this.move.set(0, 0, 0);
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.move.add(this.forward);
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.move.sub(this.forward);
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.move.add(this.right);
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.move.sub(this.right);
-    if (this.keys.has('Space')) this.move.y += 1;
-    if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) this.move.y -= 1;
+    if (this.held('KeyW') || this.held('ArrowUp')) this.move.add(this.forward);
+    if (this.held('KeyS') || this.held('ArrowDown')) this.move.sub(this.forward);
+    if (this.held('KeyD') || this.held('ArrowRight')) this.move.add(this.right);
+    if (this.held('KeyA') || this.held('ArrowLeft')) this.move.sub(this.right);
+    if (this.held('Space')) this.move.y += 1;
+    if (this.held('ShiftLeft') || this.held('ShiftRight')) this.move.y -= 1;
 
     if (!this.inertiaEnabled) {
       this.velocity.set(0, 0, 0);
@@ -345,6 +395,8 @@ export class FlyControls {
     this.enabled = value;
     this.resetLook();
     this.keys.clear();
+    this.touchKeys.clear();
+    this.touch.setEnabled(value);
     this.velocity.set(0, 0, 0);
     if (!value && document.pointerLockElement === this.dom) document.exitPointerLock();
   }
@@ -370,6 +422,7 @@ export class FlyControls {
     document.removeEventListener(this.movementEvent, this.onMouseMove);
     document.removeEventListener('keydown', this.onKey, true);
     document.removeEventListener('keyup', this.onKey, true);
+    document.removeEventListener('visibilitychange', this.onBlur);
     window.removeEventListener('blur', this.onBlur);
   }
 }
@@ -379,6 +432,7 @@ export class FlyControls {
 export class TopDownControls {
   private alwaysFast = false;
   private keys = new Set<string>();
+  private readonly touch: TouchGestures;
   private enabled = true;
   private baseSpeed = 96;
   private fastMultiplier = 4;
@@ -392,15 +446,31 @@ export class TopDownControls {
   private readonly onWheel = (e: WheelEvent) => {
     if (!this.enabled) return;
     e.preventDefault();
-    const factor = Math.exp(-e.deltaY * 0.0015);
+    this.zoom(Math.exp(-e.deltaY * 0.0015));
+  };
+  private zoom(factor: number) {
     if (this.camera instanceof OrthographicCamera) {
       this.camera.zoom = Math.max(0.05, Math.min(32, this.camera.zoom * factor));
     } else {
       this.camera.position.y = Math.max(32, Math.min(4096, this.camera.position.y / factor));
     }
+  }
+  private onTouchMove = (dx: number, dy: number, pinch?: Pinch) => {
+    const before = this.worldPerPixel();
+    const { position } = this.camera;
+    position.x -= dx * before;
+    position.z -= dy * before;
+    if (!pinch || pinch.factor === 1) return;
+    // Match the map point under the moving midpoint, using the actual
+    // clamped zoom change rather than the requested scale.
+    this.zoom(pinch.factor);
+    const change = before - this.worldPerPixel();
+    const rect = this.dom.getBoundingClientRect();
+    position.x += (pinch.x - rect.left - rect.width / 2) * change;
+    position.z += (pinch.y - rect.top - rect.height / 2) * change;
   };
   private readonly onPointerDown = (e: PointerEvent) => {
-    if (!this.enabled) return;
+    if (!this.enabled || e.pointerType === 'touch') return;
     if (isInteractiveTarget(e.target) || e.button !== 0) return;
     focusViewport(this.dom);
     this.dragging = true;
@@ -416,9 +486,9 @@ export class TopDownControls {
   private readonly onPointerUp = (e: PointerEvent) => {
     if (e.pointerId === this.capturedPointerId) this.releasePointer();
   };
-  private readonly onLostPointer = () => this.releasePointer();
   private readonly onBlur = () => {
     this.keys.clear();
+    this.touch.reset();
     this.releasePointer();
   };
 
@@ -428,6 +498,7 @@ export class TopDownControls {
     initial?: Partial<TopView>,
   ) {
     this.lockTopDown();
+    this.touch = new TouchGestures(dom, this.onTouchMove);
     if (initial) {
       this.camera.position.set(
         Number.isFinite(initial.x) ? initial.x! : this.camera.position.x,
@@ -443,13 +514,18 @@ export class TopDownControls {
     }
     document.addEventListener('keydown', this.onKey, { capture: true, passive: false });
     document.addEventListener('keyup', this.onKey, true);
+    document.addEventListener('visibilitychange', this.onBlur);
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerup', this.onPointerUp);
     dom.addEventListener('pointercancel', this.onPointerUp);
-    dom.addEventListener('lostpointercapture', this.onLostPointer);
+    dom.addEventListener('lostpointercapture', this.onPointerUp);
     window.addEventListener('blur', this.onBlur);
+  }
+
+  isInteracting() {
+    return this.keys.size > 0 || this.dragging || this.touch.active;
   }
 
   update(dt: number) {
@@ -495,6 +571,7 @@ export class TopDownControls {
     if (this.enabled === value) return;
     this.enabled = value;
     this.keys.clear();
+    this.touch.setEnabled(value);
     this.releasePointer();
   }
 
@@ -515,12 +592,13 @@ export class TopDownControls {
     this.setEnabled(false);
     document.removeEventListener('keydown', this.onKey, true);
     document.removeEventListener('keyup', this.onKey, true);
+    document.removeEventListener('visibilitychange', this.onBlur);
     this.dom.removeEventListener('wheel', this.onWheel);
     this.dom.removeEventListener('pointerdown', this.onPointerDown);
     this.dom.removeEventListener('pointermove', this.onPointerMove);
     this.dom.removeEventListener('pointerup', this.onPointerUp);
     this.dom.removeEventListener('pointercancel', this.onPointerUp);
-    this.dom.removeEventListener('lostpointercapture', this.onLostPointer);
+    this.dom.removeEventListener('lostpointercapture', this.onPointerUp);
     window.removeEventListener('blur', this.onBlur);
   }
 

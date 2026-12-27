@@ -14,7 +14,20 @@ import type {
   ViewerStatsPayload,
 } from '../render/viewerEngine';
 import { serviceCapabilities } from '../runtime';
+import { mobileViewer } from '../runtime/capabilities';
 import { createSettingsStore } from './settings';
+
+export { mobileViewer };
+
+let sendTouchKey: ((code: string, down: boolean) => void) | undefined;
+
+export function bindTouchKeys(handler?: typeof sendTouchKey) {
+  sendTouchKey = handler;
+}
+
+export function setTouchKey(code: string, down: boolean) {
+  sendTouchKey?.(code, down);
+}
 
 export const settings = createSettingsStore(
   typeof location === 'undefined' ? '' : location.search,
@@ -39,9 +52,11 @@ export const diagnosticProvider = signal<(() => ViewerDiagnosticSnapshot | null)
 export const cacheStats = signal({ entries: 0, bytes: 0 });
 const PANEL_STORAGE_KEY = 'violet-map:panel-collapsed';
 const DIAGNOSTIC_PANEL_STORAGE_KEY = 'violet-map:diagnostic-panel-collapsed';
-export const panelCollapsed = signal(readStored(browserStorage('localStorage'), PANEL_STORAGE_KEY) === 'true');
+export const panelCollapsed = signal(
+  mobileViewer || readStored(browserStorage('localStorage'), PANEL_STORAGE_KEY) === 'true',
+);
 export const diagnosticCollapsed = signal(
-  readStored(browserStorage('localStorage'), DIAGNOSTIC_PANEL_STORAGE_KEY) === 'true',
+  mobileViewer || readStored(browserStorage('localStorage'), DIAGNOSTIC_PANEL_STORAGE_KEY) === 'true',
 );
 export const panelTab = signal<'view' | 'settings'>('view');
 export const dimensions = computed(
@@ -123,6 +138,7 @@ export async function refreshCacheStats(): Promise<void> {
 /** Bind persistence and shared side effects once, independently of component renders. */
 export function startViewerState(): () => void {
   const persistFlag = (key: string, value: boolean) => {
+    if (mobileViewer) return;
     try {
       browserStorage('localStorage')?.setItem(key, String(value));
     } catch {

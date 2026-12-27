@@ -847,6 +847,10 @@ export class ViewerController {
     this.syncEngine(previous);
   }
 
+  setTouchKey(code: string, down: boolean) {
+    this.engine?.flyControls.setTouchKey(code, down);
+  }
+
   private syncEngine(previous: ViewerOptions | null, restoring = false): void {
     const engine = this.engine;
     if (!engine) return;

@@ -19,3 +19,11 @@
   flex-direction: column;
   gap: 12px;
 }
+[data-mobile-viewer] .row,
+[data-mobile-viewer] .range {
+  min-height: 44px;
+  font-size: 14px;
+}
+[data-mobile-viewer] .caption {
+  flex-basis: 96px;
+}

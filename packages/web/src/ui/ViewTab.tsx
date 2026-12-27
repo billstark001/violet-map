@@ -4,6 +4,7 @@ import {
   activeOverlayMap,
   dimensions,
   loadWorlds,
+  mobileViewer,
   overlayMaps,
   overlayStatus,
   settings,
@@ -56,6 +57,30 @@ function OverlayControls() {
       )}
       <OverlayStatus />
     </FieldGroup>
+  );
+}
+
+export function ViewModeSelect({ quick = false }: { quick?: boolean }) {
+  const options = (['perspective', 'topPerspective', 'topOrthographic'] as const).map((mode) => ({
+    value: mode,
+    label: t(
+      {
+        perspective: 'viewModePerspective',
+        topPerspective: 'viewModeTopPerspective',
+        topOrthographic: 'viewModeTopOrthographic',
+      }[mode],
+    ),
+  }));
+  const value = settings.state.value.viewMode;
+  const onChange = (viewMode: ViewMode) => settings.update({ viewMode });
+  return (
+    <SelectField
+      id={quick ? 'touch-view-mode' : 'view-mode'}
+      label={t('viewMode')}
+      value={value}
+      options={options}
+      onChange={onChange}
+    />
   );
 }
 
@@ -134,34 +159,25 @@ export function ViewTab() {
       />
       <ToggleField
         id="always-fast-toggle"
-        label={t('alwaysFast')}
+        label={t(mobileViewer ? 'touchFast' : 'alwaysFast')}
         checked={value.alwaysFast}
         onChange={(alwaysFast) => settings.update({ alwaysFast })}
       />
-      <p className={controls.text}>{t('movementKeys')}</p>
-      <KeyboardLockControl />
+      {mobileViewer ? (
+        <p className={controls.text}>{t(value.viewMode === 'perspective' ? 'touchFly' : 'touchMap')}</p>
+      ) : (
+        <>
+          <p className={controls.text}>{t('movementKeys')}</p>
+          <KeyboardLockControl />
+        </>
+      )}
       <ToggleField
         id="inertia-toggle"
         label={t('inertia')}
         checked={value.inertiaEnabled}
         onChange={(inertiaEnabled) => settings.update({ inertiaEnabled })}
       />
-      <SelectField<ViewMode>
-        id="view-mode"
-        label={t('viewMode')}
-        value={value.viewMode}
-        options={(['perspective', 'topPerspective', 'topOrthographic'] as const).map((mode) => ({
-          value: mode,
-          label: t(
-            {
-              perspective: 'viewModePerspective',
-              topPerspective: 'viewModeTopPerspective',
-              topOrthographic: 'viewModeTopOrthographic',
-            }[mode],
-          ),
-        }))}
-        onChange={(viewMode) => settings.update({ viewMode })}
-      />
+      <ViewModeSelect />
       <RangeField
         id="top-clip-min"
         label={t('topClipMinY', { value: topClipRange.minY })}

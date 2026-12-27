@@ -3,6 +3,14 @@
   inset: 0;
   pointer-events: none;
 }
+.app[data-mobile-viewer] {
+  --edge-left: calc(env(safe-area-inset-left, 0px) + 12px);
+  --edge-right: calc(env(safe-area-inset-right, 0px) + 12px);
+  --edge-top: calc(env(safe-area-inset-top, 0px) + 10px);
+  --edge-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  --hud-fill: rgba(8, 13, 24, 0.82);
+  --hud-border: 1px solid rgba(226, 232, 240, 0.32);
+}
 .reticle {
   position: absolute;
   left: 50%;
