@@ -9,7 +9,7 @@ use serde_json::json;
 fn palette() -> Palette {
     Palette::new(&json!({
         "atlasIndex": {"test:brick":{}, "test:glass":{}},
-        "avgColors": {"test:brick":[0.8,0.72,0.59], "test:glass":[0.17,0.51,0.66]}
+        "avgColors": {"test:brick":[0.8,0.72,0.59,1.], "test:glass":[0.17,0.51,0.66,0.42]}
     }))
 }
 
@@ -92,7 +92,7 @@ fn partial_heights_neighbor_clipping_and_negative_y() {
         &json!({"texture":"test:glass", "tint":"none"}),
         &std::collections::HashMap::from([("test:glass".into(), 1)]),
     );
-    scene.states[2].properties = json!({"level":"2"});
+    scene.states[2].variants.clear();
     let mut colors = palette();
     assert!(mesh(&scene, -1, -1, 1, true, &mut colors).is_none());
     scene.set(&[[-1, -3, -1, 2], [0, -3, -1, 1]]).unwrap();
@@ -138,4 +138,46 @@ fn top_and_bottom_keep_nearest_surface_and_light() {
         assert!((top.color[i] - expected).abs() < 1e-12);
     }
     assert!(sample(&scene, &colors, 3, 1, Approach::Top).is_none());
+}
+
+#[test]
+fn lod_and_maps_share_water_coverage_height_and_sprite_opacity() {
+    let mut scene = crate::sample::liquids();
+    let i = scene.index([1, 8, 1]).unwrap();
+    for opacity in [0.25, 0.75] {
+        let mut palette = Palette::new(&json!({
+            "avgColors": {"test:block":[1,0,0,1], "test:water":[1,1,1,opacity]}
+        }));
+        // A red model and blue-tinted water make the exposed area directly
+        // observable in both the opaque LOD and the projected map colors.
+        let top = [1. - opacity, 0., opacity];
+        let host = [1., 0., 0.];
+        let water = [0., 0., 1.];
+        let step = [1. - opacity * 0.5, 0., opacity * 0.5];
+        for (state, height, up, down) in [
+            (1, 8. / 9., water, water),  // ordinary water
+            (2, 8. / 9., water, water),  // waterlogged light, level=7
+            (3, 8. / 9., water, water),  // bubble column
+            (4, 8. / 9., top, host),     // bottom slab
+            (5, 1., host, top),          // top slab
+            (6, 0.5, host, host),        // dry bottom slab
+            (9, 8. / 9., water, water),  // seagrass
+            (10, 3. / 9., water, water), // flowing water
+            (11, 1., step, host),        // stair, half of tread above the waterline
+        ] {
+            scene.cells[i].state = state;
+            let lod = mesh(&scene, 0, 0, 1, true, &mut palette).unwrap();
+            assert_eq!(lod.max[1], (8. + height) as f32, "state {state}");
+            assert_eq!(
+                &lod.colors[..3],
+                &up.map(|x: f64| (x * 255.).round() as u8),
+                "state {state}"
+            );
+            for (view, color) in [(Approach::Top, up), (Approach::Bottom, down)] {
+                let top = sample(&scene, &palette, 1, 1, view).unwrap();
+                assert_eq!((top.state, top.y), (usize::from(state), 8));
+                assert_eq!(top.color, color, "state {state} {view:?}");
+            }
+        }
+    }
 }

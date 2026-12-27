@@ -92,10 +92,12 @@ pub(crate) fn liquids() -> Scene {
             {"name":"minecraft:glass"},
             {"name":"test:other"},
             {"name":"minecraft:seagrass"},
-            {"name":"minecraft:water","properties":{"level":"5"}}
+            {"name":"minecraft:water","properties":{"level":"5"}},
+            {"name":"minecraft:stone_stairs","properties":{"waterlogged":"true"}}
         ],
         "bundle":{
-            "blockstates":{"minecraft:stone_slab":{"variants":{
+            "blockstates":{"minecraft:stone_stairs":{"variants":{"":{"model":"test:step"}}},
+            "minecraft:stone_slab":{"variants":{
                 "type=top":{"model":"test:top"},"type=bottom":{"model":"test:bottom"}
             }}},
             "models":{"test:empty":{"textures":{"particle":"test:block"}}}
@@ -120,6 +122,10 @@ pub(crate) fn liquids() -> Scene {
     for name in ["test:block", "test:water", "test:flow", "test:overlay"] {
         doc["atlas"][name] = json!({"u0":0,"v0":0,"u1":1,"v1":1});
     }
+    doc["bundle"]["models"]["test:step"] = json!({"elements":[
+        {"from":[0,0,0],"to":[16,8,16],"faces":faces},
+        {"from":[0,8,0],"to":[16,16,8],"faces":faces}
+    ]});
     let atlas = Atlas {
         width: 1,
         height: 1,

@@ -1,7 +1,7 @@
 //! Bidirectional top-map sampling for CLI baking and stream previews.
 use crate::{
     lod::{Palette, vertical_range},
-    scene::{Layer, Scene, State},
+    scene::Scene,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,24 +18,6 @@ pub struct Surface {
     pub color: [f64; 3],
     pub sky: u8,
     pub block: u8,
-}
-
-pub(crate) fn overlay_alpha(state: &State) -> Option<f64> {
-    let local = state
-        .name
-        .split_once(':')
-        .map_or(state.name.as_str(), |(_, n)| n);
-    if state.fluid.is_some() || local.contains("water") {
-        Some(0.58)
-    } else if local.contains("ice") {
-        Some(0.28)
-    } else if local.contains("glass") {
-        Some(0.42)
-    } else if state.layer == Layer::Translucent {
-        Some(0.45)
-    } else {
-        None
-    }
 }
 
 /// Sample at world X/Z coordinates. Prepare the palette once per neighborhood.
@@ -55,19 +37,27 @@ pub fn sample(
     let mut index = scene.index([x, y, z])?;
     let stride = scene.size[0] * scene.size[2];
     let mut nearest = None;
-    let mut layers = Vec::new();
-    let mut base = None;
+    // Composite front-to-back without allocating a stack per column.
+    // Whatever light still passes through belongs to the deepest layer.
+    let mut color = [0.; 3];
+    let mut remaining = 1.;
+    let mut deepest = [0.; 3];
+    let mut opacity = 0.;
     while range.contains(&y) {
         let state = scene.cells[index].state as usize;
         let p = [x, y, z];
         if state != 0
-            && let Some((color, alpha)) = palette.surface(scene, state, p)
+            && let Some((layer, alpha)) = palette.surface(scene, state, p, approach)
         {
             nearest.get_or_insert((state, y));
-            if let Some(alpha) = alpha {
-                layers.push((color, alpha));
-            } else {
-                base = Some(color);
+            for k in 0..3 {
+                color[k] += remaining * opacity * deepest[k];
+            }
+            remaining *= 1. - opacity;
+            deepest = layer;
+            let Some(alpha) = alpha else { break };
+            opacity = alpha;
+            if remaining < f64::EPSILON {
                 break;
             }
         }
@@ -79,19 +69,22 @@ pub fn sample(
         };
     }
     let (state, y) = nearest?;
-    // An all-transparent stack uses the deepest layer as its opaque base.
-    let mut color = base.or_else(|| layers.pop().map(|(color, _)| color))?;
-    for (over, alpha) in layers.into_iter().rev() {
-        color = std::array::from_fn(|i| color[i] * (1. - alpha) + over[i] * alpha);
+    for k in 0..3 {
+        color[k] += remaining * deepest[k];
     }
     let light_y = y - step;
-    let [sky, block] = if light_y < range.start {
+    let [mut sky, mut block] = if light_y < range.start {
         [0, 0]
     } else if light_y >= range.end {
         [15, 0]
     } else {
         scene.light([x, light_y, z])
     };
+    if scene.states[state].fluid.is_some() {
+        let [own_sky, own_block] = scene.light([x, y, z]);
+        sky = sky.max(own_sky);
+        block = block.max(own_block);
+    }
     Some(Surface {
         y,
         state,

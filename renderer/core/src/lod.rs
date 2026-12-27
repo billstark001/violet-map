@@ -161,13 +161,29 @@ pub fn mesh(
                             continue;
                         }
                         let p = [ox + x as i32, y, oz + z as i32];
-                        let color = palette.color(scene, cells[i].state as usize, p);
+                        let colors = palette.colors(scene, cells[i].state as usize, p);
+                        let face_light = |neighbor| {
+                            if center.has_fluid() {
+                                let this = light(i);
+                                let other = light(if neighbor == down { down } else { up });
+                                [this[0].max(other[0]), this[1].max(other[1])]
+                            } else {
+                                light(neighbor)
+                            }
+                        };
                         let above = shape(up);
                         if exposed(up) && above.is_none_or(|s| s.min > EPS) {
-                            faces.add(Up, tile, y, [center.max; 2], color, light(up));
+                            faces.add(Up, tile, y, [center.max; 2], colors.face(1), face_light(up));
                         }
                         if exposed(down) && shape(down).is_none_or(|s| s.max < 1. - EPS) {
-                            faces.add(Down, tile, y, [center.min; 2], color, light(down));
+                            faces.add(
+                                Down,
+                                tile,
+                                y,
+                                [center.min; 2],
+                                colors.face(0),
+                                face_light(down),
+                            );
                         }
                         let top = center.side_max(above);
                         for (dir, n) in sides {
@@ -176,7 +192,14 @@ pub fn mesh(
                             }
                             let mut segment = |a: f64, b: f64| {
                                 if b > a + EPS {
-                                    faces.add(dir, tile, y, [a, b], color, light(n));
+                                    faces.add(
+                                        dir,
+                                        tile,
+                                        y,
+                                        [a, b],
+                                        colors.face(dir as usize),
+                                        face_light(n),
+                                    );
                                 }
                             };
                             if let Some(cover) = shape(n) {

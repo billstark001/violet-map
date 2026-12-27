@@ -6,7 +6,6 @@ pub(super) const EPS: f64 = 1e-4;
 pub(super) struct Shape {
     pub min: f64,
     pub max: f64,
-    occludes: bool,
     fluid: Option<u32>,
 }
 
@@ -86,9 +85,8 @@ fn thin(name: &str) -> bool {
 }
 
 impl Shape {
-    pub fn of(state: &State) -> Option<Self> {
+    pub fn of(state: &State, fluid: Option<u32>) -> Option<Self> {
         let name = local(&state.name);
-        let fluid = state.fluid.as_ref().map(|f| f.texture);
         if air(&state.name) || (!state.occludes && fluid.is_none() && thin(name)) {
             return None;
         }
@@ -101,13 +99,17 @@ impl Shape {
                 .unwrap_or(0.)
         };
         let (mut min, mut max) = (0., 1.);
-        if fluid.is_some() {
-            let level = number("level");
-            max = if level > 0. && level < 8. {
-                ((8. - level) / 9.).max(1. / 16.)
-            } else {
-                14. / 16.
-            };
+        if let Some(water) = &state.fluid {
+            max = f64::from(water.amount) / 9.;
+            if !thin(name)
+                && let Some(model) = state.variants.first()
+            {
+                for quad in &model.quads {
+                    for point in quad.positions {
+                        max = max.max(f64::from(point[1]).min(1.));
+                    }
+                }
+            }
         } else if name.ends_with("_slab") {
             match props["type"].as_str() {
                 Some("top") => min = 0.5,
@@ -130,16 +132,15 @@ impl Shape {
                 max = 3. / 16.;
             }
         }
-        Some(Self {
-            min,
-            max,
-            occludes: state.occludes,
-            fluid,
-        })
+        Some(Self { min, max, fluid })
+    }
+
+    pub fn has_fluid(self) -> bool {
+        self.fluid.is_some()
     }
 
     pub fn side_max(self, above: Option<Self>) -> f64 {
-        if self.fluid.is_some() && above.is_some_and(|a| a.occludes || a.fluid == self.fluid) {
+        if self.fluid.is_some() && above.is_some_and(|a| a.fluid == self.fluid) {
             1.
         } else {
             self.max
