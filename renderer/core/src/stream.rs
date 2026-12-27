@@ -415,7 +415,8 @@ impl Stream {
         }
         let report = json!({"climate":{"minY":low,"palette":palette,"samples":samples,"water":water},
             "surfaceY":surface,"biome":self.biome_names[biome as usize],
-            "estimatedColumnBytes":h*256*std::mem::size_of::<Cell>()+2048});
+            "estimatedColumnBytes":h*256*std::mem::size_of::<Cell>()
+                + conduits.capacity()*std::mem::size_of::<[i32; 3]>() + 2048});
         let loaded = Loaded {
             cardinal: CardinalLighting::default(),
             cx,
