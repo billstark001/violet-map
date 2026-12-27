@@ -44,7 +44,7 @@ impl Neighborhood<'_> {
         }
         let near = self.entry(cell).state;
         if near.fluid.is_none()
-            && !near.fluid_solid
+            && !near.blocks_fluid_flow
             && let Some(below) = self.same_fluid(cell - PLANE, fluid)
         {
             return own - (f32::from(below.amount) / 9. - SOURCE_HEIGHT);
@@ -61,21 +61,37 @@ impl Neighborhood<'_> {
         fluid: &Fluid,
     ) {
         let near = DELTA.map(|offset| cell.wrapping_add_signed(offset));
-        let host = self.entry(cell).state;
-        let mut hidden = [false; 6];
-        for (dir, &n) in near.iter().enumerate() {
-            hidden[dir] = self.same_fluid(n, fluid).is_some()
-                || host.cover[dir] == 16
-                || (dir != 1 && self.entry(n).state.cover[dir ^ 1] == 16);
+        let key = self.cells[cell];
+        let mut hidden = near.map(|n| self.cells[n] == key);
+        // Most submerged cells share a palette entry with all six
+        // neighbors. No material, lighting or biome queries are needed.
+        if hidden == [true; 6] {
+            return;
         }
-        // No need to evaluate corner heights or sample biome tints inside
-        // a lake. This is the common case in ocean sections.
+        let host = self.entry(cell).state;
+        for (dir, &n) in near.iter().enumerate() {
+            hidden[dir] = hidden[dir]
+                || self.same_fluid(n, fluid).is_some()
+                || (dir != 1
+                    && (host.cover[dir] == 16 || self.entry(n).state.cover[dir ^ 1] == 16));
+        }
+        let covered = hidden[1];
+        hidden[1] |= host.cover[1] == 16;
         if hidden == [true; 6] {
             return;
         }
         let stencil = |i| cell - 19 + i / 3 * 18 + i % 3;
-        let mut heights = if self.same_fluid(near[1], fluid).is_some() {
+        // Equal 3×3 layers imply equal corner heights and no horizontal
+        // flow. Include the layer above to keep waterfalls and banks sloped.
+        let flat = !hidden[1]
+            && (0..9).all(|i| {
+                let n = stencil(i);
+                self.cells[n] == key && self.cells[n + PLANE] == self.cells[near[1]]
+            });
+        let mut heights = if covered {
             [1.; 4]
+        } else if flat {
+            [f32::from(fluid.amount) / 9.; 4]
         } else {
             let h = std::array::from_fn(|i| self.height(stencil(i), fluid));
             corners(h)
@@ -93,7 +109,10 @@ impl Neighborhood<'_> {
                 if dir >= 2 {
                     shade *= self.scene.cardinal.by_face(1);
                 }
-                let shading = [Shading::flat(tint, shade, light); 4];
+                // FluidRenderer rounds to the nearest byte. BlockModelLighter
+                // instead truncates directional brightness on flat quads.
+                let brightness = (shade * 255. + 0.5) as u8;
+                let shading = [Shading::flat(tint, brightness, light); 4];
                 uv = normalize_uv(uv, [16.; 2]);
                 let mut append = |positions, uv| {
                     Surface {
@@ -117,7 +136,7 @@ impl Neighborhood<'_> {
         // flush. Lower surfaces remain visible through the gap.
         if !hidden[1] && (self.entry(near[1]).state.cover[0] != 16 || heights != [1.; 4]) {
             let (mut texture, mut uv) = (fluid.texture, UV);
-            if let Some(flow) = fluid.flow_texture {
+            if !flat && let Some(flow) = fluid.flow_texture {
                 let drop = |dir: usize| self.drop_to(near[dir], fluid);
                 let (dx, dz) = (drop(5) - drop(4), drop(3) - drop(2));
                 if dx.abs() > INSET || dz.abs() > INSET {
@@ -130,10 +149,14 @@ impl Neighborhood<'_> {
                 *h -= INSET;
                 p[1] = *h;
             }
-            let reverse = (0..9).any(|i| {
-                let above = stencil(i) + PLANE;
-                !self.points[above].solid && self.same_fluid(above, fluid).is_none()
-            });
+            // The center cannot contain this fluid. Check it first to
+            // skip all eight surrounding samples on open water.
+            let reverse = !self.entry(near[1]).state.lighting.solid_render
+                || (0..9).any(|i| {
+                    let above = stencil(i) + PLANE;
+                    !self.entry(above).state.lighting.solid_render
+                        && self.same_fluid(above, fluid).is_none()
+                });
             face(1, texture, positions, uv, reverse);
         }
         let base = if hidden[0] { 0. } else { INSET };
@@ -142,7 +165,7 @@ impl Neighborhood<'_> {
                 0,
                 fluid.texture,
                 CORNERS[0].map(|[x, _, z]| [x, base, z]),
-                UV,
+                [UV[3], UV[2], UV[1], UV[0]],
                 false,
             );
         }
@@ -206,7 +229,9 @@ fn corners(h: [f32; 9]) -> [f32; 4] {
 }
 
 fn flow_uv(dx: f32, dz: f32) -> [[f32; 2]; 4] {
-    let (s, c) = (dz.atan2(dx) - std::f32::consts::FRAC_PI_2).sin_cos();
+    // sin/cos of the nonzero flow direction rotated by -90 degrees.
+    let inv = (dx * dx + dz * dz).sqrt().recip();
+    let (s, c) = (-dx * inv, dz * inv);
     [
         [-c - s, -c + s],
         [c - s, -c - s],

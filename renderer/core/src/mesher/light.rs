@@ -43,6 +43,24 @@ impl Point {
             block: if info.emissive { 15 } else { state.emit },
         }
     }
+
+    #[inline]
+    fn light(self) -> u16 {
+        u16::from_be_bytes([self.sky, self.block])
+    }
+
+    // A bright center fills missing sky, but replaces block light only
+    // if the entire sample is dark (LightCoordsUtil.smoothBlend).
+    #[inline]
+    fn smooth_light(self, fill: u16) -> u16 {
+        if self.sky != 0 {
+            self.light()
+        } else if self.block == 0 {
+            fill
+        } else {
+            (fill & 0xff00) | u16::from(self.block)
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,8 +71,7 @@ pub(super) struct Shading {
 }
 
 impl Shading {
-    pub(super) fn flat(tint: [f32; 3], factor: f32, point: Point) -> Self {
-        let brightness = (factor * 255.) as u8;
+    pub(super) fn flat(tint: [f32; 3], brightness: u8, point: Point) -> Self {
         Self {
             rgb: tint.map(|c| (c * f32::from(brightness)) as u8),
             sky: point.sky * 17,
@@ -68,35 +85,11 @@ struct Corner {
     shade: f32,
     // LightCoordsUtil keeps 4 fractional bits per channel until the
     // weighted light is packed. The GPU receives normalized bytes.
-    sky: f32,
-    block: f32,
+    sky: u8,
+    block: u8,
 }
 
 impl Corner {
-    #[inline]
-    fn blend(center: Point, sides: [Point; 3]) -> Self {
-        let mut sky = center.sky;
-        let mut block = center.block;
-        let bright = center.sky > 2 || center.block > 2;
-        let shade = sides[0].shade + sides[1].shade + sides[2].shade + center.shade;
-        for p in sides {
-            // LightCoordsUtil.smoothBlend fills a missing sky component
-            // separately and only replaces block light on a dark sample.
-            if bright && p.sky == 0 {
-                sky += center.sky;
-                block += if p.block == 0 { center.block } else { p.block };
-            } else {
-                sky += p.sky;
-                block += p.block;
-            }
-        }
-        Self {
-            shade: shade * 0.25,
-            sky: f32::from(sky * 4),
-            block: f32::from(block * 4),
-        }
-    }
-
     #[inline]
     fn weighted(corners: &[Self; 4], face: usize, u: f32, v: f32) -> Self {
         // Exact unit corners cover all cube faces and most vertices on partial
@@ -111,8 +104,8 @@ impl Corner {
         };
         Self {
             shade: mix(corners.map(|p| p.shade)),
-            sky: mix(corners.map(|p| p.sky)),
-            block: mix(corners.map(|p| p.block)),
+            sky: mix(corners.map(|p| f32::from(p.sky))) as u8,
+            block: mix(corners.map(|p| f32::from(p.block))) as u8,
         }
     }
 
@@ -121,8 +114,7 @@ impl Corner {
         // The client quantizes AO first, then scales the vertex brightness.
         let ao = (self.shade * 255.) as u8;
         let brightness = (f32::from(ao) * directional) as u8;
-        let channel = |v: f32| {
-            let smooth = v as u8;
+        let channel = |smooth: u8| {
             let smooth = if emission == 0 {
                 smooth
             } else {
@@ -171,6 +163,13 @@ impl Neighborhood<'_> {
         }
         let offsets = [-STEP[u], STEP[u], -STEP[v], STEP[v]];
         let sides = offsets.map(|d| self.points[base.wrapping_add_signed(d)]);
+        let light = center.light();
+        let fill = if center.sky > 2 || center.block > 2 {
+            light
+        } else {
+            0
+        };
+        let side_light = sides.map(|p| p.smooth_light(fill));
         let blocked = if exterior && world[n] - self.origin[n] == 15 * (face & 1) as i32 {
             self.outer_blocked(world, face)
         } else {
@@ -185,7 +184,16 @@ impl Neighborhood<'_> {
             } else {
                 self.points[base.wrapping_add_signed(offsets[a] + offsets[b])]
             };
-            Corner::blend(center, [sides[a], sides[b], diagonal])
+            // Each channel is at most 4 samples × 15 × 4 = 240. The
+            // packed sum cannot carry from block into sky. Keep fractional
+            // light as bytes unless a partial face needs interpolation.
+            let sum = light + side_light[a] + side_light[b] + diagonal.smooth_light(fill);
+            let [sky, block] = (sum * 4).to_be_bytes();
+            Corner {
+                shade: (sides[a].shade + sides[b].shade + diagonal.shade + center.shade) * 0.25,
+                sky,
+                block,
+            }
         })
     }
 
@@ -230,7 +238,7 @@ impl Neighborhood<'_> {
             }
             p.block = p.block.max(state.emit).max(q.light_emission);
             p.sky = p.sky.max(q.light_emission);
-            return [Shading::flat(tint, shade, p); 4];
+            return [Shading::flat(tint, (shade * 255.) as u8, p); 4];
         }
         let corners = self.corners(cell, world, q.face, exterior);
         q.positions.map(|p| {

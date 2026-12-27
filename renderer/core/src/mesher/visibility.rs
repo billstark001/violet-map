@@ -15,7 +15,61 @@ const fn connections(faces: u64) -> u64 {
 
 pub(super) const ALL: u64 = connections(0b11_1111);
 
-pub(super) fn mask(mut visited: [bool; 4096]) -> u64 {
+/// One bit per open X coordinate, in YZ row order. Flood whole horizontal
+/// runs at once. A run may touch multiple disjoint runs in the next row.
+pub(super) fn mask(mut open: [u16; 256]) -> u64 {
+    if open == [u16::MAX; 256] {
+        return ALL;
+    }
+    let mut mask = 0;
+    let mut stack = Vec::new();
+    for seed in 0..256 {
+        while open[seed] != 0 {
+            let mut faces = 0;
+            stack.push((seed, 1u16 << open[seed].trailing_zeros()));
+            while let Some((row, incoming)) = stack.pop() {
+                let available = open[row];
+                let mut run = available & incoming;
+                if run == 0 {
+                    continue;
+                }
+                loop {
+                    let expanded = (run | run << 1 | run >> 1) & available;
+                    if expanded == run {
+                        break;
+                    }
+                    run = expanded;
+                }
+                open[row] &= !run;
+                faces |= u64::from(run & 1) << 4 | u64::from(run >> 15) << 5;
+                for (axis, stride) in [16, 1].into_iter().enumerate() {
+                    let at = (row / stride) & 15;
+                    if at == 0 {
+                        faces |= 1 << (2 * axis);
+                    } else if open[row - stride] & run != 0 {
+                        stack.push((row - stride, run));
+                    }
+                    if at == 15 {
+                        faces |= 2 << (2 * axis);
+                    } else if open[row + stride] & run != 0 {
+                        stack.push((row + stride, run));
+                    }
+                }
+                if faces == 63 {
+                    return ALL;
+                }
+            }
+            mask |= connections(faces);
+            if mask == ALL {
+                return ALL;
+            }
+        }
+    }
+    mask
+}
+
+#[cfg(test)]
+fn voxel_reference(mut visited: [bool; 4096]) -> u64 {
     if !visited.contains(&true) {
         return ALL;
     }
@@ -63,13 +117,27 @@ mod tests {
 
     #[test]
     fn disjoint_tunnels_do_not_carry_into_other_face_pairs() {
-        assert_eq!(mask([true; 4096]), 0);
-        assert_eq!(mask([false; 4096]).count_ones(), 30);
-        let mut solid = [true; 4096];
+        assert_eq!(mask([0; 256]), 0);
+        assert_eq!(mask([u16::MAX; 256]).count_ones(), 30);
+        let mut open = [0; 256];
         for i in [1, 3] {
-            let start = 256 * i + 16 * i;
-            solid[start..start + 16].fill(false);
+            open[16 * i + i] = u16::MAX;
         }
-        assert_eq!(mask(solid), (1 << 29) | (1 << 34));
+        assert_eq!(mask(open), (1 << 29) | (1 << 34));
+    }
+
+    #[test]
+    fn row_flood_matches_voxel_flood_at_varying_densities() {
+        let mut seed = 7351u32;
+        for density in 0..=100 {
+            let mut open = [0u16; 256];
+            let solid = std::array::from_fn(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let pass = seed % 100 < density;
+                open[i / 16] |= u16::from(pass) << (i % 16);
+                !pass
+            });
+            assert_eq!(mask(open), voxel_reference(solid), "density {density}");
+        }
     }
 }

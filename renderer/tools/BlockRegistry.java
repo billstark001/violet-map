@@ -11,6 +11,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.TagLoader;
 import net.minecraft.world.level.DryFoliageColor;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.*;
@@ -19,6 +24,19 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.Fluids;
 
 public class BlockRegistry {
+    // Bootstrap creates the block registry but does not bind data-pack
+    // tags. Let the client resolve nested tags from its own bundled data.
+    static Set<Block> flowBlockers() {
+        try (var data = new MultiPackResourceManager(PackType.SERVER_DATA,
+                List.of(ServerPacksSource.createVanillaPackSource().fullResources()))) {
+            var loader = new TagLoader<>(TagLoader.ElementLookup.fromFrozenRegistry(BuiltInRegistries.BLOCK),
+                "tags/block");
+            var tag = loader.build(loader.load(data)).get(BlockTags.BLOCKS_FLUID_FLOW.location());
+            if (tag == null || tag.isEmpty()) throw new IllegalStateException("missing blocks_fluid_flow");
+            return tag.stream().map(holder -> holder.value()).collect(Collectors.toSet());
+        }
+    }
+
     // Detect which biome resolver a tint uses, even when the first layer
     // is blank. Constants come directly from colorInWorld. Power- and
     // age-dependent colors are evaluated by the renderer's tint functions.
@@ -77,6 +95,7 @@ public class BlockRegistry {
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        var flowBlockers = flowBlockers();
         var lines = new ArrayList<String>();
         var colors = BlockColors.createDefault();
         var world = (BlockAndTintGetter)Proxy.newProxyInstance(BlockRegistry.class.getClassLoader(),
@@ -89,7 +108,7 @@ public class BlockRegistry {
                 if (resolver == BiomeColors.DRY_FOLIAGE_COLOR_RESOLVER) return DryFoliageColor.FOLIAGE_DRY_DEFAULT;
                 throw new IllegalStateException(resolver.toString());
             });
-        lines.add("# name\tlayer\tsolid\twater_overlay\talways_wet\tlighting\tdefaults\tcull_same\ttint");
+        lines.add("# name\tlayer\tsolid[/blocks_fluid_flow]\twater_overlay\talways_wet\tlighting\tdefaults\tcull_same\ttint");
         for (var b : BuiltInRegistries.BLOCK) {
             var s = b.defaultBlockState();
             String props = key(s, s.getProperties());
@@ -98,10 +117,14 @@ public class BlockRegistry {
                 .allMatch(t -> t.getFluidState().isSourceOfType(Fluids.WATER));
             String layer = b instanceof HalfTransparentBlock ? "translucent" : s.canOcclude() ? "opaque" : "cutout";
             boolean cull = Arrays.stream(Direction.values()).allMatch(d -> s.skipRendering(s, d));
+            boolean solid = s.isSolid();
+            boolean blocksFlow = flowBlockers.contains(b);
+            String fluidFlags = solid ? "1" : "0";
+            if (blocksFlow != solid) fluidFlags += blocksFlow ? "/1" : "/0";
             lines.add(String.join("\t", BuiltInRegistries.BLOCK.getKey(b).getPath(), layer,
-                s.isSolid() ? "1" : "0", overlay ? "1" : "0", wet ? "1" : "0",
+                fluidFlags, overlay ? "1" : "0", wet ? "1" : "0",
                 rules(b), props.isEmpty() ? "-" : props, cull ? "1" : "0", tint(s, colors, world)));
         }
-        Files.write(Path.of(args[0]), lines);
+        Files.writeString(Path.of(args[0]), String.join("\n", lines) + "\n");
     }
 }

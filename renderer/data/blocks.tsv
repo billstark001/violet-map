@@ -1,4 +1,4 @@
-# name	layer	solid	water_overlay	always_wet	lighting	defaults	cull_same	tint
+# name	layer	solid[/blocks_fluid_flow]	water_overlay	always_wet	lighting	defaults	cull_same	tint
 air	cutout	0	0	0	0/0/2/1.0	-	0	none
 stone	opaque	1	0	0	0/15/5/0.2	-	0	none
 granite	opaque	1	0	0	0/15/5/0.2	-	0	none
@@ -138,7 +138,7 @@ straw_bed	cutout	1	0	0	0/0/2/1.0	facing=north,occupied=false,part=foot	0	none
 powered_rail	cutout	0	0	0	0/0/2/1.0;waterlogged=true:0/1/2/1.0	powered=false,shape=north_south,waterlogged=false	0	none
 detector_rail	cutout	0	0	0	0/0/2/1.0;waterlogged=true:0/1/2/1.0	powered=false,shape=north_south,waterlogged=false	0	none
 sticky_piston	opaque	1	0	0	0/15/5/0.2;extended=true:0/0/2/1.0	extended=false,facing=north	0	none
-cobweb	cutout	1	0	0	0/1/2/1.0	-	0	none
+cobweb	cutout	1/0	0	0	0/1/2/1.0	-	0	none
 short_grass	cutout	0	0	0	0/0/2/1.0	-	0	grass
 fern	cutout	0	0	0	0/0/2/1.0	-	0	grass
 dead_bush	cutout	0	0	0	0/0/2/1.0	-	0	none
@@ -890,7 +890,7 @@ horn_coral_wall_fan	cutout	0	0	0	0/1/2/1.0;waterlogged=false:0/0/2/1.0	facing=no
 sea_pickle	cutout	0	0	0	6/1/2/1.0;pickles=1,waterlogged=false:0/0/2/1.0;pickles=2,waterlogged=false:0/0/2/1.0;pickles=2,waterlogged=true:9/1/2/1.0;pickles=3,waterlogged=false:0/0/2/1.0;pickles=3,waterlogged=true:12/1/2/1.0;pickles=4,waterlogged=false:0/0/2/1.0;pickles=4,waterlogged=true:15/1/2/1.0	pickles=1,waterlogged=true	0	none
 blue_ice	translucent	1	1	0	0/15/5/0.2	-	1	none
 conduit	cutout	1	0	0	15/1/2/1.0;waterlogged=false:15/0/2/1.0	waterlogged=true	0	none
-bamboo_sapling	cutout	1	0	0	0/0/2/1.0	-	0	none
+bamboo_sapling	cutout	1/0	0	0	0/0/2/1.0	-	0	none
 bamboo	cutout	1	0	0	0/0/2/1.0	age=0,leaves=none,stage=0	0	none
 potted_bamboo	cutout	0	0	0	0/0/2/1.0	-	0	none
 void_air	cutout	0	0	0	0/0/2/1.0	-	0	none

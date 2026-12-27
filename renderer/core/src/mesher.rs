@@ -7,7 +7,7 @@ mod output;
 mod visibility;
 
 use crate::model::{Quad, Variant};
-use crate::scene::{Layer, Scene, State};
+use crate::scene::{Cell, Layer, Scene, State};
 use crate::world::SectionMesh;
 use geometry::{covers, cube_face, exterior};
 use light::{DELTA, Point, Shading};
@@ -51,6 +51,7 @@ struct Entry<'a> {
     id: usize,
     state: &'a State,
     base_light: Point,
+    full: bool,
     cubes: Vec<Option<[u8; 6]>>,
 }
 
@@ -82,9 +83,18 @@ impl<'a> Entry<'a> {
             id,
             state,
             base_light: Point::base(state, solid),
+            full: solid && state.fluid.is_none(),
             cubes,
         }
     }
+}
+
+// X bits 1..=16 are in the section. Bits 0 and 17 are adjacent cells.
+#[derive(Clone, Copy, Default)]
+struct Row {
+    solid: u32,
+    occupied: u32,
+    full: u32,
 }
 
 struct Neighborhood<'a> {
@@ -93,6 +103,7 @@ struct Neighborhood<'a> {
     palette: Vec<Entry<'a>>,
     cells: Vec<u16>,
     points: Vec<Point>,
+    rows: [Row; 18 * 18],
 }
 
 impl<'a> Neighborhood<'a> {
@@ -101,24 +112,47 @@ impl<'a> Neighborhood<'a> {
         let mut palette = Vec::new();
         let mut cells = Vec::with_capacity(HALO);
         let mut points = Vec::with_capacity(HALO);
-        for y in -1..=16 {
-            for z in -1..=16 {
-                for x in -1..=16 {
-                    let p = [origin[0] + x, origin[1] + y, origin[2] + z];
-                    let id = scene.block(p);
-                    if remap[id] == u16::MAX {
-                        // A local palette has at most 18³ distinct states.
-                        remap[id] = palette.len() as u16;
-                        palette.push(Entry::new(scene, id));
-                    }
-                    let key = remap[id];
-                    cells.push(key);
-                    let mut point = palette[key as usize].base_light;
-                    let [sky, block] = scene.light(p);
-                    point.sky = point.sky.max(sky);
-                    point.block = point.block.max(block);
-                    points.push(point);
+        let mut rows = [Row::default(); 18 * 18];
+        let air = Cell {
+            state: 0,
+            light: 240,
+            biome: 0,
+        };
+        // Read contiguous rows from dense and streamed scenes. Only the
+        // selection boundary needs padding. Outside samples are sunlit air.
+        let left = origin[0] - 1;
+        let start = (scene.origin[0] - left).clamp(0, 18) as usize;
+        let end = (scene.origin[0] + scene.size[0] as i32 - left).clamp(0, 18) as usize;
+        for (r, row) in rows.iter_mut().enumerate() {
+            let y = origin[1] + (r / 18) as i32 - 1;
+            let z = origin[2] + (r % 18) as i32 - 1;
+            let mut pad;
+            let source = match scene.index([left + start as i32, y, z]) {
+                Some(i) if end - start == 18 => &scene.cells[i..i + 18],
+                Some(i) => {
+                    pad = [air; 18];
+                    pad[start..end].copy_from_slice(&scene.cells[i..i + end - start]);
+                    &pad
                 }
+                None => &[air; 18],
+            };
+            for (x, c) in source.iter().enumerate() {
+                let id = c.state as usize;
+                if remap[id] == u16::MAX {
+                    // A local palette has at most 18³ distinct states.
+                    remap[id] = palette.len() as u16;
+                    palette.push(Entry::new(scene, id));
+                }
+                let key = remap[id];
+                cells.push(key);
+                let entry = &palette[key as usize];
+                let mut point = entry.base_light;
+                row.solid |= u32::from(point.solid) << x;
+                row.occupied |= u32::from(id != 0) << x;
+                row.full |= u32::from(entry.full) << x;
+                point.sky = point.sky.max(c.light >> 4);
+                point.block = point.block.max(c.light & 15);
+                points.push(point);
             }
         }
         Self {
@@ -127,6 +161,7 @@ impl<'a> Neighborhood<'a> {
             palette,
             cells,
             points,
+            rows,
         }
     }
 
@@ -163,22 +198,11 @@ impl<'a> Neighborhood<'a> {
 
     fn emit_block(&self, out: &mut SectionMesh, greedy: &mut Greedy, cell: usize, xyz: [usize; 3]) {
         let entry = self.entry(cell);
-        if entry.id == 0 {
-            return;
-        }
         let world = std::array::from_fn(|i| self.origin[i] + xyz[i] as i32);
         let local = xyz.map(|c| c as f32);
         let state = entry.state;
         if let Some(fluid) = &state.fluid {
             self.emit_fluid(out, cell, local, world, fluid);
-        }
-        let full = entry.base_light.solid && state.fluid.is_none();
-        if full
-            && DELTA
-                .iter()
-                .all(|&d| self.points[cell.wrapping_add_signed(d)].solid)
-        {
-            return;
         }
         let variant = choose(&state.variants, world);
         let Some(model) = state.variants.get(variant) else {
@@ -198,7 +222,7 @@ impl<'a> Neighborhood<'a> {
         let order = entry.cubes.get(variant).copied().flatten();
         for i in 0..model.quads.len() {
             let q = &model.quads[order.map_or(i, |faces| faces[i] as usize)];
-            if self.hidden(q, state, cell, world, full) {
+            if self.hidden(q, state, cell, world, entry.full) {
                 continue;
             }
             let tint = if q.tint >= 0 {
@@ -280,13 +304,28 @@ pub fn mesh_layers(
 ) -> (SectionMesh, SectionMesh) {
     let view = Neighborhood::new(scene, origin);
     let mut out = SectionMesh::default();
-    let mut solid = [false; 4096];
+    let mut open = [0u16; 256];
     let mut greedy = Greedy::new();
-    for (index, occupied) in solid.iter_mut().enumerate() {
-        let xyz = [index & 15, index >> 8, (index >> 4) & 15];
-        let cell = halo_index(xyz);
-        *occupied = view.points[cell].solid;
-        view.emit_block(&mut out, &mut greedy, cell, xyz);
+    for (index, passable) in open.iter_mut().enumerate() {
+        let (y, z) = (index >> 4, index & 15);
+        let r = (y + 1) * 18 + z + 1;
+        let row = view.rows[r];
+        *passable = !(row.solid >> 1) as u16;
+        // Skip air and fully enclosed opaque blocks before model selection.
+        // Occluding hosts with a fluid still have to run the fluid renderer.
+        let buried = row.full
+            & (row.solid << 1)
+            & (row.solid >> 1)
+            & view.rows[r - 18].solid
+            & view.rows[r + 18].solid
+            & view.rows[r - 1].solid
+            & view.rows[r + 1].solid;
+        let mut active = ((row.occupied & !buried) >> 1) as u16;
+        while active != 0 {
+            let x = active.trailing_zeros() as usize;
+            active &= active - 1;
+            view.emit_block(&mut out, &mut greedy, 18 * r + 1 + x, [x, y, z]);
+        }
     }
     greedy.flush(&mut out);
     let mut objects = SectionMesh::default();
@@ -295,7 +334,7 @@ pub fn mesh_layers(
     } else {
         &mut out
     });
-    out.visibility = visibility::mask(solid);
+    out.visibility = visibility::mask(open);
     (out, objects)
 }
 

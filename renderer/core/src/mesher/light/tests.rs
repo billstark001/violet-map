@@ -5,6 +5,36 @@ use crate::{
 };
 use serde_json::Value;
 
+#[test]
+fn packed_ao_matches_independent_channels_for_every_light_pair() {
+    let scene = crate::sample::world();
+    let mut view = Neighborhood::new(&scene, [0; 3]);
+    let cell = halo_index([8; 3]);
+    let base = cell + 324;
+    // All eight samples around the top face share the same input here.
+    // Varying all nibbles covers dark replacement, partial sky fill and
+    // the largest possible sum in each byte.
+    for center in u8::MIN..=u8::MAX {
+        let (sky, block) = (center >> 4, center & 15);
+        let bright = sky > 2 || block > 2;
+        for sample in u8::MIN..=u8::MAX {
+            let (s, b) = (sample >> 4, sample & 15);
+            for row in [base - 18, base, base + 18] {
+                for p in &mut view.points[row - 1..=row + 1] {
+                    [p.sky, p.block] = [s, b];
+                }
+            }
+            [view.points[base].sky, view.points[base].block] = [sky, block];
+            let s = if bright && s == 0 { sky } else { s };
+            let b = if bright && sample == 0 { block } else { b };
+            let expected = [(sky + 3 * s) * 4, (block + 3 * b) * 4];
+            for corner in view.corners(cell, [8; 3], 1, true) {
+                assert_eq!([corner.sky, corner.block], expected);
+            }
+        }
+    }
+}
+
 // Same block and light field as tools/LightingReference.java. Solid blocks
 // in the second row above the stair close one diagonal of the top plane.
 fn stair(center: [i32; 3]) -> Scene {

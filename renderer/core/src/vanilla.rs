@@ -14,73 +14,47 @@ pub(crate) struct Properties {
     pub shade: f32,
 }
 
-fn lighting(s: &str) -> Properties {
-    let mut values = s.split('/');
-    let emit = values.next().unwrap().parse().unwrap();
-    let filter = values.next().unwrap().parse().unwrap();
-    let flags: u8 = values.next().unwrap().parse().unwrap();
-    Properties {
-        emit,
-        filter,
-        solid_render: flags & 1 != 0,
-        light_permeable: flags & 2 != 0,
-        collision_full: flags & 4 != 0,
-        emissive: flags & 8 != 0,
-        shade: values.next().unwrap().parse().unwrap(),
+impl Properties {
+    const fn new(emit: u8, filter: u8, flags: u8, shade: f32) -> Self {
+        Self {
+            emit,
+            filter,
+            solid_render: flags & 1 != 0,
+            light_permeable: flags & 2 != 0,
+            collision_full: flags & 4 != 0,
+            emissive: flags & 8 != 0,
+            shade,
+        }
     }
 }
 
 pub(crate) struct Block {
     pub layer: &'static str,
     pub solid: bool,
+    pub blocks_fluid_flow: bool,
     pub water_overlay: bool,
     pub always_wet: bool,
     pub base: Properties,
     pub defaults: &'static str,
     pub cull_same: bool,
     pub tint: &'static str,
-    cases: Vec<(&'static str, Properties)>,
+    cases: &'static [(&'static [u16], Properties)],
 }
 
-pub(crate) static BLOCKS: LazyLock<HashMap<&str, Block>> = LazyLock::new(|| {
-    include_str!("../../data/blocks.tsv")
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let mut cols = line.split('\t');
-            let id = cols.next().unwrap();
-            let layer = cols.next().unwrap();
-            let solid = cols.next() == Some("1");
-            let water_overlay = cols.next() == Some("1");
-            let always_wet = cols.next() == Some("1");
-            let mut rules = cols.next().unwrap().split(';');
-            let base = lighting(rules.next().unwrap());
-            let cases = rules
-                .map(|rule| {
-                    let (key, value) = rule.split_once(':').unwrap();
-                    (key, lighting(value))
-                })
-                .collect();
-            (
-                id,
-                Block {
-                    layer,
-                    solid,
-                    water_overlay,
-                    always_wet,
-                    base,
-                    cases,
-                    defaults: cols.next().unwrap(),
-                    cull_same: cols.next() == Some("1"),
-                    tint: cols.next().unwrap(),
-                },
-            )
-        })
-        .collect()
+include!(concat!(env!("OUT_DIR"), "/blocks.rs"));
+
+pub(crate) static BLOCKS: LazyLock<HashMap<&str, &Block>> = LazyLock::new(|| {
+    let mut blocks = HashMap::with_capacity(BLOCK_COUNT);
+    for (names, block) in GROUPS {
+        for name in names.split(',') {
+            blocks.insert(name, block);
+        }
+    }
+    blocks
 });
 
 pub(crate) fn block(name: &str) -> Option<&'static Block> {
-    BLOCKS.get(name.strip_prefix("minecraft:")?)
+    BLOCKS.get(name.strip_prefix("minecraft:")?).copied()
 }
 
 pub(crate) fn holds_water(name: &str, props: &Value) -> bool {
@@ -89,9 +63,9 @@ pub(crate) fn holds_water(name: &str, props: &Value) -> bool {
 
 impl Block {
     fn resolve(&self, props: &Value) -> Properties {
-        for (conditions, result) in &self.cases {
-            if conditions.split(',').all(|term| {
-                let (key, value) = term.split_once('=').unwrap();
+        for (conditions, result) in self.cases {
+            if conditions.iter().all(|&i| {
+                let (key, value) = TERMS[i as usize];
                 props[key] == value
             }) {
                 return *result;
@@ -139,6 +113,54 @@ pub(crate) fn resolve(name: &str, props: &Value, meta: &Value) -> Properties {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn compiled_registry_matches_every_source_record() {
+        fn check_light(light: Properties, text: &str) {
+            let flags = u8::from(light.solid_render)
+                | (u8::from(light.light_permeable) << 1)
+                | (u8::from(light.collision_full) << 2)
+                | (u8::from(light.emissive) << 3);
+            let mut parts = text.split('/');
+            for actual in [light.emit, light.filter, flags] {
+                assert_eq!(actual, parts.next().unwrap().parse::<u8>().unwrap());
+            }
+            assert_eq!(light.shade, parts.next().unwrap().parse::<f32>().unwrap());
+            assert!(parts.next().is_none());
+        }
+
+        let rows = include_str!("../../data/blocks.tsv").lines().skip(1);
+        assert_eq!(BLOCKS.len(), rows.clone().count());
+        for row in rows {
+            let cols: Vec<_> = row.split('\t').collect();
+            let b = BLOCKS[cols[0]];
+            assert_eq!(b.layer, cols[1]);
+            let mut solid = cols[2].split('/');
+            assert_eq!(b.solid, solid.next() == Some("1"));
+            assert_eq!(
+                b.blocks_fluid_flow,
+                solid.next().map_or(b.solid, |s| s == "1")
+            );
+            assert_eq!(b.water_overlay, cols[3] == "1");
+            assert_eq!(b.always_wet, cols[4] == "1");
+            assert_eq!(b.defaults, cols[6]);
+            assert_eq!(b.cull_same, cols[7] == "1");
+            assert_eq!(b.tint, cols[8]);
+            let mut rules = cols[5].split(';');
+            check_light(b.base, rules.next().unwrap());
+            for &(indices, result) in b.cases {
+                let (when, light) = rules.next().unwrap().split_once(':').unwrap();
+                let terms = indices.iter().map(|&i| TERMS[i as usize]);
+                assert!(terms.eq(when.split(',').map(|term| term.split_once('=').unwrap())));
+                check_light(result, light);
+            }
+            assert!(
+                rules.next().is_none(),
+                "lost lighting rules for {}",
+                cols[0]
+            );
+        }
+    }
 
     #[test]
     fn lighting_and_water_are_state_queries() {

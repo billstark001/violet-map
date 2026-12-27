@@ -93,7 +93,9 @@ pub(crate) fn liquids() -> Scene {
             {"name":"test:other"},
             {"name":"minecraft:seagrass"},
             {"name":"minecraft:water","properties":{"level":"5"}},
-            {"name":"minecraft:stone_stairs","properties":{"waterlogged":"true"}}
+            {"name":"minecraft:stone_stairs","properties":{"waterlogged":"true"}},
+            {"name":"minecraft:cobweb"},
+            {"name":"minecraft:bamboo_sapling"}
         ],
         "bundle":{
             "blockstates":{"minecraft:stone_stairs":{"variants":{"":{"model":"test:step"}}},
@@ -108,6 +110,8 @@ pub(crate) fn liquids() -> Scene {
         "minecraft:bubble_column",
         "minecraft:seagrass",
         "minecraft:glass",
+        "minecraft:cobweb",
+        "minecraft:bamboo_sapling",
     ] {
         doc["bundle"]["blockstates"][name] = json!({"variants":{"":{"model":"test:empty"}}});
     }

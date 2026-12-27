@@ -85,6 +85,7 @@ pub struct State {
     pub cover: [u8; 6],
     pub(crate) water_overlay: bool,
     pub(crate) fluid_solid: bool,
+    pub(crate) blocks_fluid_flow: bool,
     pub(crate) lighting: crate::vanilla::Properties,
     pub fluid: Option<Fluid>,
     pub filter: u8,
@@ -137,6 +138,7 @@ impl State {
         };
         let lighting = crate::vanilla::resolve(name, props, meta);
         let vanilla = crate::vanilla::block(name);
+        let fluid_solid = vanilla.map_or(meta["occludes"] == true, |b| b.solid);
         Ok(Self {
             name: name.to_owned(),
             properties: props.clone(),
@@ -144,7 +146,8 @@ impl State {
             variants,
             conduit: baker.conduit(p),
             water_overlay: vanilla.is_some_and(|b| b.water_overlay),
-            fluid_solid: vanilla.map_or(meta["occludes"] == true, |b| b.solid),
+            fluid_solid,
+            blocks_fluid_flow: vanilla.map_or(fluid_solid, |b| b.blocks_fluid_flow),
             lighting,
             occludes: lighting.solid_render,
             cull_same: meta["cullSameBlock"] == true,
