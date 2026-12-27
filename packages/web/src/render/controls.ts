@@ -20,6 +20,9 @@ export type TopDownCamera = PerspectiveCamera | OrthographicCamera;
 
 const FLY_KEYS = new Set<string>(FLY_MOVEMENT_KEYS);
 const TOP_KEYS = new Set<string>(TOP_MOVEMENT_KEYS);
+const FLY_PITCH_LIMIT = Math.PI / 2 - 0.01;
+const FULL_YAW_PITCH = (80 * Math.PI) / 180;
+const RADIANS_PER_PIXEL = 0.0025;
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -59,7 +62,54 @@ export function normalizeFlyYaw(yaw: number): number {
 }
 
 export function clampFlyPitch(pitch: number): number {
-  return Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, Number.isFinite(pitch) ? pitch : 0));
+  return Math.max(-FLY_PITCH_LIMIT, Math.min(FLY_PITCH_LIMIT, Number.isFinite(pitch) ? pitch : 0));
+}
+
+/** Near vertical, world yaw mostly spins the image around the sight line.
+ * Ease down to 10% at either stop while keeping heading controllable. */
+function yawSensitivity(pitch: number): number {
+  if (Math.abs(pitch) <= FULL_YAW_PITCH) return 1;
+  const t = (Math.abs(pitch) - FULL_YAW_PITCH) / (FLY_PITCH_LIMIT - FULL_YAW_PITCH);
+  return 1 - 0.9 * t * t * (3 - 2 * t);
+}
+
+/** Pointer lock can report an isolated jump on just one axis. Require a
+ * second, comparable sample for a sudden >45° turn, preserving both samples
+ * on a fast sweep. Never replay a suspect movement after a pause. */
+class LookAxis {
+  private previous = 0;
+  private previousTime = 0;
+  private pending = false;
+  private movement = 0;
+
+  add(pixels: number, time: number) {
+    const delta = pixels * RADIANS_PER_PIXEL;
+    if (!Number.isFinite(delta) || Math.abs(delta) > 2 * Math.PI) {
+      this.previous = 0;
+      this.pending = false;
+      return;
+    }
+    const ratio = this.previous ? delta / this.previous : 0;
+    const elapsed = time - this.previousTime;
+    const continuing = elapsed >= 0 && elapsed <= 50 && ratio >= 0.5 && ratio <= 2;
+    if (this.pending && continuing) this.movement += this.previous;
+    this.pending = !continuing && Math.abs(delta) > Math.PI / 4;
+    if (!this.pending) this.movement += delta;
+    this.previous = delta;
+    this.previousTime = time;
+  }
+
+  take(): number {
+    const movement = this.movement;
+    this.movement = 0;
+    return movement;
+  }
+
+  reset() {
+    this.previous = 0;
+    this.pending = false;
+    this.movement = 0;
+  }
 }
 
 /** Pointer-lock flight with WASD, Space/Shift and Control/R acceleration. Call
@@ -78,11 +128,17 @@ export class FlyControls {
   private readonly forward = new Vector3();
   private readonly right = new Vector3();
   private readonly move = new Vector3();
+  private readonly lookX = new LookAxis();
+  private readonly lookY = new LookAxis();
+  private resetLook = () => {
+    this.lookX.reset();
+    this.lookY.reset();
+  };
   private onMouseMove = (e: MouseEvent) => {
     if (!this.enabled) return;
     if (document.pointerLockElement !== this.dom) return;
-    this.yaw = normalizeFlyYaw(this.yaw - e.movementX * 0.0025);
-    this.pitch = clampFlyPitch(this.pitch - e.movementY * 0.0025);
+    this.lookX.add(e.movementX, e.timeStamp);
+    this.lookY.add(e.movementY, e.timeStamp);
   };
   private onKey = (e: KeyboardEvent) => {
     if (!this.enabled) return;
@@ -98,6 +154,7 @@ export class FlyControls {
     }
   };
   private onBlur = () => {
+    this.resetLook();
     this.keys.clear();
     if (!this.inertiaEnabled) this.velocity.set(0, 0, 0);
   };
@@ -110,6 +167,7 @@ export class FlyControls {
     if (initial) this.setAngles(initial.yaw, initial.pitch);
     else this.syncFromCamera();
     dom.addEventListener('click', this.onClick);
+    document.addEventListener('pointerlockchange', this.resetLook);
     document.addEventListener('mousemove', this.onMouseMove);
     document.addEventListener('keydown', this.onKey, { capture: true, passive: false });
     document.addEventListener('keyup', this.onKey, true);
@@ -118,6 +176,10 @@ export class FlyControls {
 
   update(dt: number) {
     if (!this.enabled) return;
+    // Clamp once per frame so cancelling deltas at a pitch stop don't drift.
+    const pitch = clampFlyPitch(this.pitch - this.lookY.take());
+    this.yaw = normalizeFlyYaw(this.yaw - this.lookX.take() * yawSensitivity((this.pitch + pitch) / 2));
+    this.pitch = pitch;
     this.camera.rotation.set(this.pitch, this.yaw, 0);
     const multiplier = FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
     const speed = this.baseSpeed * multiplier;
@@ -148,6 +210,7 @@ export class FlyControls {
   }
 
   setAngles(yaw: number, pitch: number) {
+    this.resetLook();
     this.yaw = normalizeFlyYaw(yaw);
     this.pitch = clampFlyPitch(pitch);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
@@ -170,14 +233,14 @@ export class FlyControls {
   setEnabled(value: boolean) {
     if (this.enabled === value) return;
     this.enabled = value;
+    this.resetLook();
     this.keys.clear();
     this.velocity.set(0, 0, 0);
     if (!value && document.pointerLockElement === this.dom) document.exitPointerLock();
   }
 
   syncFromCamera() {
-    this.yaw = normalizeFlyYaw(this.camera.rotation.y);
-    this.pitch = clampFlyPitch(this.camera.rotation.x);
+    this.setAngles(this.camera.rotation.y, this.camera.rotation.x);
   }
 
   getView(): FlyView {
@@ -193,6 +256,7 @@ export class FlyControls {
   dispose() {
     this.setEnabled(false);
     this.dom.removeEventListener('click', this.onClick);
+    document.removeEventListener('pointerlockchange', this.resetLook);
     document.removeEventListener('mousemove', this.onMouseMove);
     document.removeEventListener('keydown', this.onKey, true);
     document.removeEventListener('keyup', this.onKey, true);

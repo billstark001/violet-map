@@ -59,6 +59,117 @@ class FakeElement extends FakeEvents {
   }
 }
 
+function lockedFlight() {
+  const previous = { document: globalThis.document, window: globalThis.window };
+  const canvas = new FakeElement('CANVAS');
+  const document = Object.assign(new FakeEvents(), {
+    pointerLockElement: canvas as FakeElement | null,
+    exitPointerLock() {
+      this.pointerLockElement = null;
+      this.emit('pointerlockchange');
+    },
+  });
+  const window = new FakeEvents();
+  Object.assign(globalThis, { document, window });
+  const camera = new PerspectiveCamera();
+  const fly = new FlyControls(canvas as unknown as HTMLElement, camera);
+  let timeStamp = 0;
+  const move = (movementX: number, movementY: number, elapsed = 8) => {
+    timeStamp += elapsed;
+    document.emit('mousemove', { movementX, movementY, timeStamp });
+  };
+  const dispose = () => {
+    fly.dispose();
+    Object.assign(globalThis, previous);
+  };
+  return { fly, camera, move, canvas, document, window, dispose };
+}
+
+test('flight at either pitch limit resists spin and reverses without drift or stored overshoot', (t) => {
+  const { fly, camera, move, dispose } = lockedFlight();
+  t.after(dispose);
+  const eye = camera.position.set(312.25, 74, -245.5).clone();
+  camera.zoom = 2;
+  for (const sign of [1, -1]) {
+    fly.setAngles(0, 0);
+    for (let i = 0; i < 10; i++) {
+      move(0, -sign * 100);
+      fly.update(1 / 60);
+    }
+    const limit = sign * (Math.PI / 2 - 0.01);
+    assert.equal(camera.rotation.x, limit);
+    for (let i = 0; i < 20; i++) {
+      move(10, -sign * 3);
+      move(10, sign * 3);
+      fly.update(1 / 60);
+      assert.equal(camera.rotation.x, limit);
+      assert.equal(camera.rotation.z, 0);
+    }
+    assert.ok(Math.abs(camera.rotation.y + 0.1) < 1e-10);
+    move(-10, sign * 1250);
+    fly.update(1 / 60);
+    assert.equal(camera.rotation.x, limit);
+    move(0, sign * 20);
+    fly.update(1 / 60);
+    assert.equal(camera.rotation.x, limit - sign * 0.05);
+    assert.deepEqual(camera.position, eye);
+    assert.equal(camera.zoom, 2);
+  }
+});
+
+test('level turns preserve the good axis through pointer spikes and repeated yaw wraps', (t) => {
+  const { fly, camera, move, dispose } = lockedFlight();
+  t.after(dispose);
+  fly.setAngles(Math.PI - 0.01, 0.02);
+  for (let i = 0; i < 500; i++) {
+    const before = camera.direction();
+    move(-20, [0, 700, 0, -700, NaN, Infinity, Number.MAX_VALUE][i % 7]);
+    fly.update(1 / 60);
+    const after = camera.direction();
+    assert.equal(camera.rotation.x, 0.02);
+    assert.ok(camera.rotation.y >= -Math.PI && camera.rotation.y < Math.PI);
+    const turn = Math.atan2(after.x * before.z - after.z * before.x, after.x * before.x + after.z * before.z);
+    assert.ok(Math.abs(turn - 0.05) < 1e-10);
+  }
+  const yaw = camera.rotation.y;
+  move(960, 8);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.y, yaw);
+  assert.equal(camera.rotation.x, 0);
+});
+
+test('fast sweeps keep their full travel and suspect deltas expire on pause, blur, unlock or reset', (t) => {
+  const { fly, camera, move, canvas, document, window, dispose } = lockedFlight();
+  t.after(dispose);
+  move(400, 0);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.y, 0);
+  move(400, 0);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.y, -2);
+  for (const reset of [
+    () => window.emit('blur'),
+    () => {
+      document.exitPointerLock();
+      move(9, 600);
+      document.pointerLockElement = canvas;
+      document.emit('pointerlockchange');
+    },
+    () => fly.setAngles(0, 0),
+  ]) {
+    fly.setAngles(0, 0);
+    move(10, 600);
+    reset();
+    move(4, 600);
+    fly.update(1 / 60);
+    assert.equal(camera.rotation.x, 0);
+    assert.ok(Math.abs(camera.rotation.y + 0.01) < 1e-10);
+    move(0, 600, 150);
+    fly.update(1 / 60);
+    assert.equal(camera.rotation.x, 0);
+  }
+});
+
 test('camera controls clear movement keys released over an input', () => {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
