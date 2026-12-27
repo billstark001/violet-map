@@ -1,6 +1,6 @@
 import { type BlockInfo } from '@violet-map/core/assets';
 import { defaultDataUrl } from '@violet-map/core/defaults';
-import { type BiomeMap, type DimensionMap } from '@violet-map/core/domain';
+import { parseDimensionMap, type BiomeMap } from '@violet-map/core/domain';
 import type { AtomicObjectStorage } from '@violet-map/core/storage';
 import { canonicalJson, ResourceError } from '@violet-map/core/resources';
 import { sha256 } from '@violet-map/storage';
@@ -99,7 +99,7 @@ export function createGameDataService(config: ServerConfig, overrides?: AtomicOb
   }
 
   const readBiomes = () => readDataFile<BiomeMap>('biomes.json');
-  const readDimensions = () => readDataFile<DimensionMap>('dimensions.json');
+  const readDimensions = () => readDataFile('dimensions.json').then(parseDimensionMap);
 
   function clearGameDataCaches(): void {
     dataFileInflight.clear();

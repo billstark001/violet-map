@@ -6,7 +6,6 @@ import { ResourcePublisher } from './publisher.js';
 import { mapWithConcurrency } from '@violet-map/core/async';
 import { isWorldName } from '@violet-map/core/domain';
 import type {
-  AtlasDocument,
   ChunkCoverage,
   PublishedCoverage,
   TextureAtlasManifest,
@@ -17,6 +16,7 @@ import type {
 import type { OverlayManifest } from '@violet-map/core/overlays';
 import {
   canonicalJson,
+  parseAtlasDocument,
   parseResourceSelector,
   ResourceError,
   type ArtifactRef,
@@ -629,9 +629,7 @@ export class ResourceEngine {
             this.target!.key(result.manifest.artifact),
           );
     if (!bytes) throw new ResourceError('RESOURCE_BACKEND_UNAVAILABLE', 'atlas manifest is missing');
-    const atlasData = JSON.parse(new TextDecoder().decode(bytes)) as AtlasDocument;
-    if (atlasData.schemaVersion !== 2 || canonicalJson(atlasData.image) !== canonicalJson(result.image.artifact))
-      throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'atlas schema or image mismatch');
+    const atlasData = parseAtlasDocument(bytes, result.image.artifact);
     if (ids.some((id) => !Object.hasOwn(atlasData.index, id)))
       throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'texture set is not in the current render root');
     return {

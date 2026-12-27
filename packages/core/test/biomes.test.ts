@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { test } from 'node:test';
-import { parseBiomeMap } from '../src/biomes.js';
+import { parseBiomeMap, parseDimensionMap } from '../src/biomes.js';
 import { defaultDataUrl } from '../src/defaults.js';
 
 const biome = {
@@ -16,6 +16,30 @@ test('biome validation accepts packaged defaults and preserves custom fields and
   const custom = { 'custom:cold': { ...biome, extension: { enabled: true } } };
   assert.equal(parseBiomeMap(custom), custom);
   assert.deepEqual(parseBiomeMap({}), {});
+});
+
+test('dimension validation checks the attributes and cyclic keyframes used by the camera', async () => {
+  const defaults = JSON.parse(await fs.readFile(defaultDataUrl('dimensions.json'), 'utf8'));
+  assert.equal(parseDimensionMap(defaults), defaults);
+  const base = defaults['minecraft:overworld'];
+  const track = base.tracks[0];
+  const key = track.keyframes[0];
+  const custom = { 'mod:pocket': { ...base, tracks: [] } };
+  assert.equal(parseDimensionMap(custom), custom);
+  for (const fields of [
+    { visual: {} },
+    { visual: { ...base.visual, fog_color: -1 } },
+    { visual: { ...base.visual, fog_end_distance: Infinity } },
+    { tracks: [null] },
+    { tracks: [{ ...track, field: 'unknown' }] },
+    { tracks: [{ ...track, period: 0 }] },
+    { tracks: [{ ...track, modifier: 'unknown' }] },
+    { tracks: [{ ...track, keyframes: [] }] },
+    { tracks: [{ ...track, keyframes: [key, key] }] },
+    { tracks: [{ ...track, keyframes: [{ ...key, ticks: track.period }] }] },
+    { tracks: [{ ...track, keyframes: [{ ...key, value: 0x1000000 }] }] },
+  ])
+    assert.throws(() => parseDimensionMap({ 'mod:pocket': { ...base, ...fields } }), /dimension.*mod:pocket/);
 });
 
 test('malformed biome definitions cannot reach color resolution', () => {

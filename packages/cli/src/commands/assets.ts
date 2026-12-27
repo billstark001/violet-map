@@ -168,8 +168,11 @@ export function assetCommands(cacheDir: string) {
   async function generate(versionId: string, outputFile: string, key: 'biomes' | 'dimensions') {
     const info = await getVersionInfo(versionId);
     const archive = join(cacheDir, versionId + '.jar');
+    if (!info.downloads.client.sha1) throw new Error('missing client checksum for ' + versionId);
     await downloadFile(info.downloads.client.url, archive, info.downloads.client.sha1);
     const profile = await readClientProfile(archive);
+    if (profile.version !== versionId)
+      throw new Error(`client version mismatch: expected ${versionId}, found ${profile.version}`);
     const output = resolvePath(outputFile);
     await mkdir(dirname(output), { recursive: true });
     await writeFile(output, JSON.stringify(profile[key], null, 2) + '\n');

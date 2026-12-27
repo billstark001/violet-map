@@ -97,6 +97,24 @@ test('offline client import keeps versioned biome colors and dimension lighting 
   assert.deepEqual(dims['minecraft:the_end'].tracks, []);
   assert.equal((await data('biomes'))['minecraft:plains'].effects.fog_color, undefined);
   await assert.rejects(importClient(file, dest), { code: 'EEXIST' });
+
+  // A stale metadata cache can contain an internally consistent pair for
+  // another release. Neither command should overwrite an existing profile.
+  const { assetCommands } = await import('../src/commands/assets.js');
+  const commands = assetCommands(root);
+  const id = '26.1.2';
+  const output = path.join(root, 'profile.json');
+  await writeFile(output, 'previous');
+  await writeFile(path.join(root, 'version_manifest_v2.json'), JSON.stringify({ versions: [{ id }] }));
+  await writeFile(path.join(root, id + '.jar'), jar(entries));
+  const metadata = path.join(root, id + '.json');
+  await writeFile(metadata, JSON.stringify({ downloads: { client: {} } }));
+  await assert.rejects(commands.generateBiomes(id, output), /missing client checksum/);
+  const sha1 = createHash('sha1').update(jar(entries)).digest('hex');
+  await writeFile(metadata, JSON.stringify({ downloads: { client: { sha1 } } }));
+  await assert.rejects(commands.generateDimensions(id, output), /client version mismatch/);
+  assert.equal(await readFile(output, 'utf8'), 'previous');
+
   await writeFile(
     file,
     jar(
@@ -108,6 +126,19 @@ test('offline client import keeps versioned biome colors and dimension lighting 
     ),
   );
   await assert.rejects(importClient(file, path.join(root, 'legacy')), /missing visual environment attributes/);
+  await writeFile(
+    file,
+    jar(
+      entries.map(([key, value]) =>
+        key.endsWith('dimension_type/the_nether.json')
+          ? [key, JSON.stringify({ ...JSON.parse(value), cardinal_light: 'unknown' })]
+          : [key, value],
+      ),
+    ),
+  );
+  await assert.rejects(importClient(file, path.join(root, 'bad-direction')), /dimension.*minecraft:the_nether/);
+  await writeFile(file, jar([...entries, entries[3]]));
+  await assert.rejects(importClient(file, path.join(root, 'duplicate')), /duplicate client timeline/);
   await writeFile(file, jar(entries.slice(0, 4)));
   await assert.rejects(importClient(file, path.join(root, 'invalid')), /incomplete/);
 });

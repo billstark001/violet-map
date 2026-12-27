@@ -180,7 +180,7 @@ test('direct atlas reads reject old representations without blocking republicati
   const image = artifactRef(chunkBytes, 'image/png', 'png');
   await target.ensure(image, chunkBytes);
   const id = 'test:block/stone';
-  const publish = async (format: string, schemaVersion: number) => {
+  const publish = async (format: string, schemaVersion: number, fields: Record<string, unknown> = {}) => {
     const bytes = new TextEncoder().encode(
       JSON.stringify({
         schemaVersion,
@@ -190,6 +190,7 @@ test('direct atlas reads reject old representations without blocking republicati
         index: { [id]: { u0: 0, v0: 0, u1: 1, v1: 1 } },
         avgColors: { [id]: schemaVersion === 2 ? [1, 0, 0, 0.5] : [1, 0, 0] },
         hasAlpha: { [id]: true },
+        ...fields,
       }),
     );
     const artifact = artifactRef(bytes, 'application/json', format);
@@ -208,6 +209,16 @@ test('direct atlas reads reject old representations without blocking republicati
   await assert.rejects(engine.atlas([id]), { code: 'UNSUPPORTED_RESOURCE_FORMAT' });
   await publish('atlas-manifest-v2', 1);
   await assert.rejects(engine.atlas([id]), { code: 'RESOURCE_INTEGRITY_FAILED' });
+  for (const fields of [
+    { avgColors: { [id]: [1, 0, 0] } },
+    { avgColors: { [id]: [1, 0, 0, 1.1] } },
+    { hasAlpha: {} },
+    { width: 0 },
+    { index: { [id]: { u0: 0, v0: 0, u1: 1, v1: 2 } } },
+  ]) {
+    await publish('atlas-manifest-v2', 2, fields);
+    await assert.rejects(engine.atlas([id]), { code: 'RESOURCE_INTEGRITY_FAILED' });
+  }
   await publish('atlas-manifest-v2', 2);
   assert.deepEqual((await engine.atlas([id])).avgColors[id], [1, 0, 0, 0.5]);
 });

@@ -177,9 +177,8 @@ test('renderRoot tracks biome and dimension changes but survives identical sourc
   const biomes = (water: number) => ({
     default: { temperature: 0.8, downfall: 0.4, effects: { sky_color: 1, fog_color: 2, water_color: water } },
   });
-  const dimensions = (sky: boolean) => ({
-    [dim]: { hasSkyLight: sky, ambientLight: 0, sky: 'normal', defaultBiome: 'default' },
-  });
+  const original = (await gameData.readDimensions())[dim];
+  const dimensions = (sky: boolean) => ({ [dim]: { ...original, hasSkyLight: sky, defaultBiome: 'default' } });
   await replace('biomes.json', biomes(3));
   const initial = await replace('dimensions.json', dimensions(true));
   const tinted = await replace('biomes.json', biomes(4));

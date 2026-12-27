@@ -3,7 +3,13 @@ import { once } from 'node:events';
 import path from 'node:path';
 import { openPromise } from 'yauzl';
 import { defaultDataUrl } from '@violet-map/core/defaults';
-import { parseBiomeMap, type DimensionMap, type VisualAttributes, type VisualTrack } from '@violet-map/core/domain';
+import {
+  parseBiomeMap,
+  parseDimensionMap,
+  type DimensionMap,
+  type VisualAttributes,
+  type VisualTrack,
+} from '@violet-map/core/domain';
 import { extractMinecraftAssets } from './assetArchive.js';
 
 function rgb(color: unknown) {
@@ -19,12 +25,10 @@ const HOME = {
 const visualPrefix = 'minecraft:visual/';
 
 function numeric(field: string, raw: unknown): number {
-  const value = rgb(raw);
+  const color = field.endsWith('_color') || field.endsWith('_tint');
+  const value = color ? rgb(raw) : raw;
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('invalid visual attribute ' + field);
-  if (
-    (field.endsWith('_color') || field.endsWith('_tint')) &&
-    (!Number.isInteger(value) || value < 0 || value > 0xffffff)
-  )
+  if (color && (!Number.isInteger(value) || value < 0 || value > 0xffffff))
     throw new Error('invalid visual color ' + field);
   return value;
 }
@@ -34,6 +38,7 @@ function timelineTracks(source: unknown, tags: Map<string, string[]>, tracks: Ma
   const active = new Set<string>(),
     seen = new Set<string>();
   function collect(id: string) {
+    if (typeof id !== 'string' || !id) throw new Error('invalid client timeline reference');
     if (active.has(id)) throw new Error('cyclic client timeline ' + id);
     if (seen.has(id)) return;
     seen.add(id);
@@ -47,7 +52,7 @@ function timelineTracks(source: unknown, tags: Map<string, string[]>, tracks: Ma
     entries.forEach(collect);
     active.delete(id);
   }
-  for (const id of Array.isArray(source) ? source : source ? [source] : []) collect(id);
+  for (const id of Array.isArray(source) ? source : source === undefined ? [] : [source]) collect(id);
   return Array.from(seen).flatMap((id) => tracks.get(id) ?? []);
 }
 
@@ -126,8 +131,11 @@ export async function readClientProfile(archive: string) {
           },
         };
       } else if (match[1] === 'tags/timeline') {
+        if (tags.has(id)) throw new Error('duplicate client timeline tag ' + id);
+        if (!Array.isArray(value.values)) throw new Error('invalid client timeline tag ' + id);
         tags.set(id, value.values);
       } else {
+        if (tracks.has(id)) throw new Error('duplicate client timeline ' + id);
         const selected: VisualTrack[] = [];
         for (const field of Object.keys(defaults) as (keyof VisualAttributes)[]) {
           const track = value.tracks?.[visualPrefix + field];
@@ -166,7 +174,11 @@ export async function readClientProfile(archive: string) {
   )
     throw new Error('incomplete vanilla biome, dimension or version data in client archive');
   for (const [id, dim] of Object.entries(dimensions)) dim.tracks = timelineTracks(links.get(id), tags, tracks);
-  return { version, biomes: parseBiomeMap({ default: biomes[HOME['minecraft:overworld']], ...biomes }), dimensions };
+  return {
+    version,
+    biomes: parseBiomeMap({ default: biomes[HOME['minecraft:overworld']], ...biomes }),
+    dimensions: parseDimensionMap(dimensions),
+  };
 }
 
 export async function importClient(archive: string, dir: string) {

@@ -22,7 +22,9 @@ async function clientBlocks(dataVersion: string): Promise<BlockInfoMap> {
     const [id, layer, , , , lighting, , cull, color] = row.split('\t');
     const name = 'minecraft:' + id;
     if (!current && !Object.hasOwn(blocks, name)) continue;
-    const [emit, filter, flags] = lighting!.split(';', 1)[0]!.split('/').map(Number);
+    // Read only the base emit/filter/flags prefix. Shade and any state
+    // predicates after it are interpreted by the Rust palette.
+    const [emit, filter, flags] = lighting!.split('/', 3).map(Number);
     if (layer !== 'opaque' && layer !== 'cutout' && layer !== 'translucent') throw new Error('invalid block layer');
     const tint = color!.startsWith('#') ? 'none' : color;
     if (

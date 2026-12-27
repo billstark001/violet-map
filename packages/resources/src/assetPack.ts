@@ -99,7 +99,10 @@ export function createAssetPack(config: AssetPackOptions) {
     maxWeight: config.cache.textureBytes,
     weightOf: (entry) => entry.bytes.byteLength,
   });
-  const textureInflight = new Map<string, Promise<{ bytes: Uint8Array } | null>>();
+  // A refused allocation is local to the initiating atlas. Other callers
+  // waiting on that read can retry under their own budgets.
+  const refused = Symbol('atlas source limit');
+  const textureInflight = new Map<string, Promise<{ bytes: Uint8Array } | null | typeof refused>>();
   const MAX_ATLAS_TEXTURES = 2048;
   const MAX_TEXTURE_CACHE_BYTES = config.cache.textureBytes;
   const BUNDLED_RENDERER_ASSETS = path.join(
@@ -237,12 +240,20 @@ export function createAssetPack(config: AssetPackOptions) {
   }
 
   /** Read a texture once per reload window; callers get an LRU-cached immutable byte buffer. */
-  async function readTextureFile(id: string): Promise<{ bytes: Uint8Array } | null> {
+  async function readTextureFile(
+    id: string,
+    reserve?: (size: number) => boolean,
+  ): Promise<{ bytes: Uint8Array } | null> {
     const nid = normalizeId(id);
     const cached = textureCache.get(nid);
-    if (cached) return cached;
     const pending = textureInflight.get(nid);
-    if (pending) return pending;
+    if (cached || pending) {
+      const value = cached ?? (await pending!);
+      if (value === refused) return readTextureFile(id, reserve);
+      if (value && reserve && !reserve(value.bytes.byteLength))
+        throw new ResourceError('RESOURCE_BUSY', 'atlas input exceeds source work budget');
+      return value;
+    }
     const generation = textureGeneration;
     const read = (async () => {
       const file = await textureFilePath(nid);
@@ -254,6 +265,9 @@ export function createAssetPack(config: AssetPackOptions) {
           const stat = await handle.stat();
           if (stat.size > MAX_SOURCE_TEXTURE_BYTES)
             throw new ResourceError('RESOURCE_BUSY', 'texture input exceeds source read budget');
+          // An atlas can read several files at once. Charge each file before
+          // allocation so parallel reads still share one source byte limit.
+          if (reserve && !reserve(stat.size)) return refused;
           const buffer = new Uint8Array(stat.size);
           const read = await handle.read(buffer, 0, buffer.length, 0);
           if (read.bytesRead !== buffer.length || (await handle.stat()).size !== stat.size)
@@ -274,7 +288,9 @@ export function createAssetPack(config: AssetPackOptions) {
     })();
     textureInflight.set(nid, read);
     try {
-      return await read;
+      const value = await read;
+      if (value === refused) throw new ResourceError('RESOURCE_BUSY', 'atlas input exceeds source work budget');
+      return value;
     } finally {
       if (textureInflight.get(nid) === read) textureInflight.delete(nid);
     }
@@ -342,6 +358,7 @@ export function createAssetPack(config: AssetPackOptions) {
   const MAX_SOURCE_TEXTURE_PIXELS = MAX_SOURCE_TEXTURE_DIMENSION ** 2;
   const MAX_SPRITE_SAMPLED_PIXELS = 2 * 1024 * 1024;
   const MAX_ATLAS_SAMPLED_PIXELS = 4 * 1024 * 1024;
+  const MAX_ATLAS_FRAMES = 32768;
   const MAX_PARALLEL_ATLAS_TEXTURE_READS = 4;
 
   function scaledDimensions(width: number, height: number): [number, number] {
@@ -358,6 +375,11 @@ export function createAssetPack(config: AssetPackOptions) {
   ): TextureTile {
     const [width, height] = scaledDimensions(sourceWidth, sourceHeight);
     const data = new Uint8Array(width * height * 4);
+    if (sourceX === 0 && width === png.width && height === sourceHeight) {
+      const start = sourceY * width * 4;
+      data.set(png.data.subarray(start, start + data.length));
+      return { data, width, height };
+    }
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const sx = clamp(sourceX + Math.floor((x * sourceWidth) / width), sourceX, sourceX + sourceWidth - 1);
@@ -369,11 +391,11 @@ export function createAssetPack(config: AssetPackOptions) {
     return { data, width, height };
   }
 
-  async function readTextureFrames(
+  function readTextureFrames(
     id: string,
     def: TextureAnimationDef | undefined,
     texture: { bytes: Uint8Array } | null,
-  ): Promise<TextureFrames> {
+  ): TextureFrames {
     if (!texture) return { tiles: [missingTile()], times: [1], interpolate: false };
     try {
       if (texture.bytes.byteLength > MAX_SOURCE_TEXTURE_BYTES || texture.bytes.byteLength < 24)
@@ -419,7 +441,8 @@ export function createAssetPack(config: AssetPackOptions) {
         for (let i = 0; i < tiles.length; i++) {
           const duration = frames[i].time;
           const next = tiles[(i + 1) % tiles.length];
-          for (let tick = 0; tick < duration; tick++) {
+          interpolated.push(tiles[i]);
+          for (let tick = 1; tick < duration; tick++) {
             interpolated.push(blendTiles(tiles[i], next, tick / duration));
           }
         }
@@ -438,16 +461,23 @@ export function createAssetPack(config: AssetPackOptions) {
     }
   }
 
-  function blitPaddedTile(dst: PNG, tile: TextureTile, x0: number, y0: number, pad: number) {
+  function blitPaddedTile(dst: Uint32Array, width: number, tile: TextureTile, x0: number, y0: number, pad: number) {
+    // Copy RGBA pixels as opaque words, including the edge colors used by
+    // filtered samples. Fill the top and bottom from already padded rows.
+    const src = new Uint32Array(tile.data.buffer, tile.data.byteOffset, tile.width * tile.height);
     const strideWidth = tile.width + pad * 2;
-    const strideHeight = tile.height + pad * 2;
-    for (let y = 0; y < strideHeight; y++) {
-      for (let x = 0; x < strideWidth; x++) {
-        const sx = clamp(x - pad, 0, tile.width - 1);
-        const sy = clamp(y - pad, 0, tile.height - 1);
-        const [r, g, b, a] = readPixel(tile.data, tile.width, sx, sy);
-        writePixel(dst.data, dst.width, x0 + x, y0 + y, r, g, b, a);
-      }
+    const top = (y0 + pad) * width + x0;
+    const bottom = top + (tile.height - 1) * width;
+    for (let y = 0; y < tile.height; y++) {
+      const row = top + y * width;
+      const start = y * tile.width;
+      dst.fill(src[start], row, row + pad);
+      dst.set(src.subarray(start, start + tile.width), row + pad);
+      dst.fill(src[start + tile.width - 1], row + pad + tile.width, row + strideWidth);
+    }
+    for (let y = 1; y <= pad; y++) {
+      dst.copyWithin(top - y * width, top, top + strideWidth);
+      dst.copyWithin(bottom + y * width, bottom, bottom + strideWidth);
     }
   }
 
@@ -524,14 +554,17 @@ export function createAssetPack(config: AssetPackOptions) {
     textureAnimations: AssetBundle['textureAnimations'],
     key: string,
   ): Promise<{ key: string; manifest: AtlasDocument; png: Uint8Array }> {
-    let sampledPixels = 0;
-    const sprites = await mapWithConcurrency(normalized, MAX_PARALLEL_ATLAS_TEXTURE_READS, async (id, textureIndex) => {
+    let sampledPixels = 0,
+      frames = 0;
+    const sprites = normalized.map((id, textureIndex) => {
       const sprite =
         id === '__missing__'
           ? { tiles: [missingTile()], times: [1], interpolate: false }
-          : await readTextureFrames(id, textureAnimations?.[id], textures[textureIndex]);
+          : readTextureFrames(id, textureAnimations?.[id], textures[textureIndex]);
+      frames += sprite.tiles.length;
       sampledPixels += sprite.tiles.reduce((total, tile) => total + tile.width * tile.height, 0);
-      if (sampledPixels > MAX_ATLAS_SAMPLED_PIXELS) throw new Error('texture atlas source pixels exceed budget');
+      if (frames > MAX_ATLAS_FRAMES || sampledPixels > MAX_ATLAS_SAMPLED_PIXELS)
+        throw new ResourceError('RESOURCE_BUSY', 'texture atlas source pixels or frames exceed budget');
       return sprite;
     });
     const pad = 8;
@@ -541,6 +574,7 @@ export function createAssetPack(config: AssetPackOptions) {
     if (width * height * 4 > 32 * 1024 ** 2)
       throw new ResourceError('RESOURCE_BUSY', 'atlas canvas exceeds reserved work memory');
     const png = new PNG({ width, height, colorType: 6 });
+    const pixels = new Uint32Array(png.data.buffer, png.data.byteOffset, width * height);
     const index: AtlasIndex = {};
     const avgColors: TextureAverages = {};
     const hasAlpha: TextureAlphaMap = {};
@@ -553,7 +587,7 @@ export function createAssetPack(config: AssetPackOptions) {
         const { x, y } = placements[tileIndex];
         const tx = x + pad;
         const ty = y + pad;
-        blitPaddedTile(png, tile, x, y, pad);
+        blitPaddedTile(pixels, width, tile, x, y, pad);
         frameRects.push({
           u0: tx / width,
           v0: ty / height,
@@ -595,14 +629,14 @@ export function createAssetPack(config: AssetPackOptions) {
     ];
     if (normalized.length - 1 > MAX_ATLAS_TEXTURES) throw new RangeError('atlas texture set exceeds limits');
     const textureAnimations = (bundle ?? (await buildAssetBundle())).textureAnimations;
-    const textures: ({ bytes: Uint8Array } | null)[] = [];
     let inputBytes = 0,
       decodedBytes = 0;
-    for (const id of normalized) {
-      const texture = id === '__missing__' ? null : await readTextureFile(id);
-      inputBytes += texture?.bytes.byteLength ?? 0;
-      if (inputBytes > 32 * 1024 ** 2)
-        throw new ResourceError('RESOURCE_BUSY', 'atlas input exceeds source work budget');
+    const reserve = (size: number) => {
+      inputBytes += size;
+      return inputBytes <= 32 * 1024 ** 2;
+    };
+    const textures = await mapWithConcurrency(normalized, MAX_PARALLEL_ATLAS_TEXTURE_READS, async (id) => {
+      const texture = id === '__missing__' ? null : await readTextureFile(id, reserve);
       if (texture) {
         if (texture.bytes.length < 24) throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'invalid texture PNG');
         const header = new DataView(texture.bytes.buffer, texture.bytes.byteOffset, texture.bytes.byteLength);
@@ -610,8 +644,8 @@ export function createAssetPack(config: AssetPackOptions) {
         if (decodedBytes > 64 * 1024 ** 2)
           throw new ResourceError('RESOURCE_BUSY', 'atlas decoded inputs exceed work budget');
       }
-      textures.push(texture);
-    }
+      return texture;
+    });
     const dependencies = normalized.map((id, i) => ({
       role: id,
       digest: sha256(textures[i]?.bytes ?? new TextEncoder().encode('missing-sprite-v1')),
@@ -675,7 +709,7 @@ export function createAssetPack(config: AssetPackOptions) {
     textureFilePath,
     sourceRevision: async () =>
       (await import('./assetDigest.js')).assetDirectoryRevision([BUNDLED_RENDERER_ASSETS, ...config.assets.dirs]),
-    readTextureFile,
+    readTextureFile: (id: string) => readTextureFile(id),
     prepareTextureAtlas,
   };
 }
