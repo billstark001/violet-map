@@ -87,6 +87,8 @@ fn partial_heights_neighbor_clipping_and_negative_y() {
     scene.states[1].name = "test:brick_slab".into();
     scene.states[1].properties = json!({"type":"top"});
     scene.states[2].fluid = Fluid::parse(
+        "test:fluid",
+        2,
         &json!({"texture":"test:glass", "tint":"none"}),
         &std::collections::HashMap::from([("test:glass".into(), 1)]),
     );

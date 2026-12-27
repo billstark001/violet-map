@@ -38,26 +38,12 @@ fn choose(variants: &[Variant], p: [i32; 3]) -> usize {
     0
 }
 
-fn fluid_level(state: &State) -> u8 {
-    ["level", "fluid_level", "metadata"]
-        .into_iter()
-        .find_map(|key| {
-            let value = state.properties.get(key)?;
-            value
-                .as_f64()
-                .or_else(|| value.as_str()?.parse::<f64>().ok())
-        })
-        .unwrap_or(0.)
-        .clamp(0., 15.) as u8
-}
-
 /// A state can occlude when its six faces are opaque, even with overlays.
 /// Merging requires exactly six canonical, static faces with no tint.
 struct Entry<'a> {
     id: usize,
     state: &'a State,
     solid: bool,
-    level: u8,
     cubes: Vec<Option<[u8; 6]>>,
 }
 
@@ -73,7 +59,7 @@ impl<'a> Entry<'a> {
                 let mut simple = variant.quads.len() == 6
                     && state.layer == Layer::Opaque
                     && !state.tinted
-                    && !state.waterlogged;
+                    && state.fluid.is_none();
                 for (qi, q) in variant.quads.iter().enumerate() {
                     let tex = &scene.textures[q.texture as usize];
                     if !tex.alpha && cube_face(q) {
@@ -94,7 +80,6 @@ impl<'a> Entry<'a> {
             id,
             state,
             solid,
-            level: fluid_level(state),
             cubes,
         }
     }
@@ -175,22 +160,20 @@ impl<'a> Neighborhood<'a> {
         })
     }
 
-    fn sample(&self, cell: usize, texture: u32) -> fluid::Sample {
-        let is_same = |index| {
-            let state = self.entry(index).state;
-            state.fluid.as_ref().is_some_and(|f| f.texture == texture)
-                || (state.waterlogged
-                    && self
-                        .scene
-                        .water
-                        .as_ref()
-                        .is_some_and(|f| f.texture == texture))
+    fn sample(&self, cell: usize, fluid: &Fluid) -> fluid::Sample {
+        let same = |index| {
+            self.entry(index)
+                .state
+                .fluid
+                .as_ref()
+                .filter(|f| f.kind == fluid.kind)
         };
+        let current = same(cell);
         fluid::Sample {
-            same: is_same(cell),
+            same: current.is_some(),
             solid: self.points[cell].solid,
-            level: self.entry(cell).level,
-            above_same: is_same(cell + 324),
+            amount: current.map_or(0, |f| f.amount),
+            above_same: same(cell + 324).is_some(),
             above_solid: self.points[cell + 324].solid,
         }
     }
@@ -203,9 +186,8 @@ impl<'a> Neighborhood<'a> {
         world: [i32; 3],
         fluid: &Fluid,
     ) {
-        let samples =
-            std::array::from_fn(|j| self.sample(cell - 19 + j / 3 * 18 + j % 3, fluid.texture));
-        let below = self.sample(cell - 324, fluid.texture);
+        let samples = std::array::from_fn(|j| self.sample(cell - 19 + j / 3 * 18 + j % 3, fluid));
+        let below = self.sample(cell - 324, fluid);
         let tint = self.scene.fluid_tint(fluid, world);
         fluid::emit(&samples, below, fluid.texture, fluid.flow_texture, |face| {
             Surface {
@@ -249,14 +231,8 @@ impl<'a> Neighborhood<'a> {
         let state = entry.state;
         if let Some(fluid) = &state.fluid {
             self.emit_fluid(out, cell, local, world, fluid);
-            return;
         }
-        if state.waterlogged
-            && let Some(water) = &self.scene.water
-        {
-            self.emit_fluid(out, cell, local, world, water);
-        }
-        let full = entry.solid && !state.waterlogged;
+        let full = entry.solid && state.fluid.is_none();
         if full
             && DELTA
                 .iter()

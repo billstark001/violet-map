@@ -14,7 +14,6 @@ use violet_gpu::gpu::{AtlasBinding, Gpu};
 
 struct Checkpoint {
     states: usize,
-    water: bool,
     previous: Option<(SpriteSet, AtlasBinding)>,
     before: Projection,
 }
@@ -84,16 +83,12 @@ impl Resident {
         if in_transaction {
             let checkpoint = self.checkpoint.get_or_insert_with(|| Checkpoint {
                 states: self.world.states.len(),
-                water: self.world.water.is_some(),
                 previous: None,
                 before: self.last.clone(),
             });
             if checkpoint.previous.is_none() {
                 checkpoint.previous = prior;
             }
-        }
-        if self.world.water.is_none() {
-            self.world.water = addition.water;
         }
         for (name, state) in names.into_iter().zip(addition.states) {
             self.ids
@@ -129,9 +124,6 @@ impl Resident {
         self.displayed = Some(std::mem::replace(&mut self.last, saved.before));
         self.ids.retain(|_, id| (*id as usize) < saved.states);
         self.world.states.truncate(saved.states);
-        if !saved.water {
-            self.world.water = None;
-        }
         if let Some((set, binding)) = saved.previous {
             self.remesh |= !self.world.textures.starts_with(&set.textures);
             set.install(&mut self.world, &mut self.index);

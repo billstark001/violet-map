@@ -113,7 +113,12 @@ impl Stream {
             .context("more than 65536 block states in stream")?;
         let mut baker = Baker::new(&self.bundle, &self.ids).with_cache(&mut self.models);
         self.scene.states.push(State::parse(
-            &state, &self.info, &self.ids, &mut baker, false,
+            &state,
+            &self.info,
+            &self.ids,
+            &self.scene.textures,
+            &mut baker,
+            false,
         )?);
         if baker.malformed {
             self.malformed_states.insert(id);

@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     atlas::Texture,
     model::Baker,
-    scene::{Fluid, Scene, State},
+    scene::{Scene, State},
 };
 
 pub struct SpriteIndex(HashMap<String, u32>);
@@ -41,7 +41,6 @@ impl SpriteSet {
 
 pub struct MaterialAddition {
     pub states: Vec<State>,
-    pub water: Option<Fluid>,
     pub sprites: Option<SpriteSet>,
 }
 
@@ -93,19 +92,15 @@ impl Cache {
             None
         };
         let ids = sprites.as_ref().map_or(&index.0, |s| &s.index.0);
+        let textures = sprites.as_ref().map_or(&scene.textures, |s| &s.textures);
         let mut baker = Baker::new(&doc["bundle"], ids).with_cache(&mut self.models);
         let states = doc["palette"]
             .as_array()
             .context("expected palette")?
             .iter()
-            .map(|p| State::parse(p, &doc["blockInfo"], ids, &mut baker, false))
+            .map(|p| State::parse(p, &doc["blockInfo"], ids, textures, &mut baker, false))
             .collect::<Result<_>>()?;
-        let water = Fluid::parse(&doc["blockInfo"]["minecraft:water"]["fluid"], ids);
-        Ok(MaterialAddition {
-            states,
-            water,
-            sprites,
-        })
+        Ok(MaterialAddition { states, sprites })
     }
 }
 
@@ -151,7 +146,7 @@ mod tests {
         let atlas = cache.refresh_assets(&mut doc, paths)?;
         let mut index = SpriteIndex::from_document(&doc)?;
         let mut scene = Scene::build_cached(&doc, &cells, atlas, Lighting::Stored, &mut cache)?;
-        assert!(scene.water.is_none());
+        assert!(scene.states.iter().all(|s| s.fluid.is_none()));
         let old_id = index.0["minecraft:block/z"];
         let old_table = scene.atlas.table.clone();
         let before = scene.states[1].variants.clone();
@@ -164,7 +159,7 @@ mod tests {
             parse_state("oak_stairs[waterlogged=true]")?,
         ];
         let extra = cache.prepare_addition(paths, &scene, &index, material.clone())?;
-        assert!(extra.water.is_some());
+        assert!(extra.states[1].fluid.is_some());
         let prior = extra.sprites.unwrap().install(&mut scene, &mut index);
         assert_eq!(index.0["minecraft:block/z"], old_id);
         assert_eq!(scene.states[1].variants, before);

@@ -10,7 +10,7 @@ use crate::{
     light::Lighting,
     mca::{self, Column, bits, nibble, unpack},
     model::{self, Baker},
-    scene::{Biome, Cell, Fluid, Instance, Scene, State},
+    scene::{Biome, Cell, Instance, Scene, State},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ impl Stream {
         let bundle = init["bundle"].take();
         let info = init["blockInfo"].take();
         let mut baker = Baker::new(&bundle, &ids);
-        let air = State::parse(&mca::air(), &info, &ids, &mut baker, true)?;
+        let air = State::parse(&mca::air(), &info, &ids, &textures, &mut baker, true)?;
         let scene = Scene {
             origin: [0; 3],
             size: [0; 3],
@@ -110,7 +110,6 @@ impl Stream {
                 pixels: Vec::new(),
                 table: Vec::new(),
             },
-            water: Fluid::parse(&info["minecraft:water"]["fluid"], &ids),
             instances: Vec::new(),
             biomes: Vec::new(),
             stream_sections: Some(Sections([0; 256])),

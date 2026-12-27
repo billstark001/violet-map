@@ -1,5 +1,7 @@
 //! Runtime scene loader. Only the atlas and extraction from the save happen
 //! offline. No pre-baked geometry, face masks or per-vertex light are loaded.
+mod cover;
+
 use crate::{
     atlas::{Atlas, Texture},
     camera::Camera,
@@ -29,13 +31,23 @@ impl Layer {
 }
 
 pub struct Fluid {
+    /// Fluid identity must not depend on shared or missing atlas sprites.
+    pub kind: Box<str>,
+    /// FluidState.getAmount(), including the full amount of falling water.
+    pub amount: u8,
+    pub overlay_texture: Option<u32>,
     pub texture: u32,
     pub flow_texture: Option<u32>,
     pub layer: Layer,
     tint: Tint,
 }
 impl Fluid {
-    pub(crate) fn parse(v: &Value, ids: &HashMap<String, u32>) -> Option<Self> {
+    pub(crate) fn parse(
+        kind: &str,
+        level: u8,
+        v: &Value,
+        ids: &HashMap<String, u32>,
+    ) -> Option<Self> {
         let index = |key: &str| {
             ids.get(key)
                 .or_else(|| ids.get("__missing__"))
@@ -43,6 +55,15 @@ impl Fluid {
                 .unwrap_or(0)
         };
         Some(Self {
+            kind: kind.into(),
+            amount: if (1..8).contains(&level) {
+                8 - level
+            } else {
+                8
+            },
+            overlay_texture: v["overlayTexture"]
+                .as_str()
+                .and_then(|id| ids.get(id).copied()),
             texture: index(v["texture"].as_str()?),
             flow_texture: v["flowTexture"].as_str().map(index),
             layer: Layer::of(&v["layer"], Layer::Translucent),
@@ -59,7 +80,8 @@ pub struct State {
     pub cull_same: bool,
     pub layer: Layer,
     pub tinted: bool,
-    pub waterlogged: bool,
+    /// Number of completely covered rows from the low edge of each face.
+    pub cover: [u8; 6],
     pub fluid: Option<Fluid>,
     pub filter: u8,
     pub emit: u8,
@@ -71,6 +93,7 @@ impl State {
         p: &Value,
         block_info: &Value,
         ids: &HashMap<String, u32>,
+        textures: &[Texture],
         baker: &mut Baker<'_>,
         air: bool,
     ) -> Result<Self> {
@@ -83,8 +106,27 @@ impl State {
             }
         });
         let props = &p["properties"];
-        let fluid = Fluid::parse(&meta["fluid"], ids);
-        let variants = if air || fluid.is_some() {
+        let standalone = meta["fluid"].is_object();
+        // Only a liquid block owns a fluid level. Host properties such as
+        // light[level=7] are independent of the contained source.
+        let fluid = if standalone {
+            let level = props["level"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| props["level"].as_u64().and_then(|n| u8::try_from(n).ok()))
+                .unwrap_or(0);
+            Fluid::parse(name, level, &meta["fluid"], ids)
+        } else if meta["waterlogged"] == true || props["waterlogged"] == "true" {
+            Fluid::parse(
+                "minecraft:water",
+                0,
+                &block_info["minecraft:water"]["fluid"],
+                ids,
+            )
+        } else {
+            None
+        };
+        let variants = if air || standalone {
             vec![]
         } else {
             baker.bake(p)
@@ -93,13 +135,13 @@ impl State {
         Ok(Self {
             name: name.to_owned(),
             properties: props.clone(),
+            cover: cover::coverage(&variants, textures),
             variants,
             occludes: meta["occludes"] == true,
             cull_same: meta["cullSameBlock"] == true,
             layer: Layer::of(&meta["layer"], Layer::Cutout),
             tinted: meta["tint"].as_str().is_some_and(|t| t != "none")
                 || !meta["fixedTint"].is_null(),
-            waterlogged: meta["waterlogged"] == true || props["waterlogged"] == "true",
             tint: Tint::parse(meta, props),
             fluid,
             filter: level("filter"),
@@ -183,7 +225,6 @@ pub struct Scene {
     pub states: Vec<State>,
     pub textures: Vec<Texture>,
     pub atlas: Atlas,
-    pub water: Option<Fluid>,
     pub instances: Vec<Instance>,
     pub(crate) biomes: Vec<Biome>,
     pub(crate) stream_sections: Option<crate::stream::Sections>,
@@ -293,6 +334,7 @@ impl Scene {
                 p,
                 &doc["blockInfo"],
                 &ids,
+                &textures,
                 &mut baker,
                 i == 0,
             )?);
@@ -306,7 +348,6 @@ impl Scene {
             atlas,
             biomes,
             stream_sections: None,
-            water: Fluid::parse(&doc["blockInfo"]["minecraft:water"]["fluid"], &ids),
             instances: Vec::new(),
             camera: serde_json::from_value(doc["camera"].clone())?,
             patch: serde_json::from_value(

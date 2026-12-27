@@ -7,7 +7,7 @@ const INSET: f32 = 0.001;
 pub(super) struct Sample {
     pub same: bool,
     pub solid: bool,
-    pub level: u8,
+    pub amount: u8,
     pub above_same: bool,
     pub above_solid: bool,
 }
@@ -18,10 +18,8 @@ impl Sample {
             0.
         } else if self.above_same {
             1.
-        } else if (1..=7).contains(&self.level) {
-            f32::from(8 - self.level) / 9.
         } else {
-            8. / 9.
+            f32::from(self.amount) / 9.
         }
     }
 
@@ -170,6 +168,7 @@ mod tests {
     fn still_water_uses_a_still_top_and_inset_flowing_sides() {
         let mut cells = [Sample::default(); 9];
         cells[4].same = true;
+        cells[4].amount = 8;
         let mut faces = Vec::new();
         emit(&cells, Sample::default(), 9, Some(10), |f| faces.push(f));
         assert_eq!(faces.len(), 6);
@@ -184,6 +183,7 @@ mod tests {
     fn solid_wall_and_roof_do_not_force_the_flowing_top_sprite() {
         let mut cells = [Sample {
             same: true,
+            amount: 8,
             ..Sample::default()
         }; 9];
         cells[3].above_solid = true;
@@ -201,7 +201,7 @@ mod tests {
             texture
         };
         assert_eq!(top(&cells), Some(7));
-        cells[1].level = 6;
+        cells[1].amount = 2;
         assert_eq!(top(&cells), Some(8));
         cells[4].above_solid = true;
         assert_eq!(top(&cells), None);
