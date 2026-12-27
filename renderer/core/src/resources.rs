@@ -4,12 +4,11 @@ use crate::pack::Sources;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     io::Cursor,
 };
 include!(concat!(env!("OUT_DIR"), "/models.rs"));
 
-const REGISTRY: &str = include_str!("../../data/blocks-26.1.tsv");
 const OVERRIDES: &str = include_str!("../../data/block-overrides.json");
 const BIOMES: &str = include_str!("../../data/biomes.json");
 const GRASS: &str = "assets/minecraft/textures/colormap/grass.png";
@@ -61,19 +60,7 @@ pub fn matches(pattern: &str, name: &str) -> bool {
 }
 
 pub(crate) fn block_defaults(name: &str) -> Option<&'static str> {
-    static DEFAULTS: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| {
-        REGISTRY
-            .lines()
-            .skip(1)
-            .filter_map(|line| {
-                let mut cols = line.split('\t');
-                let name = cols.next()?;
-                let props = cols.nth(4)?;
-                Some((name, props))
-            })
-            .collect()
-    });
-    DEFAULTS.get(name).copied()
+    crate::vanilla::BLOCKS.get(name).map(|b| b.defaults)
 }
 
 pub fn fill_defaults(state: &mut Value) -> Result<()> {
@@ -96,23 +83,17 @@ pub fn fill_defaults(state: &mut Value) -> Result<()> {
 
 fn registry(doc: &mut Value) -> Result<()> {
     let palette = doc["palette"].as_array_mut().context("invalid palette")?;
-    let mut used: HashSet<String> = palette
+    let mut used: BTreeSet<String> = palette
         .iter()
         .filter_map(|s| s["name"].as_str().map(str::to_owned))
         .collect();
     used.insert("minecraft:water".to_owned());
     let mut table = json!({});
-    for line in REGISTRY.lines().skip(1) {
-        let mut cols = line.split('\t');
-        let id = format!("minecraft:{}", cols.next().unwrap());
-        if !used.contains(&id) {
-            continue;
+    for id in &used {
+        if let Some(b) = crate::vanilla::block(id) {
+            table[id] = json!({"occludes":b.base.solid_render,"emit":b.base.emit,"filter":b.base.filter,
+                "layer":b.layer,"tint":"none"});
         }
-        let occludes = cols.next() == Some("1");
-        let transparent = cols.next() == Some("1");
-        let emit = cols.next().context("missing emission")?.parse::<u8>()?;
-        let filter = cols.next().context("missing filter")?.parse::<u8>()?;
-        table[&id] = json!({"occludes":occludes,"emit":emit,"filter":filter,"layer":if transparent{"cutout"}else{"opaque"},"tint":"none"});
     }
     // New saves may omit all or some default state properties.
     for state in palette.iter_mut() {
@@ -137,7 +118,7 @@ fn registry(doc: &mut Value) -> Result<()> {
     if !palette.iter().any(|s| {
         let name = s["name"].as_str().unwrap_or_default();
         name == "minecraft:water"
-            || s["properties"]["waterlogged"] == "true"
+            || crate::vanilla::holds_water(name, &s["properties"])
             || table[name]["waterlogged"] == true
     }) {
         used.remove("minecraft:water");

@@ -197,7 +197,7 @@ test('packed library/CLI exports exist and workspace versions are converted for 
         'biomes.json',
         'dimensions.json',
         'block-overrides.json',
-        'blocks-26.1.tsv',
+        'blocks.tsv',
         'mesh.d.ts',
         'assets/minecraft/models/violet_map/block_entity/chest.json',
       ])

@@ -49,7 +49,7 @@ class Site:
         self.owner = {}
         self.phase = "main"
         self.defaults = {}
-        table = Path(__file__).resolve().parents[2] / "data" / "blocks-26.1.tsv"
+        table = Path(__file__).resolve().parents[2] / "data" / "blocks.tsv"
         for line in table.read_text(encoding="utf8").splitlines():
             if not line or line.startswith("#"):
                 continue
