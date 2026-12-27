@@ -1,6 +1,6 @@
 import { decode } from '@msgpack/msgpack';
 import type { ArtifactRef } from '@violet-map/core/resources';
-import { sha256 } from '@violet-map/storage';
+import { representationKey, sha256 } from '@violet-map/storage';
 import { LocalStorage } from '@violet-map/storage/local';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -513,6 +513,39 @@ test('publisher and source-free public reader share a durable closure with zero 
   const first = (await writer.resources.store!.head())!;
   assert.deepEqual(joinedHead, first);
   assert.equal(ready.result.head.viewId, first.publicationId);
+  const committed = await writer.resources.store!.manifest(first);
+  const publicIndex = committed.regions[0].index!;
+  assert.equal(publicIndex.format, 'region-msgpack-v1');
+  await t.test('a missing region index fails the commit barrier even for a stable publication', async (sub) => {
+    const objects = writer.resources.target!;
+    const exists = objects.exists.bind(objects);
+    sub.mock.method(objects, 'exists', (ref: ArtifactRef) =>
+      ref.digest === publicIndex.digest ? Promise.resolve(false) : exists(ref),
+    );
+    await assert.rejects(writer.resources.publication.publish(first.publicationId), { code: 'RESOURCE_NOT_PUBLISHED' });
+    assert.deepEqual(await writer.resources.store!.head(), first);
+    assert.equal(writer.resources.repository!.handoff.budget.bytes, 0);
+  });
+  await t.test(
+    'a corrupt anonymous index and a disappearing source cannot produce a ready publication',
+    async (sub) => {
+      const key = writer.resources.target!.key(publicIndex);
+      const read = target.read.bind(target);
+      const corrupt = sub.mock.method(target, 'read', async (name: string) =>
+        name === key ? new Uint8Array(publicIndex.bytes) : read(name),
+      );
+      await assert.rejects(writer.resources.publication.verify(), { code: 'RESOURCE_INTEGRITY_FAILED' });
+      await assert.rejects(writer.resources.publication.publish(first.publicationId), {
+        code: 'RESOURCE_INTEGRITY_FAILED',
+      });
+      corrupt.mock.restore();
+      sub.mock.method(writer.worldStore!, 'readChunks', async () => [null]);
+      await assert.rejects(writer.resources.publication.prepare(), { code: 'SOURCE_SNAPSHOT_CHANGED' });
+      assert.deepEqual(await writer.resources.store!.head(), first);
+      assert.equal(writer.resources.repository!.work.bytes, 0);
+      assert.equal(writer.resources.repository!.handoff.budget.bytes, 0);
+    },
+  );
   await t.test('view lookup cancels one owner promptly while preserving a shared reader', async () => {
     const controller = new AbortController();
     let entered!: () => void, unblock!: () => void;
@@ -597,6 +630,49 @@ test('publisher and source-free public reader share a durable closure with zero 
   ]);
   const resolved = batch.resources[0];
   assert.ok('resource' in resolved);
+  await t.test(
+    'public coverage returns a conditional directory of verified chunk indexes without requiring source data',
+    async () => {
+      const path = '/api/worlds/world/' + encodeURIComponent(dim) + '/chunk-coverage?viewId=' + head.viewId;
+      const response = await app.request(path);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-cache');
+      const etag = response.headers.get('etag')!;
+      const text = await response.text();
+      assert.equal(etag, '"' + sha256(text) + '"');
+      const coverage = JSON.parse(text);
+      assert.equal(coverage.objectBaseUrl, base + '/objects/');
+      assert.equal(coverage.objectSuffix, '');
+      assert.equal(coverage.indexes.length, 1);
+      const { x, z, resource } = coverage.indexes[0];
+      assert.deepEqual([x, z, resource.kind], [0, 0, 'region-index']);
+      assert.deepEqual(resource.artifact, publicIndex);
+      const indexResponse = await fetch(resource.url);
+      assert.equal(indexResponse.status, 200);
+      const bytes = new Uint8Array(await indexResponse.arrayBuffer());
+      assert.equal(sha256(bytes), publicIndex.digest);
+      const page = decode(bytes) as { chunks: [number, number, ...Uint8Array[]][] };
+      const [slot, size, ...digests] = page.chunks[0];
+      assert.equal(slot, 0);
+      assert.equal(size, resolved.resource.artifact.bytes);
+      assert.deepEqual(
+        digests.map((d) => Buffer.from(d).toString('hex')),
+        [
+          representationKey(resolved.resource.artifact),
+          resolved.resource.artifact.digest,
+          resolved.contentDigest,
+          resolved.terrainDigest,
+        ],
+      );
+      const unchanged = await app.request(path, { headers: { 'if-none-match': etag } });
+      assert.equal(unchanged.status, 304);
+      assert.equal(await unchanged.text(), '');
+      const expired = await app.request(path.replace(head.viewId, '0'.repeat(64)), {
+        headers: { 'if-none-match': etag },
+      });
+      assert.equal(expired.status, 409, 'matching ETag cannot bypass retained-view checks');
+    },
+  );
   assert.equal(new URL(resolved.resource.url).origin, base);
   const response = await fetch(resolved.resource.url);
   assert.equal(response.status, 200);
