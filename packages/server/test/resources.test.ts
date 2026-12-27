@@ -667,6 +667,19 @@ test('publisher and source-free public reader share a durable closure with zero 
       const unchanged = await app.request(path, { headers: { 'if-none-match': etag } });
       assert.equal(unchanged.status, 304);
       assert.equal(await unchanged.text(), '');
+      for (const route of [
+        path,
+        '/api/resources/views/current?world=world',
+        '/api/worlds',
+        '/api/worlds/world/capabilities',
+      ]) {
+        const tag = (await app.request(route)).headers.get('etag');
+        assert.ok(tag);
+        const compressed = await app.request(route, { headers: { 'if-none-match': '"old", W/' + tag } });
+        assert.equal(compressed.status, 304, route);
+        assert.equal(compressed.headers.get('etag'), tag);
+        assert.equal((await app.request(route, { headers: { 'if-none-match': 'W/"stale"' } })).status, 200);
+      }
       const expired = await app.request(path.replace(head.viewId, '0'.repeat(64)), {
         headers: { 'if-none-match': etag },
       });
