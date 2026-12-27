@@ -59,7 +59,7 @@ class FakeElement extends FakeEvents {
   }
 }
 
-function lockedFlight() {
+function lockedFlight(pointerEvents = false) {
   const previous = { document: globalThis.document, window: globalThis.window };
   const canvas = new FakeElement('CANVAS');
   const document = Object.assign(new FakeEvents(), {
@@ -70,6 +70,7 @@ function lockedFlight() {
     },
   });
   const window = new FakeEvents();
+  if (pointerEvents) Object.assign(window, { PointerEvent: class {} });
   Object.assign(globalThis, { document, window });
   const camera = new PerspectiveCamera();
   const fly = new FlyControls(canvas as unknown as HTMLElement, camera);
@@ -168,6 +169,79 @@ test('fast sweeps keep their full travel and suspect deltas expire on pause, blu
     fly.update(1 / 60);
     assert.equal(camera.rotation.x, 0);
   }
+});
+
+test('horizontal turns reject smaller vertical jumps and consecutive bursts without replaying pitch', (t) => {
+  const { fly, camera, move, dispose } = lockedFlight();
+  t.after(dispose);
+  for (const sequence of [
+    [0, 42, 0],
+    [0, 150, 0],
+    [0, 300, -320, 0],
+    [0, 360, 350, 0],
+    [0, 320, 200, 0],
+  ]) {
+    for (const sign of [1, -1]) {
+      fly.setAngles(0, 0.02);
+      for (const y of sequence) {
+        move(22, sign * y);
+        fly.update(1 / 60);
+        assert.equal(camera.rotation.x, 0.02);
+      }
+      assert.ok(Math.abs(camera.rotation.y + 0.055 * sequence.length) < 1e-9);
+    }
+  }
+  assert.equal(fly.inputDiagnostics().rejectedVerticalSamples, 16);
+  move(0, 4);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.x, 0.01);
+  for (let i = 0; i < 8; i++) move(0, -100);
+  fly.update(1 / 60);
+  const after = camera.rotation.x;
+  assert.ok(after > 0.2 && after < 0.3);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.x, after, 'no leftover vertical impulse');
+});
+
+test('use coalesced pointer samples once, ignoring the aggregate and compatibility mouse event', (t) => {
+  const { document, fly, camera, dispose } = lockedFlight(true);
+  t.after(dispose);
+  const samples = [0, 150, 0, 360, 350, 0, 4].map((movementY, i) => ({ movementX: 20, movementY, timeStamp: 100 + i }));
+  document.emit('pointermove', {
+    pointerType: 'mouse',
+    movementX: 140,
+    movementY: 864,
+    getCoalescedEvents: () => samples,
+  });
+  document.emit('mousemove', { movementX: 140, movementY: 864, timeStamp: 107 });
+  fly.update(1 / 60);
+  assert.ok(Math.abs(camera.rotation.y + 0.35) < 1e-9);
+  assert.equal(camera.rotation.x, -0.01);
+  assert.equal(fly.inputDiagnostics().samples, 7);
+  assert.equal(fly.inputDiagnostics().rejectedVerticalSamples, 3);
+});
+
+test('request raw pointer lock with a standard retry only when unsupported', async (t) => {
+  const { canvas, document, fly, dispose } = lockedFlight();
+  t.after(dispose);
+  document.exitPointerLock();
+  const attempts: unknown[] = [];
+  canvas.requestPointerLock = async (options?: PointerLockOptions) => {
+    attempts.push(options);
+    if (options) throw new DOMException('unsupported', 'NotSupportedError');
+  };
+  canvas.emit('click');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(attempts, [{ unadjustedMovement: true }, undefined]);
+  assert.equal(fly.inputDiagnostics().lockMode, 'standard');
+  canvas.requestPointerLock = async () => {
+    attempts.push('denied');
+    throw new DOMException('denied', 'NotAllowedError');
+  };
+  canvas.emit('click');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(attempts.length, 3);
+  assert.equal(fly.inputDiagnostics().lockMode, 'denied');
 });
 
 test('camera controls clear movement keys released over an input', () => {

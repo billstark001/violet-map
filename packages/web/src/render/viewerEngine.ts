@@ -93,6 +93,7 @@ export interface ViewerDiagnosticSnapshot {
     devicePixelRatio: number;
   };
   camera: ViewerStatsPayload;
+  flightInput: ReturnType<FlyControls['inputDiagnostics']>;
   schedulerPreset: SchedulerPreset;
   chunkRuntime: ChunkRuntimeDiagnosticSnapshot | null;
   topMap: TopMapDiagnosticSnapshot;
@@ -243,6 +244,7 @@ function diagnosticSnapshotForViewer(
       devicePixelRatio: window.devicePixelRatio,
     },
     camera: statsForCamera(stats, engine.activeCamera, viewMode),
+    flightInput: engine.flyControls.inputDiagnostics(),
     schedulerPreset,
     chunkRuntime: chunks?.diagnosticSnapshot() ?? null,
     topMap: engine.topMap.diagnosticSnapshot(),

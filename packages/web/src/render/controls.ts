@@ -73,10 +73,8 @@ function yawSensitivity(pitch: number): number {
   return 1 - 0.9 * t * t * (3 - 2 * t);
 }
 
-/** Pointer lock can report an isolated jump on just one axis. Require a
- * second, comparable sample for a sudden >45° turn, preserving both samples
- * on a fast sweep. Never replay a suspect movement after a pause. */
-class LookAxis {
+/** Preserve a sustained fast horizontal sweep across the yaw wrap. */
+class YawInput {
   private previous = 0;
   private previousTime = 0;
   private pending = false;
@@ -112,6 +110,58 @@ class LookAxis {
   }
 }
 
+/** A vertical jump while sweeping sideways can be much smaller than a
+ * full turn. Reject a short burst independently of X. Never replay it when
+ * vertical movement resumes, since that can snap directly to a pitch stop. */
+class PitchInput {
+  private horizontalUntil = -Infinity;
+  private previousTime = -Infinity;
+  private run = 0;
+  private movement = 0;
+  rejected = 0;
+  limited = 0;
+  peakPixels = 0;
+
+  add(x: number, y: number, time: number) {
+    if (!Number.isFinite(y) || Math.abs(y) > (Math.PI * 2) / RADIANS_PER_PIXEL) {
+      this.rejected++;
+      this.run = 0;
+      return;
+    }
+    const size = Math.abs(y);
+    this.peakPixels = Math.max(this.peakPixels, size);
+    if (time < this.previousTime || time - this.previousTime > 50) this.run = 0;
+    this.previousTime = time;
+    if (size > 32) {
+      const direction = Math.sign(y);
+      this.run = Math.sign(this.run) === direction ? this.run + direction : direction;
+      if (Math.abs(this.run) < 3 && (time <= this.horizontalUntil || size * RADIANS_PER_PIXEL > Math.PI / 4)) {
+        this.rejected++;
+        return;
+      }
+      this.horizontalUntil = -Infinity;
+    } else {
+      this.run = 0;
+      if (Number.isFinite(x) && Math.abs(x) >= Math.max(2, 2 * size)) this.horizontalUntil = time + 65;
+    }
+    this.movement += y * RADIANS_PER_PIXEL;
+  }
+
+  take(dt: number) {
+    // Do not feed a backlog into subsequent frames after a long frame.
+    const limit = Math.min(Math.PI / 8, Math.max(Math.PI / 18, dt * 5 * Math.PI));
+    const value = Math.max(-limit, Math.min(limit, this.movement));
+    if (value !== this.movement) this.limited++;
+    this.movement = 0;
+    return value;
+  }
+
+  reset() {
+    this.horizontalUntil = this.previousTime = -Infinity;
+    this.run = this.movement = 0;
+  }
+}
+
 /** Pointer-lock flight with WASD, Space/Shift and Control/R acceleration. Call
  * update with elapsed seconds; dispose disables movement and releases the lock. */
 export class FlyControls {
@@ -128,8 +178,11 @@ export class FlyControls {
   private readonly forward = new Vector3();
   private readonly right = new Vector3();
   private readonly move = new Vector3();
-  private readonly lookX = new LookAxis();
-  private readonly lookY = new LookAxis();
+  private readonly lookX = new YawInput();
+  private readonly lookY = new PitchInput();
+  private readonly movementEvent = typeof window.PointerEvent === 'function' ? 'pointermove' : 'mousemove';
+  private lockMode: 'idle' | 'raw-requested' | 'standard' | 'denied' = 'idle';
+  private samples = 0;
   private resetLook = () => {
     this.lookX.reset();
     this.lookY.reset();
@@ -137,21 +190,55 @@ export class FlyControls {
   private onMouseMove = (e: MouseEvent) => {
     if (!this.enabled) return;
     if (document.pointerLockElement !== this.dom) return;
-    this.lookX.add(e.movementX, e.timeStamp);
-    this.lookY.add(e.movementY, e.timeStamp);
+    const pointer = e as PointerEvent;
+    if (pointer.pointerType && pointer.pointerType !== 'mouse') return;
+    const events = pointer.getCoalescedEvents?.();
+    if (events?.length) for (const sample of events) this.addLookSample(sample);
+    else this.addLookSample(e);
   };
+  private addLookSample(e: MouseEvent) {
+    this.samples++;
+    this.lookX.add(e.movementX, e.timeStamp);
+    this.lookY.add(e.movementX, e.movementY, e.timeStamp);
+  }
+  inputDiagnostics() {
+    return {
+      lockMode: this.lockMode,
+      source: this.movementEvent,
+      samples: this.samples,
+      peakVerticalPixels: this.lookY.peakPixels,
+      rejectedVerticalSamples: this.lookY.rejected,
+      limitedPitchFrames: this.lookY.limited,
+    };
+  }
   private onKey = (e: KeyboardEvent) => {
     if (!this.enabled) return;
     handleMovementKey(e, this.keys, FLY_KEYS);
   };
-  private onClick = () => {
+  private onClick = async () => {
     if (!this.enabled) return;
     focusViewport(this.dom);
+    if (document.pointerLockElement === this.dom || !this.dom.requestPointerLock) return;
     try {
-      void this.dom.requestPointerLock?.()?.catch(() => {});
-    } catch {
-      // Sandboxed or unsupported browsers can deny pointer lock synchronously.
+      this.lockMode = 'raw-requested';
+      await this.dom.requestPointerLock({ unadjustedMovement: true });
+    } catch (error) {
+      if (
+        !(error instanceof DOMException && error.name === 'NotSupportedError') ||
+        !this.enabled ||
+        document.pointerLockElement
+      ) {
+        this.lockMode = 'denied';
+        return;
+      }
+      try {
+        this.lockMode = 'standard';
+        await this.dom.requestPointerLock();
+      } catch {
+        this.lockMode = 'denied';
+      }
     }
+    if (!this.enabled && document.pointerLockElement === this.dom) document.exitPointerLock();
   };
   private onBlur = () => {
     this.resetLook();
@@ -168,7 +255,7 @@ export class FlyControls {
     else this.syncFromCamera();
     dom.addEventListener('click', this.onClick);
     document.addEventListener('pointerlockchange', this.resetLook);
-    document.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener(this.movementEvent, this.onMouseMove);
     document.addEventListener('keydown', this.onKey, { capture: true, passive: false });
     document.addEventListener('keyup', this.onKey, true);
     window.addEventListener('blur', this.onBlur);
@@ -177,7 +264,7 @@ export class FlyControls {
   update(dt: number) {
     if (!this.enabled) return;
     // Clamp once per frame so cancelling deltas at a pitch stop don't drift.
-    const pitch = clampFlyPitch(this.pitch - this.lookY.take());
+    const pitch = clampFlyPitch(this.pitch - this.lookY.take(dt));
     this.yaw = normalizeFlyYaw(this.yaw - this.lookX.take() * yawSensitivity((this.pitch + pitch) / 2));
     this.pitch = pitch;
     this.camera.rotation.set(this.pitch, this.yaw, 0);
@@ -257,7 +344,7 @@ export class FlyControls {
     this.setEnabled(false);
     this.dom.removeEventListener('click', this.onClick);
     document.removeEventListener('pointerlockchange', this.resetLook);
-    document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener(this.movementEvent, this.onMouseMove);
     document.removeEventListener('keydown', this.onKey, true);
     document.removeEventListener('keyup', this.onKey, true);
     window.removeEventListener('blur', this.onBlur);
