@@ -26,6 +26,17 @@ interface HeadRequest extends SharedRequest<ResourceViewHead> {
   readonly epoch: number;
 }
 
+interface Resolution {
+  head: ResourceViewHead;
+  resources: ResolvedResource[];
+  validUntil: number;
+}
+
+interface StartupBatch extends SharedRequest<Resolution> {
+  head: ResourceViewHead;
+  selectors: ResourceSelector[];
+}
+
 function sameGeneration(a: ResourceViewHead, b: ResourceViewHead) {
   return (
     a.mode === b.mode &&
@@ -50,6 +61,7 @@ export class ResourceClient {
   private readonly heads = new Map<string, Current>();
   private readonly owners = new Map<string, number>();
   private readonly pending = new Set<HeadRequest>();
+  private startup?: StartupBatch;
   private readonly subscribers = new Set<(previous: ResourceViewHead, current: ResourceViewHead) => void>();
   private timer?: ReturnType<typeof setTimeout>;
   private refreshTask?: Promise<void>;
@@ -252,12 +264,57 @@ export class ResourceClient {
       );
     }
   }
-  async resolve(
-    selectors: ResourceSelector[],
-    world = '',
-    signal?: AbortSignal,
-  ): Promise<{ head: ResourceViewHead; resources: ResolvedResource[]; validUntil: number }> {
+  async resolve(selectors: ResourceSelector[], world = '', signal?: AbortSignal): Promise<Resolution> {
     const head = await this.head(world, false, signal);
+    if (
+      head.mode === 'public' &&
+      !world &&
+      selectors.length === 1 &&
+      ['asset-bundle', 'game-data', 'texture', 'atlas'].includes(selectors[0].kind)
+    )
+      return this.joinStartup(head, parseResourceSelector(selectors[0]), signal);
+    return this.resolveBatch(head, selectors, world, signal);
+  }
+
+  /** Collect parallel startup lookups for one microtask. Each caller retains
+   * its own deadline and retry loop. Server body leases stay independent. */
+  private async joinStartup(
+    head: ResourceViewHead,
+    selector: ResourceSelector,
+    signal?: AbortSignal,
+  ): Promise<Resolution> {
+    signal?.throwIfAborted();
+    let batch = this.startup;
+    if (!batch || batch.head !== head || batch.controller.signal.aborted || batch.selectors.length >= 128) {
+      const controller = new AbortController();
+      const selectors: ResourceSelector[] = [];
+      batch = {
+        head,
+        selectors,
+        controller,
+        users: 0,
+        promise: Promise.resolve().then(() => {
+          if (this.startup?.controller === controller) this.startup = undefined;
+          controller.signal.throwIfAborted();
+          this.assertCurrent(head);
+          return this.resolveBatch(head, selectors, '', controller.signal);
+        }),
+      };
+      this.startup = batch;
+    }
+    const index = batch.selectors.push(selector) - 1;
+    const { resources, validUntil } = await joinRequest(batch, signal);
+    signal?.throwIfAborted();
+    this.assertCurrent(head);
+    return { head, resources: [resources[index]], validUntil };
+  }
+
+  private async resolveBatch(
+    head: ResourceViewHead,
+    selectors: ResourceSelector[],
+    world: string,
+    signal?: AbortSignal,
+  ): Promise<Resolution> {
     const response = await apiFetch('api/resources/resolve', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
