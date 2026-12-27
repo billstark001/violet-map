@@ -23,11 +23,23 @@ function browserKeyboard(): BrowserKeyboard | undefined {
 /** A browser may consume W before the page sees the chord. Request its
  * standard leave confirmation only while a navigation modifier is held. */
 export function guardNavigationClose(canvas: HTMLElement, doc: Document = document, host: Window = window) {
+  let armed = false;
+  const clear = () => {
+    armed = false;
+    host.removeEventListener('beforeunload', confirm);
+  };
   const confirm = (event: BeforeUnloadEvent) => {
+    if (!armed) return;
+    armed = false;
     event.preventDefault();
     event.returnValue = true;
+    // Chromium can suppress the prompt when the last listener disappears
+    // during dispatch, including via { once: true } or a microtask. Consume
+    // this chord now, then detach next task unless a new chord has started.
+    setTimeout(() => {
+      if (!armed) clear();
+    }, 0);
   };
-  const clear = () => host.removeEventListener('beforeunload', confirm);
   const key = (event: KeyboardEvent) => {
     if (
       (!event.ctrlKey && !event.metaKey) ||
@@ -37,8 +49,10 @@ export function guardNavigationClose(canvas: HTMLElement, doc: Document = docume
       clear();
       return;
     }
-    if (event.type === 'keydown' && ['Control', 'Meta', 'w', 'W'].includes(event.key))
-      host.addEventListener('beforeunload', confirm, { once: true });
+    if (event.type === 'keydown' && ['Control', 'Meta', 'w', 'W'].includes(event.key)) {
+      armed = true;
+      host.addEventListener('beforeunload', confirm);
+    }
   };
   const controller = new AbortController();
   const { signal } = controller;
