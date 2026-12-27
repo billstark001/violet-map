@@ -1,4 +1,4 @@
-# Unified resources (0.4)
+# Unified resources
 
 The API, viewer, admin and CLI switch together to capabilities protocol 2 and overlay manifest 2. A resource has one URL and a SHA-256, exact byte length, MIME type and format. `server` and `public` are explicit modes. Errors never select another URL. Old media delivery settings, runtime capability inference and the temporary atlas image route have been removed.
 
@@ -44,7 +44,7 @@ Offline meshes and browser workers share `blockStateKey` and `blockTint`. Block-
 
 Atlas output is an immutable PNG plus `atlas-manifest-v1`; the manifest contains the PNG ArtifactRef and UV/animation/color metadata, without a URL. The retained explicit atlas POST uses the same generator and repository. Missing optional textures are explicit missing results; malformed PNG/JSON, I/O and integrity errors are errors.
 
-Top-map payloads remain v6. New manifests carry a complete environment dependency digest and per-region action/output references. Terrain (including overrides), pack models/textures/animation metadata/colormaps, biome and block data, lighting and sampling parameters participate. Old MCA SHA-1 records do not prove validity. Use the matching 0.4 CLI to rebake; the server reports `TOPMAP_REBAKE_REQUIRED` for absent/stale dependency records. Bake with the same selected packs, block data, biome data and Minecraft data version as the server.
+Top-map payloads remain v6. New manifests carry a complete environment dependency digest and per-region action/output references. Terrain (including overrides), pack models/textures/animation metadata/colormaps, biome and block data, lighting and sampling parameters participate. Old MCA SHA-1 records do not prove validity. Use the matching CLI to rebake; the server reports `TOPMAP_REBAKE_REQUIRED` for absent/stale dependency records. Bake with the same selected packs, block data, biome data and Minecraft data version as the server.
 
 ## Browser persistence and public region indexes
 
@@ -55,6 +55,16 @@ The viewer first obtains a valid reference for the current view. It can then reu
 New publications include a `region-msgpack-v1` object per covered region. The private control page retains action keys. The immutable public page contains the world, dimension, region coordinates and rows ordered by slot. Each row stores the slot, byte length, representation key, artifact digest, content digest, terrain digest and optional entity digest. All keys and hashes occupy 32 bytes each. Publication verifies the public object and checks it against the control page before committing. Garbage collection retains both with the publication.
 
 `GET /api/worlds/:world/:dim/chunk-coverage?viewId=...` returns the published directory with `indexes`, `objectBaseUrl` and `objectSuffix`. The viewer loads only regions it visits, verifies membership against the union of MCA masks and overrides, and can resolve chunks locally without a batch POST. Unchanged pages survive a new publication. Corrupt or missing advertised pages fail explicitly. Existing publications without an index directory keep batch resolution until republished. Dynamic `server` views also retain batch resolution to validate the current source and acquire time-limited body access.
+
+## Incremental public snapshots
+
+[World publication](world-storage.md#publish-all-generated-terrain) writes a complete manifest even when only one chunk changes. The private store holds the authoritative head, per-region source digests, action keys, retained versions and writer state. It can be a shared private S3-compatible bucket. A publisher compares and replaces the current head only after the new resources are readable. A source-free reader reads that head for new views, independent of the lifetime of the Railway container.
+
+The CLI checks the current head against a local manifest hint. Reuse requires the same verified target identity and packing profile. Matching filtered region digests reuse prior pages. In a changed region, matching content digests retain their previous chunk slices. New slices are independent gzip members in immutable packs up to 8 MiB. A packed index row replaces the object key with the pack key and appends the byte offset and compressed length after the nullable entity digest. The logical artifact remains the uncompressed MessagePack chunk.
+
+Serve packs as `application/octet-stream` with single HTTP byte ranges. The CDN must return `206` for a valid range. Allow `GET`, `HEAD` and the `Range` request header for the actual viewer origins. Expose `Content-Range` and `Content-Length`. Do not transparently recompress or rewrite the objects. The viewer bounds the compressed and decompressed sizes and verifies the original chunk digest before caching it.
+
+Only additions incur public object checks during incremental publication. This relies on immutable objects and exclusive, coordinated GC. Keep bucket lifecycle expiry disabled for live objects. Use `resources verify` for a complete audit, including inherited objects. GC retains a whole pack as long as any retained slice needs it. A complete audit and GC still visit the full graph.
 
 ## Protocol and operations
 
