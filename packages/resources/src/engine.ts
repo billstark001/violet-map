@@ -619,6 +619,8 @@ export class ResourceEngine {
     }
     const result = (await this.resolve(view.viewId, [{ kind: 'atlas', textureSetId }])).resources[0];
     if (!('manifest' in result)) throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'atlas unavailable');
+    if (result.manifest.artifact.format !== 'atlas-manifest-v2' || result.image.artifact.format !== 'png')
+      throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'invalid atlas resource');
     const bytes =
       view.mode === 'server'
         ? this.repo().open(result.manifest.artifact)
@@ -628,6 +630,8 @@ export class ResourceEngine {
           );
     if (!bytes) throw new ResourceError('RESOURCE_BACKEND_UNAVAILABLE', 'atlas manifest is missing');
     const atlasData = JSON.parse(new TextDecoder().decode(bytes)) as AtlasDocument;
+    if (atlasData.schemaVersion !== 2 || canonicalJson(atlasData.image) !== canonicalJson(result.image.artifact))
+      throw new ResourceError('RESOURCE_INTEGRITY_FAILED', 'atlas schema or image mismatch');
     if (ids.some((id) => !Object.hasOwn(atlasData.index, id)))
       throw new ResourceError('RESOURCE_NOT_PUBLISHED', 'texture set is not in the current render root');
     return {

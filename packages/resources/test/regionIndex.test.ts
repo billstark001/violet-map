@@ -148,7 +148,7 @@ async function publicReader(t: TestContext) {
         publication: { debounceMs: 100, maxDelayMs: 1000, retainedMs: 604800000 },
       },
     },
-    {},
+    { resourceTarget: objects },
     new InvalidationCoordinator(),
     undefined,
     reader,
@@ -174,6 +174,43 @@ async function publicReader(t: TestContext) {
     );
   return { root, control, store, target, engine, commit };
 }
+
+test('direct atlas reads reject old representations without blocking republication', async (t) => {
+  const { engine, commit, target } = await publicReader(t);
+  const image = artifactRef(chunkBytes, 'image/png', 'png');
+  await target.ensure(image, chunkBytes);
+  const id = 'test:block/stone';
+  const publish = async (format: string, schemaVersion: number) => {
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({
+        schemaVersion,
+        image,
+        width: 1,
+        height: 1,
+        index: { [id]: { u0: 0, v0: 0, u1: 1, v1: 1 } },
+        avgColors: { [id]: schemaVersion === 2 ? [1, 0, 0, 0.5] : [1, 0, 0] },
+        hasAlpha: { [id]: true },
+      }),
+    );
+    const artifact = artifactRef(bytes, 'application/json', format);
+    await target.ensure(artifact, bytes);
+    const snapshot = manifest([]);
+    snapshot.renderRoot = artifact.digest;
+    snapshot.entries.push({
+      selector: { kind: 'atlas', textureSetId: 'default' },
+      artifact,
+      image,
+      actionKey: sha256(format),
+    });
+    await commit(snapshot);
+  };
+  await publish('atlas-manifest-v1', 1);
+  await assert.rejects(engine.atlas([id]), { code: 'UNSUPPORTED_RESOURCE_FORMAT' });
+  await publish('atlas-manifest-v2', 1);
+  await assert.rejects(engine.atlas([id]), { code: 'RESOURCE_INTEGRITY_FAILED' });
+  await publish('atlas-manifest-v2', 2);
+  assert.deepEqual((await engine.atlas([id])).avgColors[id], [1, 0, 0, 0.5]);
+});
 
 test('old retained views stay resolve-only, and verification rejects an index from another page', async (t) => {
   const { engine, commit, target } = await publicReader(t);
