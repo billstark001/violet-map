@@ -438,6 +438,15 @@ async function run(context, reopen, phases) {
     try {
       await navigate();
       result.viewer = await snapshot(page, name, target, count);
+      // An automatic view refresh can start while the diagnostics download
+      // is being saved. Include its response in this phase before summarizing.
+      const deadline = Date.now() + Math.min(timeout, 30000);
+      while (
+        [...requests.values()].some((row) => row.category !== 'static' && !row.failed && row.encodedBytes === undefined)
+      ) {
+        if (Date.now() >= deadline) break;
+        await delay(50);
+      }
       await Promise.all(pending);
       const records = [...requests.values()];
       phases.push({ result, records });
