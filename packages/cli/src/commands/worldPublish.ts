@@ -9,6 +9,7 @@ export interface WorldPublishOptions {
   from: string;
   world: string;
   serverConfig: string;
+  topMap?: boolean;
 }
 
 export async function publishWorld(options: WorldPublishOptions) {
@@ -105,9 +106,41 @@ export async function publishWorld(options: WorldPublishOptions) {
         stateDir,
       });
       Object.assign(regionDigests, current);
-      const retained = new Set(Object.keys(regionDigests).map((key) => JSON.parse(key)[0] as string));
+      const retained = new Map<string, Record<string, string>>();
+      for (const [key, digest] of Object.entries(regionDigests)) {
+        const world = JSON.parse(key)[0] as string;
+        const group = retained.get(world) ?? {};
+        group[key] = digest;
+        retained.set(world, group);
+      }
       if (previous?.worlds.some((w) => !retained.has(w.id)))
         throw new Error('missing previously published world in local exports, refusing to drop it');
+      const beforeBake = elapsed();
+      const mapWorlds = new Set(Object.values(previous?.topMaps ?? {}).map((dim) => dim.world));
+      if (options.topMap) mapWorlds.add(options.world);
+      const topMaps = [];
+      // Asset inputs are shared by every world. A resource pack change
+      // invalidates tiles in all enabled worlds in the same publication.
+      for (const [world, digests] of retained) {
+        if (!mapWorlds.has(world)) {
+          const manifest = path.join(worldsRoot, world, '.violet-map', 'top-map', 'manifest.json');
+          const exists = await lstat(manifest).catch((error) => {
+            if (error.code !== 'ENOENT') throw error;
+            return undefined;
+          });
+          if (!exists) continue;
+        }
+        const { bakePublishedTerrain } = await import('./bakeImplementation.js');
+        const baked = await bakePublishedTerrain({
+          worldsRoot,
+          world,
+          stateDir,
+          regionDigests: digests,
+          assetDirs: config.assets.dirs,
+          gameData: services.gameData!,
+        });
+        topMaps.push({ world, ...baked });
+      }
       const beforePublish = elapsed();
       const result = await publisher.publishIncremental(head?.publicationId ?? null, { targetIdentity, regionDigests });
       if (!seeded || result.publicationId !== head?.publicationId) {
@@ -126,7 +159,9 @@ export async function publishWorld(options: WorldPublishOptions) {
         publicationId: result.publicationId,
         revision: result.revision,
         changed: result.publicationId !== head?.publicationId,
-        exportMs: beforePublish - beforeExport,
+        exportMs: beforeBake - beforeExport,
+        bakeMs: beforePublish - beforeBake,
+        topMaps,
         publishMs: elapsed() - beforePublish,
         totalMs: elapsed(),
         terrain,

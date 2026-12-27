@@ -365,6 +365,7 @@ export function createProgram(): Command {
     child(world, 'publish', 'Export a closed Java save and publish changed terrain to public storage')
       .requiredOption('--from <dir>', 'stable local Java save')
       .requiredOption('--world <name>', 'published world name')
+      .option('--top-map', 'enable surface tiles for every dimension and keep them updated on subsequent publishes')
       .requiredOption('--server-config <file>', 'offline snapshot publisher configuration'),
     async (options) => {
       const { publishWorld } = await import('./commands/worldPublish.js');

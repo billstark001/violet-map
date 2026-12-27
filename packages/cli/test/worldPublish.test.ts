@@ -146,6 +146,32 @@ test('world publish filters a full save, skips unchanged resources and packs onl
   assert.ok(!cdn.packs[1].includes('minecraft:dirt'));
 });
 
+test('world publish enables Top Map on existing terrain and keeps it current on normal publishes', async (t) => {
+  const { options, file, worldsRoot } = await fixture(t);
+  const initial = await publishWorld(options);
+  assert.deepEqual(initial.topMaps, []);
+  const tiles = await publishWorld({ ...options, topMap: true });
+  assert.equal(tiles.publication.changedChunks, 0);
+  assert.equal(tiles.publication.reusedChunks, 2);
+  assert.equal(tiles.topMaps[0].baked, 1);
+  assert.equal(tiles.public.put, 1);
+  const dir = path.join(worldsRoot, options.world, '.violet-map', 'top-map');
+  const manifest = async () =>
+    JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8')).dimensions['minecraft:overworld'];
+  const first = await manifest();
+  assert.equal(first.hasTopMap, true);
+  const unchanged = await publishWorld(options);
+  assert.equal(unchanged.publicationId, tiles.publicationId);
+  assert.equal(unchanged.topMaps[0].reused, 1);
+  assert.equal(unchanged.topMaps[0].baked, 0);
+  assert.equal(unchanged.public.verifyGet, 0);
+  await fs.writeFile(file, region('minecraft:granite'));
+  const changed = await publishWorld(options);
+  assert.equal(changed.topMaps[0].baked, 1);
+  assert.equal(changed.publication.changedChunks, 1);
+  assert.notEqual((await manifest()).topMap.regions[0].hash, first.topMap.regions[0].hash);
+});
+
 test('world publish recovers a corrupt same-length manifest hint from the private store', async (t) => {
   const { options, worldsRoot } = await fixture(t);
   const first = await publishWorld(options);
