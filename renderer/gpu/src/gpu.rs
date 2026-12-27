@@ -70,6 +70,8 @@ struct Shared {
     output: TextureView,
     #[cfg(not(target_arch = "wasm32"))]
     readback: Mutex<Buffer>,
+    #[cfg(not(target_arch = "wasm32"))]
+    uploads: Mutex<util::StagingBelt>,
     indices: Mutex<Option<Buffer>>,
 }
 
@@ -97,6 +99,35 @@ struct ResidentSection {
     glass: Option<Geometry>,
     visibility: u64,
 }
+
+impl ResidentSection {
+    fn replace(
+        &mut self,
+        mesh: SectionMesh,
+        device: &Device,
+        mut write: impl FnMut(&Buffer, &[u8]),
+    ) {
+        Geometry::update(
+            &mut self.opaque,
+            &mesh.opaque,
+            device,
+            &mut write,
+            self.origin,
+        );
+        Geometry::update(
+            &mut self.glass,
+            &mesh.glass,
+            device,
+            &mut write,
+            self.origin,
+        );
+        self.visibility = mesh.visibility;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const UPLOAD_CHUNK: u64 = 4 * 1024 * 1024;
+
 struct Geometry {
     bounds: Bounds,
     vertices: Buffer,
@@ -108,7 +139,7 @@ impl Geometry {
         slot: &mut Option<Self>,
         mesh: &Mesh,
         device: &Device,
-        queue: &Queue,
+        write: &mut impl FnMut(&Buffer, &[u8]),
         origin: glam::Vec3,
     ) {
         if mesh.vertices.is_empty() {
@@ -133,7 +164,7 @@ impl Geometry {
             });
         }
         let geometry = slot.as_mut().unwrap();
-        queue.write_buffer(&geometry.vertices, 0, vertices);
+        write(&geometry.vertices, vertices);
         geometry.bounds = Bounds::new(mesh, origin);
         geometry.count = mesh.index_count() as u32;
     }
@@ -334,6 +365,8 @@ impl Gpu {
         let targets = Targets::new(&device, SIZE, atomic);
         let shared = SharedPtr::new(Shared {
             lightmap: crate::lightmap::Lightmap::new(&device),
+            #[cfg(not(target_arch = "wasm32"))]
+            uploads: Mutex::new(util::StagingBelt::new(device.clone(), UPLOAD_CHUNK)),
             #[cfg(windows)]
             interactive: crate::idle::Interactive::new(&info, &device, &queue)?,
             device,
@@ -536,22 +569,68 @@ impl Gpu {
     }
 
     pub fn replace(&mut self, id: usize, mesh: SectionMesh) {
-        let section = &mut self.sections[id];
-        Geometry::update(
-            &mut section.opaque,
-            &mesh.opaque,
-            &self.shared.device,
-            &self.shared.queue,
-            section.origin,
+        self.sections[id].replace(mesh, &self.shared.device, |buffer, bytes| {
+            self.shared.queue.write_buffer(buffer, 0, bytes);
+        });
+    }
+
+    /// Group native rebuilds into one copy submission. Small edits use the
+    /// queue directly and never allocate a staging chunk or submit extra work.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn replace_batch(&mut self, ids: Vec<usize>, meshes: Vec<SectionMesh>) -> Result<()> {
+        ensure!(
+            ids.len() == meshes.len(),
+            "mismatched section and mesh counts"
         );
-        Geometry::update(
-            &mut section.glass,
-            &mesh.glass,
-            &self.shared.device,
-            &self.shared.queue,
-            section.origin,
-        );
-        section.visibility = mesh.visibility;
+        self.reserve_quads(&meshes);
+        let layers = meshes.iter().flat_map(|m| [&m.opaque, &m.glass]);
+        let bytes = layers
+            .map(|m| std::mem::size_of_val(&m.vertices[..]) as u64)
+            .sum::<u64>();
+        // Keep the first frame on the direct path too. Allocating the belt
+        // alongside every new vertex buffer increases cold install time and
+        // retains a second copy even for a single screenshot.
+        if ids.len() < 16
+            || bytes < 1024 * 1024
+            || !ids.iter().any(|&id| {
+                let section = &self.sections[id];
+                section.opaque.is_some() || section.glass.is_some()
+            })
+        {
+            for (id, mesh) in ids.into_iter().zip(meshes) {
+                self.replace(id, mesh);
+            }
+            return Ok(());
+        }
+        let shared = &self.shared;
+        let mut staging = shared.uploads.lock().unwrap();
+        let mut encoder = shared
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("section uploads"),
+            });
+        for (id, mesh) in ids.into_iter().zip(meshes) {
+            self.sections[id].replace(mesh, &shared.device, |buffer, bytes| {
+                let size = BufferSize::new(bytes.len() as u64).unwrap();
+                staging
+                    .write_buffer(&mut encoder, buffer, 0, size)
+                    .copy_from_slice(bytes);
+            });
+        }
+        // Reuse mapped memory across scenes after GPU completion. A large
+        // one-off import must not pin a copy of its entire mesh for the session.
+        if bytes > 64 * 1024 * 1024 {
+            staging.finish();
+            *staging = util::StagingBelt::new(shared.device.clone(), UPLOAD_CHUNK);
+        } else {
+            staging.finish_and_recall_on_submit(&encoder);
+            staging.discard_free_chunks();
+        }
+        shared
+            .queue
+            .submit([encoder.finish()])
+            .context("GPU upload failed")?;
+        Ok(())
     }
 
     pub fn counts(&self) -> (u32, usize, u64) {

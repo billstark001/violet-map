@@ -134,10 +134,7 @@ pub fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> R
     };
     let built = Instant::now();
     let dirty = ids.len();
-    gpu.reserve_quads(&meshes);
-    for (id, mesh) in ids.into_iter().zip(meshes) {
-        gpu.replace(id, mesh);
-    }
+    gpu.replace_batch(ids, meshes)?;
     let ready = Instant::now();
     let (submission, draws) = gpu.submit(
         &matrices,
