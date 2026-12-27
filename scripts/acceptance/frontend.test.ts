@@ -1,4 +1,4 @@
-import { chromiumExecutablePath } from '../helpers/browser.mjs';
+import { launchTestBrowser } from '../helpers/browser.mjs';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -6,13 +6,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
 import { createApp } from '../../packages/server/src/app.js';
 import { createServices } from '../../packages/server/src/services.js';
 import { loadServerConfig } from '../../packages/server/src/configuration.js';
 import { project, closeServer, serverOrigin, startStaticSite } from './helpers/frontend.js';
 
-test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities and token isolation', async (t) => {
+test('three origins: static prefixes, CORS pixels/WebGPU, uploads, capabilities and token isolation', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-frontend-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const { PNG } = createRequire(new URL('../../packages/resources/package.json', import.meta.url))('pngjs');
@@ -71,12 +70,7 @@ test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities a
       await site.close();
     }
   });
-  const chrome = chromiumExecutablePath();
-  const browser = await chromium.launch({
-    executablePath: chrome,
-    headless: true,
-    args: ['--enable-unsafe-swiftshader'],
-  });
+  const browser = await launchTestBrowser({ webgpu: true });
   t.after(() => browser.close());
   const context = await browser.newContext({ locale: 'en-US' });
   await context.addInitScript('globalThis.__name = (fn) => fn');
@@ -160,17 +154,30 @@ test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities a
       ctx.drawImage(image, 0, 0);
       sizes.push(ctx.getImageData(0, 0, 1, 1).data[3]);
     }
-    const gpu = document.createElement('canvas').getContext('webgl2')!;
-    const texture = gpu.createTexture();
-    gpu.bindTexture(gpu.TEXTURE_2D, texture);
-    gpu.texImage2D(gpu.TEXTURE_2D, 0, gpu.RGBA, gpu.RGBA, gpu.UNSIGNED_BYTE, images[0]);
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) throw new Error('No WebGPU device');
+    const device = await adapter.requestDevice();
+    device.pushErrorScope('validation');
+    const image = images[0];
+    const size = [image.width, image.height];
+    const { GPUTextureUsage } = globalThis as unknown as {
+      GPUTextureUsage: { COPY_DST: number; RENDER_ATTACHMENT: number };
+    };
+    const texture = device.createTexture({
+      size,
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    device.queue.copyExternalImageToTexture({ source: image }, { texture }, size);
+    const gpuError = await device.popErrorScope();
+    device.destroy();
     return {
       sizes,
-      gpuError: gpu.getError(),
+      gpuError: gpuError?.message ?? null,
       exposedEtag: (await fetch(`${apiBase}api/assets/texture/minecraft%3Ablock%2Fstone`)).headers.get('etag'),
     };
   }, apiBase);
-  assert.equal(pixels.gpuError, 0);
+  assert.equal(pixels.gpuError, null);
   assert.ok(pixels.exposedEtag);
   assert.ok(pixels.sizes.every((alpha) => alpha > 0));
   assert.deepEqual(errors, []);
@@ -194,7 +201,7 @@ test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities a
     };
   });
   await viewer.locator('#coord-x').fill('123');
-  await viewer.locator('#coord-x').press('Control+a');
+  await viewer.locator('#coord-x').press('ControlOrMeta+a');
   assert.equal(await viewer.locator('#coord-x').evaluate((node: HTMLInputElement) => node.value), '123');
   await viewer.locator('#coord-x').press('4');
   assert.equal(
@@ -235,7 +242,21 @@ test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities a
       }
     });
     assert.ok(consumed.every(Boolean), `${mode}: navigation must be cancelled before target/bubble handlers`);
+    // Browsers may consume W themselves. Simulate the resulting unload
+    // while only the modifier key has reached the focused map.
+    const wouldLeave = () =>
+      viewer.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    for (const key of ['Control', 'Meta']) {
+      await viewer.keyboard.down(key);
+      assert.equal(await wouldLeave(), false, `${mode}: protect the tab while ${key} is down`);
+      await viewer.keyboard.up(key);
+      assert.equal(await wouldLeave(), true, 'normal navigation should remain available');
+    }
     await viewer.evaluate(() => document.exitPointerLock());
+    await viewer.locator('#coord-x').focus();
+    await viewer.keyboard.down('Control');
+    assert.equal(await wouldLeave(), true, 'editing a coordinate does not arm the close guard');
+    await viewer.keyboard.up('Control');
   }
   await viewer.locator('#view-mode').selectOption('perspective');
   // Exercise real fullscreen and the UI lifecycle with a deterministic keyboard
@@ -320,6 +341,14 @@ test('three origins: static prefixes, CORS pixels/WebGL, uploads, capabilities a
   const keys = await consolePage.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('admin-token')));
   assert.equal(keys.length, 1);
   assert.ok(keys[0].includes(apiBase));
+  await viewer.bringToFront();
+  await originalCanvas!.evaluate((canvas) => {
+    const context = (canvas as HTMLCanvasElement).getContext('webgpu') as GPUCanvasContext;
+    context.getConfiguration()!.device.destroy();
+  });
+  await viewer.waitForFunction((canvas) => !canvas.isConnected, originalCanvas);
+  await viewer.locator('#viewport canvas').waitFor();
+  assert.deepEqual(await viewer.getByRole('alert').allTextContents(), [], 'unexpected viewer errors after recovery');
   await viewer.screenshot({ path: path.join(root, 'viewer.png') });
   assert.deepEqual(errors, [], 'camera persistence must tolerate restricted history without interrupting the viewer');
 });

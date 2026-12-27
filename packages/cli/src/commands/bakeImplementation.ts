@@ -1,24 +1,20 @@
-import type { Rgb } from '@violet-map/render';
+import {
+  assertDimensionId,
+  assertWorldName,
+  isRegionCoordinate,
+  type BiomeMap,
+  type DimensionMap,
+} from '@violet-map/core/domain';
+import type { BlockInfoMap } from '@violet-map/core/assets';
+import { hash } from 'node:crypto';
+import { bakeStateFile, managedMap, type BakeState } from './managedMap.js';
+import { runTerrainWorkers } from './terrainWorkers.js';
+import { installSnapshot } from './terrainPaths.js';
+import type { BakeRegionJob, BakedRegion } from './bakeRegion.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { loadCapability } from '../capabilities.js';
 import { bakeOptions, type BakeInput, type BakeOptions } from './bakeInput.js';
-
-const { prepareTopMapRegion, topMapAction, topMapEnvironment, topMapParameters } = await loadCapability(
-  '@violet-map/resources/top-map',
-);
-const { assetDirectoryDigest } = await loadCapability('@violet-map/resources/asset-digest');
-const { createWorldSource } = await loadCapability('@violet-map/resources/world-chunks');
-const { LocalStorage } = await loadCapability('@violet-map/storage/local');
-const { artifactRef, verifyArtifact } = await loadCapability('@violet-map/storage');
-const { generateTopMapTile } = await loadCapability('@violet-map/resources/top-map-bake');
-const { ByteBudget } = await loadCapability('@violet-map/resources');
-const { computeColumnLight } = await loadCapability('@violet-map/render');
-
-const { sampleTopMapSurface } = await loadCapability('@violet-map/render/top-map/sample');
-
-import { type BlockInfo } from '@violet-map/core/assets';
-import { type BlockStateRef } from '@violet-map/core/domain';
 import {
   TOP_MAP_SCHEMA,
   TOP_MAP_TILE_BLOCKS,
@@ -27,13 +23,30 @@ import {
   type TopMapRegionSourceEntry,
   type TopMapTileSetManifest,
 } from '@violet-map/core/formats/top-map';
-import { dataFileCandidates, loadBlockInfo, readJsonFirst } from './assetInput.js';
-import { infoGetter, loadBiomeColors, makeColorOf, makeTextureColorOf, stateColor } from './colorInput.js';
-import { ensureLight } from './meshing.js';
-import { type ColumnEntry, type RegionFile } from './worldInput.js';
+import {
+  dataFileCandidates,
+  loadAssetBundleFromDirs,
+  loadBlockInfo,
+  readColormapFromAssets,
+  readJsonFirst,
+  readTextureAverageColors,
+} from './assetInput.js';
 
-const TOPMAP_COLOR_VERSION = 3;
-const TOPMAP_LIGHT_VERSION = 1;
+const {
+  prepareTopMapRegion,
+  topMapAction,
+  topMapEnvironment,
+  topMapParameters,
+  TOPMAP_COLOR_VERSION,
+  TOPMAP_LIGHT_VERSION,
+} = await loadCapability('@violet-map/resources/top-map');
+const { assetDirectoryDigest } = await loadCapability('@violet-map/resources/asset-digest');
+const { createWorldSource } = await loadCapability('@violet-map/resources/world-chunks');
+const { LocalStorage } = await loadCapability('@violet-map/storage/local');
+const { artifactRef, verifyArtifact } = await loadCapability('@violet-map/storage');
+const { generateTopMapTile } = await loadCapability('@violet-map/resources/top-map-bake');
+const { ByteBudget } = await loadCapability('@violet-map/resources');
+const { createAnalysis } = await loadCapability('@violet-renderer/wasm/analysis');
 
 function dimOutDir(out: string, dim: string): string {
   return path.join(out, encodeURIComponent(dim), 'topmap');
@@ -93,6 +106,11 @@ function updateDimensionManifest(
   manifest.dimensions[dim] = next;
 }
 
+interface Region {
+  rx: number;
+  rz: number;
+}
+
 interface BakeRegionResult {
   entry: TopMapRegionManifestEntry | null;
   source: TopMapRegionSourceEntry;
@@ -102,21 +120,10 @@ interface BakeRegionResult {
   empty: boolean;
 }
 
-function bakeColumnLight(entry: ColumnEntry, opts: BakeOptions, infoOf: (name: string) => BlockInfo) {
-  if (opts.lightMode === 'rebake') {
-    computeColumnLight(entry.col, infoOf, opts.hasSkyLight, { writeSky: opts.hasSkyLight, writeBlock: true });
-    entry.litSky = !opts.hasSkyLight || entry.col.hasStoredSkyLight;
-    entry.litBlock = entry.col.hasStoredBlockLight;
-    return;
-  }
-  ensureLight(entry, infoOf, opts.hasSkyLight);
-}
-
 async function bakeTopMapRegion(
-  region: RegionFile,
+  region: Region,
   opts: BakeOptions,
-  infoOf: (name: string) => BlockInfo,
-  colorOf: ((state: BlockStateRef, biome: string) => Rgb) | null,
+  analysis: ReturnType<typeof createAnalysis>,
   previous: TopMapRegionManifestEntry | undefined,
   previousSource: TopMapRegionSourceEntry | undefined,
   force: boolean,
@@ -167,11 +174,9 @@ async function bakeTopMapRegion(
       empty: true,
     };
   }
-  const output = generateTopMapTile(entries, region, opts, infoOf, colorOf, {
-    light: (entry) => bakeColumnLight(entry, opts, infoOf),
-    sample: sampleTopMapSurface,
-    missingColor: stateColor,
-  });
+  const output = generateTopMapTile(entries, region, opts, ({ cx, cz, data }) =>
+    analysis.surface(data, cx, cz, opts.hasSkyLight, opts.lightMode === 'rebake', opts.approach === 'bottom'),
+  );
   if (!output) {
     await fs.rm(outFile, { force: true });
     return {
@@ -201,32 +206,78 @@ async function bakeTopMapRegion(
   };
 }
 
+async function analysisInput(assetDirs: string[], blockInfo: BlockInfoMap | undefined, biomes: BiomeMap | null) {
+  const bundle = await loadAssetBundleFromDirs(assetDirs);
+  const [grass, foliage, avgColors] = await Promise.all([
+    biomes ? readColormapFromAssets(assetDirs, 'grass') : null,
+    biomes ? readColormapFromAssets(assetDirs, 'foliage') : null,
+    Object.keys(bundle.blockstates).length || Object.keys(bundle.models).length
+      ? readTextureAverageColors(assetDirs)
+      : undefined,
+  ]);
+  return { bundle, blockInfo, biomes, avgColors, grass, foliage };
+}
+
 export async function runBakeTopMap(input: BakeInput) {
   const opts = bakeOptions(input);
-  const blockInfo = await loadBlockInfo(opts.blockInfo);
-  const infoOf = infoGetter(blockInfo);
-  const biomeColors = await loadBiomeColors(opts.assetDirs, opts.biomes);
-  const colorOf =
-    (await makeTextureColorOf(opts.assetDirs, infoOf, biomeColors)) ?? (blockInfo ? makeColorOf(infoOf) : null);
+  const [blockInfo, biomes] = await Promise.all([
+    loadBlockInfo(opts.blockInfo),
+    readJsonFirst<BiomeMap>(dataFileCandidates('biomes.json', opts.biomes)),
+  ]);
+  const environment = topMapEnvironment(await assetDirectoryDigest(opts.assetDirs), blockInfo, biomes);
+  const analysis = createAnalysis(await analysisInput(opts.assetDirs, blockInfo, biomes));
+  try {
+    await bakeRegions(opts, analysis, environment, !!biomes);
+  } finally {
+    analysis.free();
+  }
+}
+
+function tileSet(
+  opts: BakeOptions,
+  environment: string,
+  regions: TopMapRegionManifestEntry[],
+  sources: TopMapRegionSourceEntry[],
+): TopMapTileSetManifest {
+  return {
+    tileSizeBlocks: TOP_MAP_TILE_BLOCKS,
+    sampleStride: opts.sampleStride,
+    colorStride: opts.colorStride,
+    lightStride: opts.lightStride,
+    colorVersion: TOPMAP_COLOR_VERSION,
+    lightVersion: TOPMAP_LIGHT_VERSION,
+    approach: opts.approach,
+    lightMode: opts.lightMode,
+    format: 'msgpack',
+    dependency: { schemaVersion: 1, environment, hasSkyLight: opts.hasSkyLight },
+    regions,
+    sources,
+  };
+}
+
+async function bakeRegions(
+  opts: BakeOptions,
+  analysis: ReturnType<typeof createAnalysis>,
+  environment: string,
+  hasBiomes: boolean,
+) {
   const source = createWorldSource(new LocalStorage(path.dirname(opts.world)), {
     entities: false,
     cache: { regionBytes: 32 * 1024 ** 2, chunkNbtBytes: 0, worldListMs: 0 },
   });
   const coverage = await source.listChunkSourceCoverage(path.basename(opts.world), opts.dim);
-  const coords = new Map<string, { rx: number; rz: number; file: string }>();
-  for (const r of coverage.regions) coords.set(`${r.x},${r.z}`, { rx: r.x, rz: r.z, file: '' });
+  const coords = new Map<string, Region>();
+  for (const r of coverage.regions) coords.set(`${r.x},${r.z}`, { rx: r.x, rz: r.z });
   for (const c of coverage.chunks) {
     const rx = Math.floor(c.cx / 32),
       rz = Math.floor(c.cz / 32);
-    coords.set(`${rx},${rz}`, { rx, rz, file: '' });
+    coords.set(`${rx},${rz}`, { rx, rz });
   }
   const regions = [...coords.values()].sort((a, b) => a.rx - b.rx || a.rz - b.rz).slice(0, opts.limit);
-  const rawBiomes = await readJsonFirst(dataFileCandidates('biomes.json', opts.biomes));
-  const environment = topMapEnvironment(await assetDirectoryDigest(opts.assetDirs), blockInfo, rawBiomes);
   console.log(`bake-topmap world=${opts.world} dim=${opts.dim} regions=${regions.length} out=${opts.out}`);
   console.log(`  approach=${opts.approach} light=${opts.lightMode}${opts.hasSkyLight ? '' : ' no-sky'}`);
   console.log(`  assets=${opts.assetDirs.join(', ')}`);
-  console.log(`  biome colors=${biomeColors ? 'enabled' : 'fallback'}`);
+  console.log(`  biome colors=${hasBiomes ? 'enabled' : 'fallback'}`);
   const manifest = await readManifest(opts.out, opts.world);
   const previousTopMap = manifest.dimensions[opts.dim]?.topMap;
   const force =
@@ -271,8 +322,7 @@ export async function runBakeTopMap(input: BakeInput) {
       const result = await bakeTopMapRegion(
         region,
         opts,
-        infoOf,
-        colorOf,
+        analysis,
         previousByKey.get(key),
         previousSourceByKey.get(key),
         force,
@@ -292,23 +342,134 @@ export async function runBakeTopMap(input: BakeInput) {
     }
   }
   updateDimensionManifest(manifest, opts.dim, {
-    topMap: {
-      tileSizeBlocks: TOP_MAP_TILE_BLOCKS,
-      sampleStride: opts.sampleStride,
-      colorStride: opts.colorStride,
-      lightStride: opts.lightStride,
-      colorVersion: TOPMAP_COLOR_VERSION,
-      lightVersion: TOPMAP_LIGHT_VERSION,
-      approach: opts.approach,
-      lightMode: opts.lightMode,
-      format: 'msgpack',
-      dependency: { schemaVersion: 1, environment, hasSkyLight: opts.hasSkyLight },
-      regions: nextRegions,
-      sources: nextSources,
-    } satisfies TopMapTileSetManifest,
+    topMap: tileSet(opts, environment, nextRegions, nextSources),
   });
   await writeManifest(opts.out, manifest);
   console.log(
     `wrote ${path.join(opts.out, 'manifest.json')} (${wrote} updated, ${skipped} unchanged, ${empty} empty, ${removed} removed)`,
   );
+}
+
+interface PublishedBakeOptions {
+  worldsRoot: string;
+  stateDir: string;
+  world: string;
+  regionDigests: Record<string, string>;
+  assetDirs: string[];
+  gameData: {
+    readBiomes(): Promise<BiomeMap>;
+    readDimensions(): Promise<DimensionMap>;
+    buildBlockInfo(): Promise<BlockInfoMap>;
+  };
+}
+
+// A managed export has exactly one verified MCA per region and no overrides.
+// Its digest is a cheap invalidation key. Tile action hashes in the manifest
+// still use decoded terrain dependencies, identical to an ordinary CLI bake.
+export async function bakePublishedTerrain(input: PublishedBakeOptions) {
+  const { world, worldsRoot, stateDir, gameData, assetDirs } = input;
+  assertWorldName(world);
+  const root = path.join(worldsRoot, world);
+  const out = path.join(root, '.violet-map', 'top-map');
+  const file = bakeStateFile(stateDir, world);
+  const [previous, assetDigest, blockInfo, biomes, dimensions] = await Promise.all([
+    managedMap(out, stateDir, world).then(async (prior) => {
+      await prior?.verifyTiles();
+      return prior;
+    }),
+    assetDirectoryDigest(assetDirs),
+    gameData.buildBlockInfo(),
+    gameData.readBiomes(),
+    gameData.readDimensions(),
+  ]);
+  const environment = topMapEnvironment(assetDigest, blockInfo, biomes);
+  const actions: Record<string, string> = {};
+  const manifest: TopMapManifest = {
+    world,
+    schema: TOP_MAP_SCHEMA,
+    generatedAt: new Date().toISOString(),
+    dimensions: {},
+  };
+  const result = { baked: 0, reused: 0, empty: 0, removed: 0, outputBytes: 0 };
+  const prior = new Map<string, BakedRegion>();
+  for (const [dim, record] of Object.entries(previous?.map.dimensions ?? {})) {
+    const bySlot = new Map(record.topMap?.regions.map((entry) => [entry.x + ',' + entry.z, entry]));
+    for (const source of record.topMap?.sources ?? []) {
+      const entry = bySlot.get(source.x + ',' + source.z);
+      if (source.empty ? !entry : entry?.hash === source.hash)
+        prior.set(JSON.stringify([world, dim, source.x, source.z]), { source, entry });
+    }
+  }
+  const jobs: BakeRegionJob[] = [];
+  const reuse: string[] = [];
+  const sets = new Map<string, TopMapTileSetManifest>();
+  const record = (dim: string, region: BakedRegion) => {
+    const top = sets.get(dim)!;
+    top.sources.push(region.source);
+    if (region.entry) top.regions.push(region.entry);
+    else result.empty++;
+  };
+  const work = path.dirname(file);
+  await fs.mkdir(work, { recursive: true });
+  if (!(await fs.lstat(work)).isDirectory()) throw new Error('invalid top-map state directory');
+  const staging = await fs.mkdtemp(path.join(work, 'tiles-'));
+  try {
+    for (const [key, digest] of Object.entries(input.regionDigests)) {
+      const [owner, dim, rx, rz] = JSON.parse(key);
+      if (owner !== world) continue;
+      assertDimensionId(dim);
+      if (!isRegionCoordinate(rx) || !isRegionCoordinate(rz)) throw new Error('invalid terrain region');
+      const opts = bakeOptions({ world: root, dim, sky: dimensions[dim]?.hasSkyLight ?? true });
+      opts.assetDirs = assetDirs;
+      if (!sets.has(dim)) sets.set(dim, tileSet(opts, environment, [], []));
+      actions[key] = topMapAction(digest, environment, topMapParameters(opts, opts.hasSkyLight));
+      const old = prior.get(key);
+      if (old && previous?.cache.actions[key] === actions[key]) {
+        result.reused++;
+        record(dim, old);
+        if (old.entry) reuse.push(tileFile('', dim, rx, rz));
+        continue;
+      }
+      jobs.push({
+        source: path.join(root, 'dimensions', dim.replace(':', '/'), 'region', 'r.' + rx + '.' + rz + '.mca'),
+        digest,
+        environment,
+        rx,
+        rz,
+        opts,
+        outFile: tileFile(staging, dim, rx, rz),
+      });
+    }
+    if (!sets.size) throw new Error('cannot bake a map without terrain');
+    result.removed = [...prior.keys()].filter((key) => !(key in actions)).length;
+    if (!jobs.length && !result.removed) return result;
+    if (jobs.length) {
+      const setup = await analysisInput(assetDirs, blockInfo, biomes);
+      const baked = await runTerrainWorkers<BakeRegionJob, BakedRegion>('bakeRegion', jobs, setup);
+      for (const [i, tile] of baked.entries()) {
+        record(jobs[i].opts.dim, tile);
+        result.baked++;
+        result.outputBytes += tile.entry?.artifact?.bytes ?? 0;
+      }
+    }
+    const order = (a: TopMapRegionManifestEntry, b: TopMapRegionManifestEntry) => a.x - b.x || a.z - b.z;
+    for (const [dim, topMap] of [...sets].sort(([a], [b]) => a.localeCompare(b))) {
+      topMap.regions.sort(order);
+      topMap.sources.sort(order);
+      updateDimensionManifest(manifest, dim, { topMap });
+    }
+    for (const tile of reuse) {
+      const output = path.join(staging, tile);
+      await fs.mkdir(path.dirname(output), { recursive: true });
+      await fs.link(path.join(out, tile), output);
+    }
+    const data = JSON.stringify(manifest);
+    if (Buffer.byteLength(data) > 1024 ** 2) throw new Error('top-map manifest exceeds server budget');
+    await fs.writeFile(path.join(staging, 'manifest.json'), data, { flag: 'wx' });
+    const next: BakeState = { schema: 1, world, actions, manifest: hash('sha256', data) };
+    await installSnapshot(staging, out, !!previous, file, next);
+    return result;
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true });
+  }
 }

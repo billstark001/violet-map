@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as THREE from 'three';
+import { PerspectiveCamera, OrthographicCamera } from '../src/render/camera.js';
 import { FlyControls, TopDownControls } from '../src/render/controls.js';
 
 type Handler = (event: any) => void;
@@ -59,6 +59,191 @@ class FakeElement extends FakeEvents {
   }
 }
 
+function lockedFlight(pointerEvents = false) {
+  const previous = { document: globalThis.document, window: globalThis.window };
+  const canvas = new FakeElement('CANVAS');
+  const document = Object.assign(new FakeEvents(), {
+    pointerLockElement: canvas as FakeElement | null,
+    exitPointerLock() {
+      this.pointerLockElement = null;
+      this.emit('pointerlockchange');
+    },
+  });
+  const window = new FakeEvents();
+  if (pointerEvents) Object.assign(window, { PointerEvent: class {} });
+  Object.assign(globalThis, { document, window });
+  const camera = new PerspectiveCamera();
+  const fly = new FlyControls(canvas as unknown as HTMLElement, camera);
+  let timeStamp = 0;
+  const move = (movementX: number, movementY: number, elapsed = 8) => {
+    timeStamp += elapsed;
+    document.emit('mousemove', { movementX, movementY, timeStamp });
+  };
+  const dispose = () => {
+    fly.dispose();
+    Object.assign(globalThis, previous);
+  };
+  return { fly, camera, move, canvas, document, window, dispose };
+}
+
+test('flight at either pitch limit resists spin and reverses without drift or stored overshoot', (t) => {
+  const { fly, camera, move, dispose } = lockedFlight();
+  t.after(dispose);
+  const eye = camera.position.set(312.25, 74, -245.5).clone();
+  camera.zoom = 2;
+  for (const sign of [1, -1]) {
+    fly.setAngles(0, 0);
+    for (let i = 0; i < 10; i++) {
+      move(0, -sign * 100);
+      fly.update(1 / 60);
+    }
+    const limit = sign * (Math.PI / 2 - 0.01);
+    assert.equal(camera.rotation.x, limit);
+    for (let i = 0; i < 20; i++) {
+      move(10, -sign * 3);
+      move(10, sign * 3);
+      fly.update(1 / 60);
+      assert.equal(camera.rotation.x, limit);
+      assert.equal(camera.rotation.z, 0);
+    }
+    assert.ok(Math.abs(camera.rotation.y + 0.1) < 1e-10);
+    move(-10, sign * 1250);
+    fly.update(1 / 60);
+    assert.equal(camera.rotation.x, limit);
+    move(0, sign * 20);
+    fly.update(1 / 60);
+    assert.equal(camera.rotation.x, limit - sign * 0.05);
+    assert.deepEqual(camera.position, eye);
+    assert.equal(camera.zoom, 2);
+  }
+});
+
+test('level turns preserve the good axis through pointer spikes and repeated yaw wraps', (t) => {
+  const { fly, camera, move, dispose } = lockedFlight();
+  t.after(dispose);
+  fly.setAngles(Math.PI - 0.01, 0.02);
+  for (let i = 0; i < 500; i++) {
+    const before = camera.direction();
+    move(-20, [0, 700, 0, -700, NaN, Infinity, Number.MAX_VALUE][i % 7]);
+    fly.update(1 / 60);
+    const after = camera.direction();
+    assert.equal(camera.rotation.x, 0.02);
+    assert.ok(camera.rotation.y >= -Math.PI && camera.rotation.y < Math.PI);
+    const turn = Math.atan2(after.x * before.z - after.z * before.x, after.x * before.x + after.z * before.z);
+    assert.ok(Math.abs(turn - 0.05) < 1e-10);
+  }
+  const yaw = camera.rotation.y;
+  move(960, 8);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.y, yaw);
+  assert.equal(camera.rotation.x, 0);
+});
+
+test('fast sweeps keep their full travel and suspect deltas expire on pause, blur, unlock or reset', (t) => {
+  const { fly, camera, move, canvas, document, window, dispose } = lockedFlight();
+  t.after(dispose);
+  move(400, 0);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.y, 0);
+  move(400, 0);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.y, -2);
+  for (const reset of [
+    () => window.emit('blur'),
+    () => {
+      document.exitPointerLock();
+      move(9, 600);
+      document.pointerLockElement = canvas;
+      document.emit('pointerlockchange');
+    },
+    () => fly.setAngles(0, 0),
+  ]) {
+    fly.setAngles(0, 0);
+    move(10, 600);
+    reset();
+    move(4, 600);
+    fly.update(1 / 60);
+    assert.equal(camera.rotation.x, 0);
+    assert.ok(Math.abs(camera.rotation.y + 0.01) < 1e-10);
+    move(0, 600, 150);
+    fly.update(1 / 60);
+    assert.equal(camera.rotation.x, 0);
+  }
+});
+
+test('horizontal turns reject smaller vertical jumps and consecutive bursts without replaying pitch', (t) => {
+  const { fly, camera, move, dispose } = lockedFlight();
+  t.after(dispose);
+  for (const sequence of [
+    [0, 42, 0],
+    [0, 150, 0],
+    [0, 300, -320, 0],
+    [0, 360, 350, 0],
+    [0, 320, 200, 0],
+  ]) {
+    for (const sign of [1, -1]) {
+      fly.setAngles(0, 0.02);
+      for (const y of sequence) {
+        move(22, sign * y);
+        fly.update(1 / 60);
+        assert.equal(camera.rotation.x, 0.02);
+      }
+      assert.ok(Math.abs(camera.rotation.y + 0.055 * sequence.length) < 1e-9);
+    }
+  }
+  assert.equal(fly.inputDiagnostics().rejectedVerticalSamples, 16);
+  move(0, 4);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.x, 0.01);
+  for (let i = 0; i < 8; i++) move(0, -100);
+  fly.update(1 / 60);
+  const after = camera.rotation.x;
+  assert.ok(after > 0.2 && after < 0.3);
+  fly.update(1 / 60);
+  assert.equal(camera.rotation.x, after, 'no leftover vertical impulse');
+});
+
+test('use coalesced pointer samples once, ignoring the aggregate and compatibility mouse event', (t) => {
+  const { document, fly, camera, dispose } = lockedFlight(true);
+  t.after(dispose);
+  const samples = [0, 150, 0, 360, 350, 0, 4].map((movementY, i) => ({ movementX: 20, movementY, timeStamp: 100 + i }));
+  document.emit('pointermove', {
+    pointerType: 'mouse',
+    movementX: 140,
+    movementY: 864,
+    getCoalescedEvents: () => samples,
+  });
+  document.emit('mousemove', { movementX: 140, movementY: 864, timeStamp: 107 });
+  fly.update(1 / 60);
+  assert.ok(Math.abs(camera.rotation.y + 0.35) < 1e-9);
+  assert.equal(camera.rotation.x, -0.01);
+  assert.equal(fly.inputDiagnostics().samples, 7);
+  assert.equal(fly.inputDiagnostics().rejectedVerticalSamples, 3);
+});
+
+test('request raw pointer lock with a standard retry only when unsupported', async (t) => {
+  const { canvas, document, fly, dispose } = lockedFlight();
+  t.after(dispose);
+  document.exitPointerLock();
+  const attempts: unknown[] = [];
+  canvas.requestPointerLock = async (options?: PointerLockOptions) => {
+    attempts.push(options);
+    if (options) throw new DOMException('unsupported', 'NotSupportedError');
+  };
+  canvas.emit('click');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(attempts, [{ unadjustedMovement: true }, undefined]);
+  assert.equal(fly.inputDiagnostics().lockMode, 'standard');
+  canvas.requestPointerLock = async () => {
+    attempts.push('denied');
+    throw new DOMException('denied', 'NotAllowedError');
+  };
+  canvas.emit('click');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(attempts.length, 3);
+  assert.equal(fly.inputDiagnostics().lockMode, 'denied');
+});
+
 test('camera controls clear movement keys released over an input', () => {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
@@ -73,7 +258,7 @@ test('camera controls clear movement keys released over an input', () => {
     HTMLElement: FakeElement,
   });
   try {
-    const flyCamera = new THREE.PerspectiveCamera();
+    const flyCamera = new PerspectiveCamera();
     const fly = new FlyControls(canvas as unknown as HTMLElement, flyCamera);
     documentEvents.emit('keydown', { code: 'KeyW', target: canvas });
     fly.update(1);
@@ -84,7 +269,7 @@ test('camera controls clear movement keys released over an input', () => {
     assert.equal(flyCamera.position.z, flyZ);
     fly.dispose();
 
-    const topCamera = new THREE.OrthographicCamera(-1, 1, 1, -1);
+    const topCamera = new OrthographicCamera(-1, 1, 1, -1);
     const top = new TopDownControls(canvas as unknown as HTMLElement, topCamera);
     documentEvents.emit('keydown', { code: 'KeyW', target: canvas });
     top.update(1);
@@ -119,8 +304,8 @@ test('camera shortcuts prevent browser selection and scrolling without intercept
   });
   try {
     for (const create of [
-      () => new FlyControls(canvas as unknown as HTMLElement, new THREE.PerspectiveCamera()),
-      () => new TopDownControls(canvas as unknown as HTMLElement, new THREE.OrthographicCamera()),
+      () => new FlyControls(canvas as unknown as HTMLElement, new PerspectiveCamera()),
+      () => new TopDownControls(canvas as unknown as HTMLElement, new OrthographicCamera()),
     ]) {
       const controls = create();
       try {
@@ -180,7 +365,7 @@ test('control disposal stops held movement, releases locks and tolerates denied 
   });
   Object.assign(globalThis, { document, window: new FakeEvents(), HTMLElement: FakeElement });
   try {
-    const camera = new THREE.PerspectiveCamera();
+    const camera = new PerspectiveCamera();
     const fly = new FlyControls(canvas as unknown as HTMLElement, camera);
     canvas.requestPointerLock = () => Promise.reject(new Error('permission denied'));
     canvas.emit('click');
@@ -193,7 +378,7 @@ test('control disposal stops held movement, releases locks and tolerates denied 
     fly.update(1);
     assert.deepEqual(camera.position, before);
     assert.equal(unlocked, 1);
-    const topCamera = new THREE.OrthographicCamera();
+    const topCamera = new OrthographicCamera();
     const top = new TopDownControls(canvas as unknown as HTMLElement, topCamera);
     canvas.emit('pointerdown', { target: canvas, button: 0, pointerId: 7 });
     assert.equal(canvas.focusCount, 2, 'dragging the map takes keyboard focus too');
@@ -211,6 +396,64 @@ test('control disposal stops held movement, releases locks and tolerates denied 
   }
 });
 
+test('chords preserve both axes and acceleration across input methods, key orders and releases', (t) => {
+  const previous = { document: globalThis.document, window: globalThis.window, HTMLElement: globalThis.HTMLElement };
+  const events = new FakeEvents();
+  const canvas = new FakeElement('CANVAS');
+  Object.assign(globalThis, {
+    document: Object.assign(events, { pointerLockElement: null, activeElement: canvas }),
+    window: new FakeEvents(),
+    HTMLElement: FakeElement,
+  });
+  t.after(() => Object.assign(globalThis, previous));
+  for (const mode of ['fly', 'topPerspective', 'topOrthographic']) {
+    const camera = mode === 'topOrthographic' ? new OrthographicCamera() : new PerspectiveCamera();
+    const controls =
+      mode === 'fly'
+        ? new FlyControls(canvas as unknown as HTMLElement, camera)
+        : new TopDownControls(canvas as unknown as HTMLElement, camera);
+    const distance = (mode === 'fly' ? 12 : mode === 'topPerspective' ? 24 : 96) * 4;
+    for (const [side, sign] of [
+      ['KeyA', -1],
+      ['KeyD', 1],
+    ] as const) {
+      for (const order of [
+        ['KeyR', 'KeyW', side],
+        ['KeyW', side, 'KeyR'],
+        [side, 'KeyR', 'KeyW'],
+        ['ArrowUp', sign === 1 ? 'ArrowRight' : 'ArrowLeft'],
+      ]) {
+        const handsFree = order.length === 2;
+        controls.setFastMultiplier(4, handsFree);
+        camera.position.set(0, 0, 0);
+        for (const code of order) {
+          const event = {
+            code: code === side ? 'Unidentified' : code,
+            key: code.slice(-1).toLowerCase(),
+            target: canvas,
+            isComposing: code === 'KeyR' || code === 'KeyW',
+          };
+          events.emit('keydown', event);
+          events.emit('keydown', { ...event, repeat: true });
+        }
+        controls.update(1);
+        assert.ok(Math.abs(camera.position.z + distance / Math.SQRT2) < 1e-9, mode + ' forward');
+        assert.ok(Math.abs(camera.position.x - (sign * distance) / Math.SQRT2) < 1e-9, mode + ' strafe');
+        for (const code of order)
+          events.emit('keyup', {
+            code: code === side ? '' : code,
+            key: code.slice(-1),
+            target: new FakeElement('INPUT'),
+          });
+        const stopped = camera.position.clone();
+        controls.update(1);
+        assert.deepEqual(camera.position, stopped);
+      }
+    }
+    controls.dispose();
+  }
+});
+
 test('Ctrl and R accelerate every camera equally; Command release cannot leave movement held', () => {
   const previous = { document: globalThis.document, window: globalThis.window, HTMLElement: globalThis.HTMLElement };
   const events = new FakeEvents();
@@ -222,7 +465,7 @@ test('Ctrl and R accelerate every camera equally; Command release cannot leave m
   });
   try {
     for (const mode of ['fly', 'topPerspective', 'topOrthographic']) {
-      const camera = mode === 'topOrthographic' ? new THREE.OrthographicCamera() : new THREE.PerspectiveCamera();
+      const camera = mode === 'topOrthographic' ? new OrthographicCamera() : new PerspectiveCamera();
       const controls =
         mode === 'fly'
           ? new FlyControls(canvas as unknown as HTMLElement, camera)

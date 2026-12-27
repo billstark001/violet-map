@@ -57,7 +57,11 @@ const browser = await chromium.launch({
   headless: true,
   executablePath: chromiumExecutablePath(),
   args:
-    values.gpu === 'd3d11' ? ['--use-angle=d3d11'] : values.gpu === 'software' ? ['--enable-unsafe-swiftshader'] : [],
+    values.gpu === 'd3d11'
+      ? ['--use-angle=d3d11']
+      : values.gpu === 'software'
+        ? ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader']
+        : [],
 });
 const context = await browser.newContext({
   viewport: { width: 1440, height: 1000 },
@@ -374,16 +378,7 @@ try {
   assert.equal(await page.locator('#view-distance').inputValue(), '8');
   assert.equal(await page.locator('#lod-distance').inputValue(), '12');
   const baseline = await waitSettled('initial-load');
-  report.gpu = await page.evaluate(() => {
-    const gl = document.querySelector('#viewport canvas').getContext('webgl2');
-    const debug = gl.getExtension('WEBGL_debug_renderer_info');
-    return {
-      vendor: gl.getParameter(debug ? debug.UNMASKED_VENDOR_WEBGL : gl.VENDOR),
-      renderer: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
-      maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
-      maxDrawBuffers: gl.getParameter(gl.MAX_DRAW_BUFFERS),
-    };
-  });
+  report.gpu = baseline.transparency.adapter;
   let profiler;
   if (values.profile) {
     profiler = await context.newCDPSession(page);
@@ -483,23 +478,14 @@ try {
     assert.ok(sendRecovered.chunkRuntime.workers.restarts >= 3, 'a synchronous Worker send failure did not recover');
     await move(position);
     await waitSettled('return-to-origin');
-    const supported = await page.evaluate(() => {
-      const gl = document.querySelector('#viewport canvas').getContext('webgl2');
-      const extension = gl.getExtension('WEBGL_lose_context');
-      window.__contextFault = extension;
-      if (extension) extension.loseContext();
-      return !!extension;
-    });
-    assert.ok(supported, 'context-loss injection is unavailable');
-    await page.waitForTimeout(500);
-    await page.evaluate(() => window.__contextFault.restoreContext());
-    await page.waitForFunction(() => !document.querySelector('#viewport canvas').getContext('webgl2').isContextLost());
-    await page.waitForTimeout(1000);
-    const restored = await snapshot('context-restored');
+    const canvas = await page.locator('#viewport canvas').elementHandle();
+    await canvas.evaluate((c) => c.getContext('webgpu').getConfiguration().device.destroy());
+    await page.waitForFunction((c) => !c.isConnected, canvas);
+    const restored = await waitSettled('device-restored');
     assertSettled(restored);
     assert.equal(restored.transparency.contextLost, false);
-    await page.screenshot({ path: path.join(out, 'context-restored.png') });
-    report.faults.push({ kind: 'webgl-context-restored', at: Date.now() });
+    await page.screenshot({ path: path.join(out, 'device-restored.png') });
+    report.faults.push({ kind: 'webgpu-device-restored', at: Date.now() });
   }
   if (values.views) {
     const selectView = async (viewMode) => {

@@ -1,24 +1,17 @@
-import * as THREE from 'three';
+import { PerspectiveCamera, type ActiveCamera } from './camera';
 import type { ViewState } from '../view/state';
 import { normalizeTopClipRange, type TopClipRange } from '../view/worldGeometry';
 
-const direction = new THREE.Vector3();
-
-export function captureView(
-  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
-  topView: boolean,
-  clip: TopClipRange,
-): ViewState {
-  camera.updateMatrixWorld(true);
-  camera.getWorldDirection(direction);
+export function captureView(camera: ActiveCamera, topView: boolean, clip: TopClipRange): ViewState {
+  const direction = camera.direction();
   return {
     position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },
     direction: { x: direction.x, y: direction.y, z: direction.z },
     projection:
-      camera instanceof THREE.PerspectiveCamera
+      camera instanceof PerspectiveCamera
         ? {
             kind: 'perspective',
-            fovYRadians: THREE.MathUtils.degToRad(camera.fov),
+            fovYRadians: (camera.fov * Math.PI) / 180,
             aspect: camera.aspect,
             zoom: camera.zoom,
             near: camera.near,

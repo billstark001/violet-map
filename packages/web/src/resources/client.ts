@@ -19,9 +19,22 @@ interface Current {
   receivedAt: number;
 }
 
+const HEAD_LIFETIME_MS = 86_400_000;
+
 interface HeadRequest extends SharedRequest<ResourceViewHead> {
   readonly world: string;
   readonly epoch: number;
+}
+
+interface Resolution {
+  head: ResourceViewHead;
+  resources: ResolvedResource[];
+  validUntil: number;
+}
+
+interface StartupBatch extends SharedRequest<Resolution> {
+  head: ResourceViewHead;
+  selectors: ResourceSelector[];
 }
 
 function sameGeneration(a: ResourceViewHead, b: ResourceViewHead) {
@@ -46,11 +59,29 @@ export class ResourceClient {
     }
   }
   private readonly heads = new Map<string, Current>();
+  private readonly owners = new Map<string, number>();
   private readonly pending = new Set<HeadRequest>();
+  private startup?: StartupBatch;
   private readonly subscribers = new Set<(previous: ResourceViewHead, current: ResourceViewHead) => void>();
   private timer?: ReturnType<typeof setTimeout>;
   private refreshTask?: Promise<void>;
   lastError: unknown;
+  retainWorld(world: string) {
+    if (!this.owners.has(world) && this.owners.size >= 16)
+      throw new ResourceError('RESOURCE_BUSY', 'too many active world resource views', true);
+    this.owners.set(world, (this.owners.get(world) ?? 0) + 1);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const count = this.owners.get(world)! - 1;
+      if (count) this.owners.set(world, count);
+      else {
+        this.owners.delete(world);
+        if (world) this.heads.delete(world);
+      }
+    };
+  }
   current(world = '') {
     this.ensureContext();
     return this.heads.get(world)?.head;
@@ -134,8 +165,9 @@ export class ResourceClient {
       this.ensureContext();
       if (epoch !== this.epoch)
         throw new ResourceError('RESOURCE_VIEW_EXPIRED', 'resource delivery context changed', true);
-      const first = updates[0]?.[1].head;
-      for (const [, { head }] of updates)
+      const retained = updates.filter(([world]) => this.heads.get(world) === previous.get(world));
+      const first = retained[0]?.[1].head;
+      for (const [, { head }] of retained)
         if (!sameGeneration(head, first!))
           throw new ResourceError(
             'RESOURCE_VIEW_EXPIRED',
@@ -144,8 +176,8 @@ export class ResourceClient {
           );
       // Commit every world and the render root before notifying any consumer.
       // A failed request leaves the previous complete set visible.
-      for (const [world, current] of updates) this.heads.set(world, current);
-      for (const [world, current] of updates) this.notify(previous.get(world), current);
+      for (const [world, current] of retained) this.heads.set(world, current);
+      for (const [world, current] of retained) this.notify(previous.get(world), current);
     })();
     this.refreshTask = task;
     try {
@@ -160,17 +192,25 @@ export class ResourceClient {
     if (refresh && this.heads.has(world)) {
       await this.refresh();
       signal?.throwIfAborted();
-      return this.heads.get(world)!.head;
+      const retained = this.heads.get(world);
+      if (!retained) throw new ResourceError('RESOURCE_VIEW_EXPIRED', 'world resource view was released', true);
+      return retained.head;
     }
     if (this.refreshTask) await this.refreshTask;
     const epoch = this.epoch;
     const known = this.heads.get(world);
-    if (known && Date.now() - known.receivedAt < 86400000) return known.head;
+    if (known && Date.now() - known.receivedAt < HEAD_LIFETIME_MS) return known.head;
     for (const job of this.pending)
       if (job.world === world && job.epoch === epoch && !job.controller.signal.aborted) return joinRequest(job, signal);
-    if (this.heads.size + this.pending.size >= 16 && !known)
-      throw new ResourceError('RESOURCE_BUSY', 'too many active world resource views', true);
+    while (this.heads.size + this.pending.size >= 16 && !known) {
+      const idle = [...this.heads.keys()].find(
+        (key) => key !== '' && !this.owners.has(key) && ![...this.pending].some((job) => job.world === key),
+      );
+      if (idle === undefined) throw new ResourceError('RESOURCE_BUSY', 'too many active world resource views', true);
+      this.heads.delete(idle);
+    }
     const controller = new AbortController();
+    const owned = this.owners.has(world);
     const job: HeadRequest = {
       world,
       epoch,
@@ -182,6 +222,8 @@ export class ResourceClient {
         this.ensureContext();
         if (epoch !== this.epoch)
           throw new ResourceError('RESOURCE_VIEW_EXPIRED', 'resource delivery context changed', true);
+        if (owned && !this.owners.has(world))
+          throw new ResourceError('RESOURCE_VIEW_EXPIRED', 'world resource view was released', true);
         for (const [otherWorld, other] of this.heads)
           if (otherWorld !== world && !sameGeneration(current.head, other.head))
             throw new ResourceError(
@@ -206,6 +248,11 @@ export class ResourceClient {
     if (root && !sameGeneration(head, root))
       throw new ResourceError('RESOURCE_VIEW_EXPIRED', 'world and render root belong to different generations', true);
   }
+  publicViewDeadline(head: ResourceViewHead, world: string) {
+    this.assertCurrent(head, world);
+    if (head.mode !== 'public') throw new Error('server references require a delivery lease');
+    return this.heads.get(world)!.receivedAt + HEAD_LIFETIME_MS;
+  }
   private async error(response: Response) {
     try {
       return parseResourceError(await response.json());
@@ -217,12 +264,57 @@ export class ResourceClient {
       );
     }
   }
-  async resolve(
-    selectors: ResourceSelector[],
-    world = '',
-    signal?: AbortSignal,
-  ): Promise<{ head: ResourceViewHead; resources: ResolvedResource[]; validUntil: number }> {
+  async resolve(selectors: ResourceSelector[], world = '', signal?: AbortSignal): Promise<Resolution> {
     const head = await this.head(world, false, signal);
+    if (
+      head.mode === 'public' &&
+      !world &&
+      selectors.length === 1 &&
+      ['asset-bundle', 'game-data', 'texture', 'atlas'].includes(selectors[0].kind)
+    )
+      return this.joinStartup(head, parseResourceSelector(selectors[0]), signal);
+    return this.resolveBatch(head, selectors, world, signal);
+  }
+
+  /** Collect parallel startup lookups for one microtask. Each caller retains
+   * its own deadline and retry loop. Server body leases stay independent. */
+  private async joinStartup(
+    head: ResourceViewHead,
+    selector: ResourceSelector,
+    signal?: AbortSignal,
+  ): Promise<Resolution> {
+    signal?.throwIfAborted();
+    let batch = this.startup;
+    if (!batch || batch.head !== head || batch.controller.signal.aborted || batch.selectors.length >= 128) {
+      const controller = new AbortController();
+      const selectors: ResourceSelector[] = [];
+      batch = {
+        head,
+        selectors,
+        controller,
+        users: 0,
+        promise: Promise.resolve().then(() => {
+          if (this.startup?.controller === controller) this.startup = undefined;
+          controller.signal.throwIfAborted();
+          this.assertCurrent(head);
+          return this.resolveBatch(head, selectors, '', controller.signal);
+        }),
+      };
+      this.startup = batch;
+    }
+    const index = batch.selectors.push(selector) - 1;
+    const { resources, validUntil } = await joinRequest(batch, signal);
+    signal?.throwIfAborted();
+    this.assertCurrent(head);
+    return { head, resources: [resources[index]], validUntil };
+  }
+
+  private async resolveBatch(
+    head: ResourceViewHead,
+    selectors: ResourceSelector[],
+    world: string,
+    signal?: AbortSignal,
+  ): Promise<Resolution> {
     const response = await apiFetch('api/resources/resolve', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

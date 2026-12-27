@@ -22,7 +22,7 @@ test('server production deployment is self-contained; public/sync/full and start
   const canonicalArtifact = await fs.realpath(artifact);
   const work = path.join(root, 'unrelated-cwd');
   await fs.mkdir(work);
-  for (const name of ['tsx', 'typescript', 'vite', '@violet-map/render', '@violet-map/web', '@violet-map/admin'])
+  for (const name of ['tsx', 'typescript', 'vite', '@violet-renderer/wasm', '@violet-map/web', '@violet-map/admin'])
     await assert.rejects(fs.stat(path.join(artifact, 'node_modules', name)), { code: 'ENOENT' });
   for (const name of ['server', 'core', 'storage']) {
     const location = name === 'server' ? artifact : path.join(artifact, 'node_modules/@violet-map', name);
@@ -35,6 +35,7 @@ test('server production deployment is self-contained; public/sync/full and start
   async function checkLinks(dir) {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);
+      assert.ok(entry.name !== 'wasm' || path.basename(dir) !== '@violet-renderer', file);
       if (entry.isSymbolicLink()) assert.ok(isWithinDirectory(canonicalArtifact, await fs.realpath(file)), file);
       else if (entry.isDirectory()) await checkLinks(file);
     }
@@ -54,6 +55,12 @@ test('server production deployment is self-contained; public/sync/full and start
       assert.equal(name in core, false, name);
     const storage = await import('@violet-map/core/storage');
     assert.deepEqual(Object.keys(storage), []);
+    const { defaultDataUrl } = await import('@violet-map/core/defaults');
+    const { readFile } = await import('node:fs/promises');
+    for (const name of ['biomes.json', 'dimensions.json', 'block-overrides.json']) {
+      const data = JSON.parse(await readFile(defaultDataUrl(name), 'utf8'));
+      assert.ok(Object.keys(data).length > 0);
+    }
   `,
     ],
     { cwd: artifact, env: cleanEnv },
@@ -172,9 +179,11 @@ test('server production deployment is self-contained; public/sync/full and start
 test('packed library/CLI exports exist and workspace versions are converted for publication', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-pack-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  for (const name of ['core', 'render', 'storage', 'resources', 'server', 'cli']) {
+  const sources = ['core', 'storage', 'resources', 'server', 'cli'].map((name) => 'packages/' + name);
+  for (const source of [...sources, 'renderer/data', 'renderer/npm']) {
+    const name = path.basename(source);
     const archive = path.join(root, name + '.tgz');
-    await execute('pnpm', ['pack', '--out', archive], { cwd: path.join(project, 'packages', name) });
+    await execute('pnpm', ['pack', '--out', archive], { cwd: path.join(project, source) });
     const unpack = path.join(root, name);
     await fs.mkdir(unpack);
     await execute('tar', ['-xzf', archive, '-C', unpack]);
@@ -182,15 +191,39 @@ test('packed library/CLI exports exist and workspace versions are converted for 
     const metadata = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'));
     for (const group of ['dependencies', 'peerDependencies'])
       for (const version of Object.values(metadata[group] ?? {})) assert.ok(!version.startsWith('workspace:'));
-    for (const entry of Object.values(metadata.exports ?? {}))
-      for (const condition of ['default', 'types'])
-        assert.ok((await fs.stat(path.join(directory, entry[condition]))).isFile());
+    if (metadata.name === '@violet-renderer/data') {
+      assert.equal(metadata.exports['./*'], './*');
+      for (const file of [
+        'biomes.json',
+        'dimensions.json',
+        'block-overrides.json',
+        'blocks-26.1.tsv',
+        'mesh.d.ts',
+        'assets/minecraft/models/violet_map/block_entity/chest.json',
+      ])
+        assert.ok((await fs.stat(path.join(directory, file))).isFile(), file);
+    } else {
+      for (const entry of Object.values(metadata.exports ?? {}))
+        for (const condition of ['default', 'types'])
+          assert.ok((await fs.stat(path.join(directory, entry[condition]))).isFile());
+    }
+    if (metadata.name === '@violet-renderer/wasm') {
+      // Loading the packed Node entry catches missing bindings and relative
+      // paths that work only while running inside the workspace.
+      const modulePath = path.join(directory, metadata.exports['./analysis'].default);
+      const { averageTexture } = await import(pathToFileURL(modulePath).href);
+      assert.deepEqual(averageTexture(new Uint8Array([255, 0, 0, 255])), [1, 0, 0]);
+    }
     for (const bin of Object.values(metadata.bin ?? {})) assert.ok((await fs.stat(path.join(directory, bin))).isFile());
     await assert.rejects(fs.stat(path.join(directory, 'src')), { code: 'ENOENT' });
   }
   for (const name of ['web', 'admin']) {
     const assets = path.join(project, 'packages', name, 'dist/assets');
-    for (const file of await fs.readdir(assets))
+    const files = await fs.readdir(assets);
+    const wasm = files.filter((file) => file.endsWith('.wasm'));
+    assert.equal(wasm.length > 0, name === 'web');
+    for (const file of wasm) assert.ok(WebAssembly.validate(await fs.readFile(path.join(assets, file))));
+    for (const file of files)
       if (file.endsWith('.js'))
         assert.doesNotMatch(
           await fs.readFile(path.join(assets, file), 'utf8'),

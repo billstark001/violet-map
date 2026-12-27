@@ -1,12 +1,29 @@
 # Viewer, assets, and local worlds
 
-Resource delivery uses the coordinated 0.4 protocol. See [Unified resources](resources.md) for role, zero-retention, optional persistence, publication and migration contracts.
-
 [Back to README](../README.md)
 
 ## Assets and local worlds
 
-Extract client assets (only use Minecraft assets you are entitled to use):
+Use Minecraft assets you are entitled to use. For a local Java release client, import into a **new** directory under an existing private parent. This reads the client version, vanilla assets, biome colors and dimension lighting without launching the game.
+
+```sh
+pnpm violet-map assets import-client /games/minecraft-26.4.1-client.jar --dir /private/client-26.4.1
+```
+
+Copy the three printed configuration sections into the [publisher configuration](../examples/resources/publisher.yaml) or your local server configuration. For this client they are equivalent to the following YAML.
+
+```yaml
+minecraft:
+  version: '26.4.1'
+data:
+  dir: /private/client-26.4.1
+assets:
+  dirs: [/private/client-26.4.1/assets]
+```
+
+Keep the JAR and imported directory on the publishing machine. The public reader uses published objects. After upgrading the client, import into a fresh directory, update the configuration and run [world publication](world-storage.md#publish-all-generated-terrain) again. The importer reads the release ID from the JAR. Block metadata support is version-specific.
+
+For assets alone, the CLI can also download a release.
 
 ```bash
 pnpm violet-map assets extract --version 1.21.4 --dir data/assets
@@ -29,11 +46,15 @@ Block metadata in `block-overrides.json` distinguishes `occludes` (a solid model
 
 ## Viewer and asset tooling
 
-The viewer persists its selected world, camera, scheduler, diagnostics, and settings in local storage. The **Settings** tab includes **Enable IndexedDB cache**. Disabling it bypasses all mesh-cache reads and writes without deleting existing cache data; clear it explicitly if desired. Viewer initialization errors appear in the center of the screen so the tabs never obscure them.
+The viewer saves its selected world, camera, scheduler, diagnostics and settings in local storage. In **Settings**, you can disable or clear the [IndexedDB caches for downloaded resources and generated meshes](loading-performance.md#returning-to-a-map) independently. Both are enabled by default. Disabling either preserves its saved entries.
 
 The web UI uses native Preact controls and CSS Modules. Shared loading, capabilities, settings and diagnostics are coordinated through signals. The canvas is mounted in a separate `#viewport` outside the UI's `#root`; changing panels, languages or settings does not recreate the renderer. URL settings override saved values for the current session without overwriting those saved values. Clip ranges are saved separately for each dimension. Failed world-list requests show a retry action, and keyboard shortcuts remain available in form controls while camera movement consumes its own browser shortcuts.
 
-Click the map to give navigation keyboard focus. WASD moves, Space/Shift moves up/down in flight, and either Ctrl or R applies the selected fast-movement multiplier in all camera modes. Camera keys cancel their delivered browser defaults in the capture phase, including Control/Command combinations; text editing and native panel navigation retain their shortcuts.
+Click the map to give navigation keyboard focus. WASD or the arrow keys move the camera. Space/Shift moves up/down in flight. Holding R applies the selected fast-movement multiplier in every camera mode. For keyboards that miss one key in a chord, enable **Always move fast without holding R** in the View tab and use two direction keys. Ctrl acceleration remains available where delivered. Prefer R to avoid the browser's close-tab shortcut. Text editing and native panel navigation retain their shortcuts.
+
+The viewer cancels delivered camera shortcuts in the capture phase. While Ctrl or Command is down in the viewport it also requests the browser's [leave confirmation](https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event) in case the browser consumes W first. This can affect other attempts to leave while the modifier is held. Browser support and prior interaction determine whether a dialog appears. Releasing the modifier, moving focus into the panel, losing focus or disposing the viewer removes the guard.
+
+In perspective mode, clicking the canvas requests [raw pointer movement](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestPointerLock) and retries with standard pointer lock if raw input is unsupported. Near vertical, the camera slows horizontal rotation. A fast vertical sweep following a horizontal turn can lose its first two large samples. Pitch changes are bounded per frame to prevent a short burst from flipping the view. To troubleshoot, download a snapshot in Settings and check `flightInput` for the requested mode, input source, sample count, peak vertical delta, discarded samples and limited frames. A raw request alone does not establish driver support.
 
 The View panel offers an optional **Fullscreen with keyboard lock** action when the browser supports it. It requests fullscreen and permission only after a click, captures the navigation key set and releases it on fullscreen exit or UI disposal. Escape is never captured. Permission failures are shown explicitly. Browsers and operating systems can reserve combinations such as Ctrl+W/Command+W without delivering them to ordinary webpages; keyboard lock is also subject to platform restrictions. R acceleration avoids relying on those modifiers. See the [Keyboard Lock specification](https://wicg.github.io/keyboard-lock/).
 
@@ -44,12 +65,14 @@ pnpm violet-map --help
 | Command | Description |
 | --- | --- |
 | `assets list` | List available Minecraft releases. |
+| `assets import-client <jar> --dir <new-dir>` | Import local vanilla assets and map data and print matching configuration. |
 | `assets extract --version <id> --dir <dir>` | Download a Mojang client jar and extract blockstates/models/textures. |
 | `assets extract-all --min-version <id> --dir <dir>` | Extract every selected release. |
 | `assets generate-biomes --version <id> --output <file>` | Generate biome color data. |
 | `assets generate-dimensions --version <id> --output <file>` | Generate standard dimension data. |
 | `profile-mca <file.mca>` | Profile region parsing and meshing. |
 | `bake-topmap <world>` | Bake top-map tiles and manifest under `.violet-map/top-map`. |
+| `world publish … [--top-map]` | [Publish filtered terrain](world-storage.md) and optionally maintain surface tiles alongside it. |
 | `world sync …` | Sync a local archive to local/S3/server storage with identity protection and shared remote authorization. |
 | `users list/create/update/delete` | Manage users via API (default) or explicit database mode. |
 | `auth login/whoami/logout` | Save, inspect, or revoke a server login. |
@@ -87,6 +110,7 @@ Only registered entities are rendered. There are deliberately no built-in legacy
 ## Limits
 
 - Rendering targets modern (1.18+) `sections` / `block_states` chunk layouts.
+- When a section stores a biome sample for every block, terrain export keeps the central sample of each 4×4×4 cell. Small biome boundaries can look different on the map.
 - Biome tinting is sampled per block; radius blending is not implemented.
 - Fluid surfaces approximate vanilla flow.
 
@@ -94,6 +118,6 @@ Only registered entities are rendered. There are deliberately no built-in legacy
 
 Build web/admin separately and serve their `dist` directories. Each loads runtime-config.json containing only `apiBaseUrl`. Only a missing runtime file uses the explicit build API base; capabilities protocol 2 is required. Resource failures do not switch URLs. Credentials are scoped to the normalized API URL.
 
-Build with `VITE_BASE_PATH=/map/` or `/console/` for static subpaths. Runtime config, workers and brand resources use the static base; API prefix is independent. Atlas, individual textures and colormaps support CORS Canvas reads and WebGL uploads. Set the API CORS origins to the browser-visible frontend origins. See [deployment](deployment.md).
+Build with `VITE_BASE_PATH=/map/` or `/console/` for static subpaths. Runtime config, workers and brand resources use the static base; API prefix is independent. Atlas, individual textures and colormaps support CORS Canvas reads and WebGPU uploads. Set the API CORS origins to the browser-visible frontend origins. See [deployment](deployment.md).
 
 Biome edits through `PUT /api/data/biomes` must be an object keyed by biome ID (or `default`). Each definition needs finite numeric `temperature` and `downfall` values and an `effects` object containing `sky_color`, `fog_color`, and `water_color` as integers from `0` to `0xffffff`. Optional grass/foliage colors use the same range; `grass_color_modifier` accepts `none`, `dark_forest`, or `swamp`. Extra fields are retained, and climate values outside 0–1 remain accepted because colormap sampling clamps them. Invalid JSON/schema returns 400, and bodies above the configured upload limit return 413. Successful edits publish a complete JSON file atomically; failed publication leaves the previous file usable.

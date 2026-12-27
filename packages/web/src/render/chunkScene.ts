@@ -1,16 +1,11 @@
+import type { RenderLayer, MeshBuffers, SectionMesh } from '@violet-renderer/data/mesh';
 import { surfaceRepresentationAllowed } from '../view/representation';
 import type { ViewState } from '../view/state';
-import type { TopClipRange } from '../view/worldGeometry';
-import type { RenderLayer } from '@violet-map/core/assets';
-import { meshByteLength, SECTION_VISIBILITY_ALL, type MeshBuffers } from '@violet-map/render';
-import * as THREE from 'three';
-import { StaticMesh } from './staticMesh';
-import type { LodStep } from '../view/terrain';
-import { WORLD_MIN_Y, WORLD_MAX_Y } from '../view/worldGeometry';
-import type { TerrainMesh, SectionMesh } from '../view/terrain';
-import { EMPTY_CHUNK_DISPLAY, type TerrainChunk, type ChunkDisplayState } from '../view/terrain';
+import { meshByteLength, SECTION_VISIBILITY_ALL } from '../view/meshBuffers';
+import type { TerrainDisplay } from './display';
+import { WORLD_MIN_Y, WORLD_MAX_Y, type TopClipRange } from '../view/worldGeometry';
+import type { LodStep, TerrainMesh, TerrainChunk, ChunkDisplayState } from '../view/terrain';
 import type { ChunkDisplay } from '../runtime/chunkDisplay';
-import type { TerrainMaterials } from './materials';
 
 interface FullSectionRender {
   key: string;
@@ -19,13 +14,15 @@ interface FullSectionRender {
   sy: number;
   cz: number;
   visibility: number;
-  meshes: THREE.Mesh[];
-  specialMeshes: THREE.Mesh[];
+  meshes: number[];
+  specialMeshes: number[];
+  specialVisible: boolean;
   visible: boolean;
 }
 
 interface ChunkSceneEntry extends TerrainChunk, ChunkDisplayState {
-  group: THREE.Object3D | null;
+  lod: number | null;
+  lodVisible: boolean;
   fullSections: FullSectionRender[];
 }
 
@@ -56,21 +53,10 @@ export class ChunkScene implements ChunkDisplay {
   private visibilityEntryMasks = new Map<string, number>();
   private visibilityQueueSections: FullSectionRender[] = [];
   private visibilityQueueEntries: number[] = [];
-  private sectionVisibilityRevision = 0;
-  private lastSpecialVisibilityRevision = -1;
-  private lastSpecialKeys: ReadonlySet<string> | null = null;
-  readonly root = new THREE.Group();
   private topDownView = false;
   private topClipRange: TopClipRange = { minY: WORLD_MIN_Y, maxY: WORLD_MAX_Y };
   private fullDetailKeys: ReadonlySet<string> = new Set();
-  constructor(
-    private scene: THREE.Scene,
-    private materials: TerrainMaterials,
-  ) {
-    this.root.matrixAutoUpdate = false;
-    this.root.updateMatrix();
-    scene.add(this.root);
-  }
+  constructor(private readonly display: Pick<TerrainDisplay, 'upload' | 'visible' | 'remove'>) {}
   get view() {
     return { topDownView: this.topDownView, topClipRange: this.topClipRange };
   }
@@ -90,19 +76,48 @@ export class ChunkScene implements ChunkDisplay {
     }
   }
   updateVisibility(fullDetailKeys: ReadonlySet<string>) {
+    const detailChanged = this.fullDetailKeys !== fullDetailKeys;
     this.fullDetailKeys = fullDetailKeys;
-    if (this.latestCamera) {
-      this.updateFullSectionVisibility(this.latestCamera);
-      this.updateSpecialRenderVisibility();
+    if (this.latestCamera) this.updateFullSectionVisibility(this.latestCamera);
+    if (detailChanged) {
+      for (const section of this.fullSectionIndex.values()) this.updateSpecialVisibility(section);
     }
   }
   replace(chunk: TerrainChunk, mesh: TerrainMesh, version: number, step: LodStep): ChunkDisplayState {
+    const entry: ChunkSceneEntry = {
+      key: chunk.key,
+      cx: chunk.cx,
+      cz: chunk.cz,
+      surfaceY: chunk.surfaceY,
+      meshBytes: 0,
+      lod: null,
+      lodVisible: false,
+      fullSections: [],
+      displayed: mesh.mode,
+      displayedVersion: version,
+      displayedLodStep: mesh.mode === 'full' ? 0 : step,
+    };
+    // Keep the current representation alive until all its replacement layers
+    // are uploaded. A rejected upload must not leave partially visible terrain.
+    try {
+      if (mesh.mode === 'full') this.uploadFull(entry, mesh.sections);
+      else if (mesh.mesh?.positions.length && mesh.mesh.indices.length) {
+        entry.meshBytes = meshByteLength(mesh.mesh);
+        entry.lod = this.display.upload('lod', mesh.mesh, entry.cx * 16, 0, entry.cz * 16);
+        entry.lodVisible = this.lodVisibleForTopClip();
+        if (!entry.lodVisible) this.display.visible(entry.lod, false);
+      }
+    } catch (error) {
+      this.release(entry);
+      throw error;
+    }
     this.remove(chunk.key);
-    const entry: ChunkSceneEntry = { ...chunk, ...EMPTY_CHUNK_DISPLAY, group: null, fullSections: [] };
     this.chunks.set(entry.key, entry);
     this.coordinateIndex.set(entry.cx + ',' + entry.cz, entry);
-    if (mesh.mode === 'full') this.displayFull(entry, mesh.sections, version);
-    else this.displayLod(entry, mesh.mesh, version, step);
+    for (const section of entry.fullSections) this.fullSectionIndex.set(section.key, section);
+    if (entry.fullSections.length) this.visibilityRevision++;
+    this.displayedMeshBytes += entry.meshBytes;
+    this.invalidateDisplayedChunkKeys();
     return {
       displayed: entry.displayed,
       displayedVersion: entry.displayedVersion,
@@ -122,7 +137,6 @@ export class ChunkScene implements ChunkDisplay {
 
   dispose() {
     for (const key of this.chunks.keys()) this.remove(key);
-    this.scene.remove(this.root);
     this.visibleSectionKeys.clear();
     this.visibilityEntryMasks.clear();
     this.visibilityQueueSections.length = 0;
@@ -155,8 +169,8 @@ export class ChunkScene implements ChunkDisplay {
   private setSectionVisible(section: FullSectionRender, visible: boolean) {
     if (section.visible === visible) return;
     section.visible = visible;
-    for (const mesh of section.meshes) mesh.visible = visible;
-    this.sectionVisibilityRevision++;
+    for (const id of section.meshes) this.display.visible(id, visible);
+    this.updateSpecialVisibility(section);
     this.invalidateDisplayedChunkKeys();
   }
 
@@ -184,8 +198,9 @@ export class ChunkScene implements ChunkDisplay {
   private applyLodTopClip() {
     const visible = this.lodVisibleForTopClip();
     for (const e of this.chunks.values()) {
-      if (e.displayed !== 'lod' || !e.group || e.group.visible === visible) continue;
-      e.group.visible = visible;
+      if (e.lod === null || e.lodVisible === visible) continue;
+      e.lodVisible = visible;
+      this.display.visible(e.lod, visible);
       this.invalidateDisplayedChunkKeys();
     }
   }
@@ -278,175 +293,73 @@ export class ChunkScene implements ChunkDisplay {
     queueEntries.length = 0;
   }
 
-  private updateSpecialRenderVisibility() {
-    if (
-      this.lastSpecialVisibilityRevision === this.sectionVisibilityRevision &&
-      this.lastSpecialKeys === this.fullDetailKeys
-    )
-      return;
-    let changed = false;
-    for (const section of this.fullSectionIndex.values()) {
-      const allowed = section.visible && this.fullDetailKeys.has(section.chunkKey);
-      for (const mesh of section.specialMeshes) {
-        if (mesh.visible === allowed) continue;
-        mesh.visible = allowed;
-        changed = true;
-      }
-    }
-    this.lastSpecialVisibilityRevision = this.sectionVisibilityRevision;
-    this.lastSpecialKeys = this.fullDetailKeys;
-    if (changed) this.invalidateDisplayedChunkKeys();
+  private updateSpecialVisibility(section: FullSectionRender) {
+    if (!section.specialMeshes.length) return;
+    const visible = section.visible && this.fullDetailKeys.has(section.chunkKey);
+    if (section.specialVisible === visible) return;
+    section.specialVisible = visible;
+    for (const id of section.specialMeshes) this.display.visible(id, visible);
+    this.invalidateDisplayedChunkKeys();
   }
 
-  private displayFull(e: ChunkSceneEntry, sections: SectionMesh[], version: number) {
-    const group = new THREE.Group();
-    group.matrixAutoUpdate = false;
-    group.updateMatrix();
-    let meshBytes = 0;
-    for (const s of sections) {
-      const sectionMeshes: THREE.Mesh[] = [];
-      const specialMeshes: THREE.Mesh[] = [];
-      const sectionVisible = this.fullSectionWithinTopClip(s.sy);
-      for (const [layer, buffers] of Object.entries(s.layers) as [RenderLayer, MeshBuffers][]) {
-        if (!this.hasRenderableGeometry(buffers)) continue;
-        const built = this.buildGeometry(buffers, true);
-        meshBytes += built.bytes;
-        const mesh = new StaticMesh(built.geometry, this.materials[layer]);
-        mesh.position.set(e.cx * 16, s.sy * 16, e.cz * 16);
-        mesh.frustumCulled = true;
-        mesh.visible = sectionVisible;
-        mesh.matrixAutoUpdate = false;
-        mesh.updateMatrix();
-        group.add(mesh);
-        sectionMeshes.push(mesh);
-        if (layer === 'specialOpaque' || layer === 'specialCutout' || layer === 'specialTranslucent')
-          specialMeshes.push(mesh);
-      }
+  private uploadFull(entry: ChunkSceneEntry, sections: SectionMesh[]) {
+    for (const { sy, layers, visibility } of sections) {
+      const visible = this.fullSectionWithinTopClip(sy);
       const section: FullSectionRender = {
-        key: this.sectionKey(e.cx, s.sy, e.cz),
-        chunkKey: e.key,
-        cx: e.cx,
-        sy: s.sy,
-        cz: e.cz,
-        visibility: s.visibility,
-        meshes: sectionMeshes,
-        specialMeshes,
-        visible: sectionVisible,
+        key: this.sectionKey(entry.cx, sy, entry.cz),
+        chunkKey: entry.key,
+        cx: entry.cx,
+        sy,
+        cz: entry.cz,
+        visibility,
+        meshes: [],
+        specialMeshes: [],
+        visible,
+        specialVisible: visible && this.fullDetailKeys.has(entry.key),
       };
-      e.fullSections.push(section);
-      this.fullSectionIndex.set(section.key, section);
+      // Empty sections still participate in portal traversal.
+      entry.fullSections.push(section);
+      for (const [layer, mesh] of Object.entries(layers) as [RenderLayer, MeshBuffers][]) {
+        if (!mesh.positions.length || !mesh.indices.length) continue;
+        entry.meshBytes += meshByteLength(mesh);
+        const id = this.display.upload(layer, mesh, entry.cx * 16, sy * 16, entry.cz * 16);
+        if (layer === 'specialOpaque' || layer === 'specialCutout' || layer === 'specialTranslucent') {
+          section.specialMeshes.push(id);
+          if (!section.specialVisible) this.display.visible(id, false);
+        } else {
+          section.meshes.push(id);
+          if (!visible) this.display.visible(id, false);
+        }
+      }
     }
-    if (e.fullSections.length > 0) {
-      this.visibilityRevision++;
-      this.sectionVisibilityRevision++;
-    }
-    e.meshBytes = meshBytes;
-    this.displayedMeshBytes += e.meshBytes;
-    if (group.children.length > 0) {
-      this.root.add(group);
-      e.group = group;
-    }
-    if (this.latestCamera) this.updateSpecialRenderVisibility();
-    e.displayed = 'full';
-    e.displayedVersion = version;
-    e.displayedLodStep = 0;
-    this.invalidateDisplayedChunkKeys();
   }
 
-  private displayLod(e: ChunkSceneEntry, meshBuffers: MeshBuffers | null, version: number, step: number) {
-    if (meshBuffers && this.hasRenderableGeometry(meshBuffers)) {
-      const built = this.buildGeometry(meshBuffers, false);
-      e.meshBytes = built.bytes;
-      this.displayedMeshBytes += e.meshBytes;
-      const mesh = new StaticMesh(built.geometry, this.materials.lod);
-      mesh.position.set(e.cx * 16, 0, e.cz * 16);
-      mesh.frustumCulled = true;
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrix();
-      mesh.visible = this.lodVisibleForTopClip();
-      this.root.add(mesh);
-      e.group = mesh;
-    } else {
-      e.meshBytes = 0;
+  private release(entry: ChunkSceneEntry) {
+    if (entry.lod !== null) this.display.remove(entry.lod);
+    for (const section of entry.fullSections) {
+      for (const id of section.meshes) this.display.remove(id);
+      for (const id of section.specialMeshes) this.display.remove(id);
     }
-    e.displayed = 'lod';
-    e.displayedVersion = version;
-    e.displayedLodStep = step;
-    this.invalidateDisplayedChunkKeys();
-  }
-
-  private hasRenderableGeometry(b: MeshBuffers): boolean {
-    return b.positions.length > 0 && b.indices.length > 0;
-  }
-
-  private buildGeometry(b: MeshBuffers, sectionBounds: boolean): { geometry: THREE.BufferGeometry; bytes: number } {
-    const g = new THREE.BufferGeometry();
-    const tiled = !!b.atlasRects;
-    g.setAttribute('position', new THREE.BufferAttribute(b.positions, 3, true));
-    if (b.uvs) g.setAttribute('uv', new THREE.BufferAttribute(b.uvs, 2, !tiled));
-    if (b.atlasRects) g.setAttribute('atlasRect', new THREE.BufferAttribute(b.atlasRects, 4, true));
-    if (b.animations) g.setAttribute('animationId', new THREE.BufferAttribute(b.animations, 1, false));
-    g.setAttribute('tintColor', new THREE.BufferAttribute(b.colors, 3, true));
-    g.setAttribute('lightData', new THREE.BufferAttribute(b.lights, 2, true));
-    g.setIndex(new THREE.BufferAttribute(b.indices, 1));
-    if (sectionBounds) {
-      g.boundingBox = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(16, 16, 16));
-      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(8, 8, 8), 16);
-    } else if (b.bounds) {
-      g.boundingBox = new THREE.Box3(
-        new THREE.Vector3(b.bounds.min[0], b.bounds.min[1], b.bounds.min[2]),
-        new THREE.Vector3(b.bounds.max[0], b.bounds.max[1], b.bounds.max[2]),
-      );
-      const center = new THREE.Vector3();
-      g.boundingBox.getCenter(center);
-      const radius = center.distanceTo(new THREE.Vector3(b.bounds.max[0], b.bounds.max[1], b.bounds.max[2]));
-      g.boundingSphere = new THREE.Sphere(center, radius);
-    } else {
-      g.computeBoundingBox();
-      g.computeBoundingSphere();
-    }
-    return {
-      geometry: g,
-      bytes: meshByteLength(b),
-    };
   }
 
   remove(key: string) {
-    const e = this.chunks.get(key);
-    if (!e) return;
+    const entry = this.chunks.get(key);
+    if (!entry) return;
     this.chunks.delete(key);
-    this.coordinateIndex.delete(e.cx + ',' + e.cz);
-    const hadSections = e.fullSections.length > 0;
-    const hadDisplay = e.displayed !== 'none' || e.group !== null;
-    for (const section of e.fullSections) this.fullSectionIndex.delete(section.key);
-    e.fullSections.length = 0;
-    if (e.group) {
-      this.root.remove(e.group);
-      e.group.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.geometry.dispose();
-      });
-    }
-    this.displayedMeshBytes = Math.max(0, this.displayedMeshBytes - e.meshBytes);
-    e.meshBytes = 0;
-    e.group = null;
-    e.displayed = 'none';
-    e.displayedLodStep = 0;
-    if (hadSections) {
-      this.visibilityRevision++;
-      this.sectionVisibilityRevision++;
-    }
-    if (hadDisplay) this.invalidateDisplayedChunkKeys();
+    this.coordinateIndex.delete(entry.cx + ',' + entry.cz);
+    for (const section of entry.fullSections) this.fullSectionIndex.delete(section.key);
+    if (entry.fullSections.length) this.visibilityRevision++;
+    this.release(entry);
+    this.displayedMeshBytes -= entry.meshBytes;
+    this.invalidateDisplayedChunkKeys();
   }
 
   hasVisibleMesh(key: string): boolean {
-    const e = this.chunks.get(key);
-    if (!e || !e.group || !e.group.visible) return false;
-    if (e.displayed === 'lod') {
-      return e.group instanceof THREE.Mesh
-        ? e.group.visible
-        : e.group.children.some((child) => child instanceof THREE.Mesh && child.visible);
-    }
-    if (e.displayed !== 'full') return false;
-    return e.fullSections.some((section) => section.meshes.some((mesh) => mesh.visible));
+    const entry = this.chunks.get(key);
+    if (!entry) return false;
+    if (entry.displayed === 'lod') return entry.lod !== null && entry.lodVisible;
+    return entry.fullSections.some(
+      (s) => (s.visible && s.meshes.length > 0) || (s.specialVisible && s.specialMeshes.length > 0),
+    );
   }
 }

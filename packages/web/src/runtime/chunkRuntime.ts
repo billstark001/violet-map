@@ -8,6 +8,7 @@ import type { ViewerResourceBudget } from '../scheduling/resourceBudget';
 import { selectResidencyReleases, workerDataReleasable, WORKER_NEIGHBOR_HOLD_MS } from '../scheduling/chunkResidency';
 import { EMPTY_CHUNK_DISPLAY, type ChunkDisplayState } from '../view/terrain';
 import { ChunkIoBatch } from './chunkIo';
+import { buildRenderKey } from '../resources/renderKey';
 import type { ChunkDisplay } from './chunkDisplay';
 import { LoadingMetrics } from '../diagnostics/loadingMetrics';
 
@@ -20,7 +21,8 @@ import type { TopClipRange } from '../view/worldGeometry';
 import { resolveChunks, readChunks, fetchChunkSourceCoverage, type ResolvedChunk } from '../api';
 import { debugLog, isDebugLoggingEnabled } from '../logger';
 import { getCachedMesh, putCachedMesh, type MeshCacheKeyParts } from '../resources/meshCache';
-import type { ChunkSourceCoverage } from '../resources/chunkCoverage';
+import { hasChunkSource, type ChunkSourceCoverage } from '../resources/chunkCoverage';
+import { resourceClient } from '../resources/client';
 import { type TerrainMesh } from '../view/terrain';
 import { chunkKey, type WorkerInit, type WorkerRequest, type WorkerResponse } from '../worker/protocol';
 import { ChunkScheduler } from '../scheduling/chunkScheduler';
@@ -48,6 +50,11 @@ type MeshCacheBaseParts = Omit<MeshCacheKeyParts, 'step'>;
 interface CachePartsResult {
   parts: MeshCacheBaseParts;
   stable: boolean;
+  unknownMask: number;
+}
+
+function neighborBit(dx: number, dz: number) {
+  return 1 << (4 + 3 * dz + dx);
 }
 
 export interface ChunkEntryDiagnosticSnapshot {
@@ -118,9 +125,11 @@ type IoQueueKind = 'hash' | 'fetch';
 
 interface ChunkEntry extends ChunkSchedulerEntry, ChunkDisplayState {
   ioRequest?: symbol;
+  bypassMeshCache?: boolean;
   retryAttempts: number;
   lastError?: string;
-  readyContentDigest?: string;
+  announcedContentDigest?: string;
+  displayedUnknownMask?: number;
   decodingStartedAt: number | null;
   estimatedColumnBytes: number;
   workerReadyMask: number;
@@ -140,6 +149,7 @@ interface MeshJob {
   step: LodStep;
   state: { phase: 'cache' | 'waiting-input' | 'ready' } | { phase: 'worker'; workerIndex: number };
   cacheParts: MeshCacheBaseParts | null;
+  unknownMask?: number;
   dirtyToken: number;
   startedAt: number;
   dependencies: ChunkEntry[];
@@ -150,7 +160,6 @@ export interface ChunkRuntimeOptions {
   sourceScope: string;
   world: string;
   dimension: string;
-  renderKey: string;
   dimensionDef: DimensionDef;
   /** When true, chunk scheduling never requests LOD meshes; only full meshes are generated/displayed. */
   disableLod?: boolean;
@@ -173,6 +182,7 @@ export class ChunkRuntime {
   private meshJobs = new Map<number, MeshJob>();
   private meshFlushScheduled = false;
   private meshFlushing = false;
+  private preloadTimer?: ReturnType<typeof setInterval>;
   private healthTimer?: ReturnType<typeof setInterval>;
   private workerRestartTimer?: ReturnType<typeof setTimeout>;
   private workerRestarts = 0;
@@ -198,15 +208,17 @@ export class ChunkRuntime {
 
   constructor(
     private readonly terrain: ChunkDisplay,
-    private readonly initPayload: Omit<WorkerInit, 'type'>,
+    private readonly initPayload: WorkerInit,
     private opts: ChunkRuntimeOptions,
     private readonly budget: ViewerResourceBudget,
   ) {
     this.scheduler = new ChunkScheduler();
     void this.loadChunkSourceCoverage();
-    const workerCount = this.budget.meshWorkers;
-    for (let i = 0; i < workerCount; i++) {
-      this.createWorker(i);
+    try {
+      for (let i = 0; i < this.budget.meshWorkers; i++) this.createWorker(i);
+    } catch (error) {
+      this.dispose();
+      throw error;
     }
     this.healthTimer = setInterval(() => this.checkWorkerHealth(), 1000);
   }
@@ -226,7 +238,7 @@ export class ChunkRuntime {
       this.recoverWorkers(event.message || 'mesh worker failed');
     };
     worker.onmessageerror = () => this.recoverWorkers('mesh worker message could not be decoded');
-    worker.postMessage({ type: 'init', ...this.initPayload } satisfies WorkerInit);
+    worker.postMessage(this.initPayload);
   }
 
   private checkWorkerHealth() {
@@ -362,13 +374,7 @@ export class ChunkRuntime {
 
   private hasChunkSourceAt(cx: number, cz: number): boolean | null {
     const coverage = this.chunkCoverage;
-    if (!coverage) return null;
-    if (coverage.chunks.has(`${cx},${cz}`)) return true;
-    const regionKey = `${Math.floor(cx / 32)},${Math.floor(cz / 32)}`;
-    const mask = coverage.regions.get(regionKey);
-    if (!mask) return false;
-    const index = (cx & 31) + ((cz & 31) << 5);
-    return (mask[index >> 3] & (1 << (index & 7))) !== 0;
+    return coverage ? hasChunkSource(coverage, cx, cz) : null;
   }
 
   // #endregion
@@ -426,7 +432,7 @@ export class ChunkRuntime {
       capturedAt: new Date().toISOString(),
       world: `${this.opts.sourceScope}:${this.opts.world}`,
       dimension: this.opts.dimension,
-      renderKey: this.opts.renderKey,
+      renderKey: buildRenderKey(this.opts.renderRoot),
       topDownView: this.terrain.view.topDownView,
       topClipRange: { ...this.terrain.view.topClipRange },
       scheduling: this.scheduler.diagnosticSnapshot(now, this.chunks),
@@ -479,10 +485,52 @@ export class ChunkRuntime {
     }
   }
 
+  /** Drive the normal scheduler until the first frame takes over. A single
+   * tick is insufficient because incoming coverage can clear all demands. */
+  preload(view: ViewState, onFailure: (error: unknown) => void) {
+    this.endPreload();
+    this.terrain.setView(view);
+    this.preloadTimer = setInterval(() => {
+      try {
+        if (!this.stagingFull()) this.tick(view, performance.now());
+      } catch (error) {
+        this.endPreload();
+        onFailure(error);
+      }
+    }, UPDATE_INTERVAL_MS);
+    this.tick(view, performance.now());
+  }
+
+  rejectPreloadedColumn(cx: number, cz: number, error: unknown) {
+    const entry = this.chunks.get(this.key(cx, cz));
+    if (!entry || this.disposed) return;
+    this.removeDisplayedMesh(entry);
+    entry.bypassMeshCache = true;
+    entry.lastError = String(error);
+    this.markDirty(entry);
+  }
+
+  private endPreload() {
+    if (this.preloadTimer === undefined) return;
+    clearInterval(this.preloadTimer);
+    this.preloadTimer = undefined;
+  }
+
+  // Bound work while waiting for a slow device. Already dispatched jobs
+  // can finish. A regular view update resumes both queues.
+  private stagingFull() {
+    return this.preloadTimer !== undefined && this.terrain.meshBytes >= this.budget.workerBytes / 8;
+  }
+
   /** 每帧调用（内部节流）。 */
   update(view: ViewState, now: number, force = false) {
+    this.endPreload();
     this.terrain.setView(view);
     if (!force && now - this.lastUpdate < UPDATE_INTERVAL_MS) return;
+    this.tick(view, now);
+  }
+
+  private tick(view: ViewState, now: number) {
     this.lastUpdate = now;
 
     const entriesBefore = this.chunks.size;
@@ -574,7 +622,7 @@ export class ChunkRuntime {
   // #region Mesh task lifecycle
 
   private flushMeshQueue() {
-    if (this.disposed || !this.workers.length || this.meshFlushing) return;
+    if (this.disposed || !this.workers.length || this.meshFlushing || this.stagingFull()) return;
     this.meshFlushing = true;
     try {
       const now = performance.now();
@@ -733,6 +781,7 @@ export class ChunkRuntime {
           job.dependencies.push(n);
         }
       }
+    job.unknownMask = cache?.unknownMask;
     job.state = { phase: 'worker', workerIndex };
     job.startedAt = performance.now();
     this.activity.meshRequests++;
@@ -755,6 +804,7 @@ export class ChunkRuntime {
 
   private removeDisplayedMesh(entry: ChunkEntry) {
     this.terrain.remove(entry.key);
+    entry.displayedUnknownMask = 0;
     Object.assign(entry, EMPTY_CHUNK_DISPLAY);
   }
 
@@ -772,7 +822,7 @@ export class ChunkRuntime {
     return {
       world: `${this.opts.sourceScope}:${this.opts.world}`,
       dimension: this.opts.dimension,
-      renderKey: this.opts.renderKey,
+      renderKey: buildRenderKey(this.opts.renderRoot),
       cx: e.cx,
       cz: e.cz,
       contentKey: contentHash,
@@ -810,12 +860,19 @@ export class ChunkRuntime {
     if (e.dirty && e.state === 'stored') this.rescheduleStoredIfFresh(e);
   }
 
-  private markNeighborsDirty(e: ChunkEntry) {
+  private markNeighborsDirty(e: ChunkEntry, onlyUnknown = false) {
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dz) continue;
         const n = this.chunks.get(this.key(e.cx + dx, e.cz + dz));
-        if (n && (n.displayed !== 'none' || n.pendingFull || n.pendingLod)) this.markDirty(n);
+        if (!n || (n.displayed === 'none' && !n.pendingFull && !n.pendingLod)) continue;
+        if (onlyUnknown) {
+          // The missing input lies in the opposite direction from the neighbor.
+          const pending = n.pendingMeshVersion == null ? undefined : this.meshJobs.get(n.pendingMeshVersion);
+          const mask = (n.displayedUnknownMask ?? 0) | (pending?.unknownMask ?? 0);
+          if (!(mask & neighborBit(-dx, -dz))) continue;
+        }
+        this.markDirty(n);
       }
     }
   }
@@ -823,22 +880,23 @@ export class ChunkRuntime {
   private neighborhoodCacheParts(e: ChunkEntry): CachePartsResult | null {
     if (!e.contentDigest) return null;
     const parts: string[] = [];
-    let stable = true;
+    let unknownMask = 0;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const n = this.chunks.get(this.key(e.cx + dx, e.cz + dz));
-        if (!n) {
-          parts.push('unknown');
-          stable = false;
-        } else if (n.state === 'absent') parts.push('missing');
-        else if (n.contentDigest && n.state !== 'error') parts.push(`hash:${n.contentDigest}`);
+        if (n?.state === 'absent') parts.push('missing');
+        else if (n?.contentDigest && n.state !== 'error') parts.push(`hash:${n.contentDigest}`);
         else {
           parts.push('unknown');
-          stable = false;
+          unknownMask |= neighborBit(dx, dz);
         }
       }
     }
-    return { parts: { ...this.cacheParts(e), contentKey: JSON.stringify(parts) }, stable };
+    return {
+      parts: { ...this.cacheParts(e), contentKey: JSON.stringify(parts) },
+      stable: unknownMask === 0,
+      unknownMask,
+    };
   }
 
   private keepWorkerData(e: ChunkEntry, now: number) {
@@ -887,7 +945,8 @@ export class ChunkRuntime {
       return false;
     }
     const version = this.beginPendingMesh(e, kind, step, cache);
-    const lookup = cache.stable ? getCachedMesh({ ...cache.parts, step }) : Promise.resolve(undefined);
+    const lookup =
+      cache.stable && !e.bypassMeshCache ? getCachedMesh({ ...cache.parts, step }) : Promise.resolve(undefined);
     void lookup
       .then((hit) => {
         const job = this.meshJobs.get(version);
@@ -945,7 +1004,7 @@ export class ChunkRuntime {
   }
 
   private flushIoQueue(kind: IoQueueKind) {
-    if (this.disposed || !this.workers.length) return;
+    if (this.disposed || !this.workers.length || this.stagingFull()) return;
     while (true) {
       const now = performance.now();
       const work = this.scheduler.nextWork({
@@ -1077,16 +1136,32 @@ export class ChunkRuntime {
 
   async refreshResources() {
     const seq = ++this.refreshSeq;
+    // Presence from a previous publication must not suppress new demands.
+    // resolveChunks waits for the new view's shared coverage before any IO.
+    if (resourceClient.current(this.opts.world)?.mode === 'public') {
+      this.coverageSeq++;
+      this.chunkCoverage = null;
+      this.coverageError = null;
+    }
     const selected = new Map(
       [...this.chunks].map(([key, entry]) => [key, { entry, resolution: entry.resolution, request: entry.ioRequest }]),
     );
-    const rows = await resolveChunks(
-      this.opts.world,
-      this.opts.dimension,
-      [...selected.values()].map(({ entry }) => ({ cx: entry.cx, cz: entry.cz })),
-      this.requests.signal,
-    );
-    if (this.disposed || seq !== this.refreshSeq) return;
+    const obsolete = () => this.disposed || seq !== this.refreshSeq;
+    let rows: ResolvedChunk[];
+    try {
+      rows = await resolveChunks(
+        this.opts.world,
+        this.opts.dimension,
+        [...selected.values()].map(({ entry }) => ({ cx: entry.cx, cz: entry.cz })),
+        this.requests.signal,
+      );
+    } catch (error) {
+      // Replacing a canvas aborts its old terrain requests. A stale failure
+      // must not surface as an initialization error on the replacement.
+      if (obsolete()) return;
+      throw error;
+    }
+    if (obsolete()) return;
     for (const row of rows) {
       const key = this.key(row.cx, row.cz);
       const snapshot = selected.get(key);
@@ -1126,6 +1201,11 @@ export class ChunkRuntime {
     const newContentHash = payload.contentDigest ?? null;
     if (oldContentHash && newContentHash && oldContentHash !== newContentHash) {
       this.resetAfterSourceChange(e);
+    } else if (!oldContentHash && newContentHash) {
+      // A mesh cache hit can satisfy this neighbor without any chunkReady.
+      // Repair only geometry built while its digest was still unknown.
+      this.markNeighborsDirty(e, true);
+      e.announcedContentDigest = newContentHash;
     }
     e.contentDigest = payload.contentDigest ?? null;
     e.resolution = payload;
@@ -1341,8 +1421,8 @@ export class ChunkRuntime {
         if (e.workerReadyMask !== this.allWorkersMask()) break;
         e.state = 'stored';
         e.decodingStartedAt = null;
-        if (e.readyContentDigest !== msg.contentDigest) {
-          e.readyContentDigest = msg.contentDigest;
+        if (e.announcedContentDigest !== msg.contentDigest) {
+          e.announcedContentDigest = msg.contentDigest;
           this.markNeighborsDirty(e);
         }
         this.scheduler.notify({ type: 'chunkStored', entry: e, now: performance.now() });
@@ -1393,7 +1473,7 @@ export class ChunkRuntime {
           this.reportStats();
           return;
         }
-        this.applyMesh(e, { mode: 'full', sections: msg.sections }, msg.version, 1);
+        this.applyMesh(e, { mode: 'full', sections: msg.sections }, msg.version, 1, job.unknownMask);
         this.clearDirtyIfUnchanged(e, dirtyToken);
         this.reportStats();
         break;
@@ -1430,7 +1510,7 @@ export class ChunkRuntime {
           this.reportStats();
           return;
         }
-        this.applyMesh(e, { mode: 'lod', mesh: msg.mesh }, msg.version, step as LodStep);
+        this.applyMesh(e, { mode: 'lod', mesh: msg.mesh }, msg.version, step as LodStep, job.unknownMask);
         this.clearDirtyIfUnchanged(e, dirtyToken);
         this.reportStats();
         break;
@@ -1438,10 +1518,11 @@ export class ChunkRuntime {
     }
   }
 
-  private applyMesh(e: ChunkEntry, mesh: TerrainMesh, version: number, step: LodStep) {
+  private applyMesh(e: ChunkEntry, mesh: TerrainMesh, version: number, step: LodStep, unknownMask = 0) {
     this.activity.meshApplications++;
     this.activity.lastProgressAt = performance.now();
     Object.assign(e, this.terrain.replace(e, mesh, version, step));
+    e.displayedUnknownMask = unknownMask;
     this.scheduler.notify({ type: 'meshDisplayed', entry: e, kind: mesh.mode, step, version, now: performance.now() });
     if (mesh.mode === 'lod' && this.scheduler.demandFor(e.key)?.targetStep === 1) this.flushMeshQueue();
     debugLog('chunk-runtime', 'display-mesh', { key: e.key, mode: mesh.mode, step, meshBytes: e.meshBytes });
@@ -1515,6 +1596,7 @@ export class ChunkRuntime {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.endPreload();
     this.requests.abort();
     if (this.healthTimer) clearInterval(this.healthTimer);
     if (this.workerRestartTimer) clearTimeout(this.workerRestartTimer);

@@ -1,5 +1,6 @@
 import type { AtlasIndex, TextureAlphaMap } from './assets.js';
 import type { TopMapTileSetManifest } from './formats/topMap.js';
+import { RESOURCE_KINDS } from './resourceTypes.js';
 
 export const ALL_ROLES = ['guest', 'viewer', 'ci', 'admin', 'root'] as const;
 export const CREATABLE_ROLES = ['viewer', 'ci', 'admin'] as const;
@@ -100,6 +101,12 @@ export interface ChunkCoverage {
   chunks: { cx: number; cz: number }[];
 }
 
+export type PublishedCoverage = ChunkCoverage & {
+  objectBaseUrl: string;
+  objectSuffix: '' | '.bin';
+  indexes: { x: number; z: number; resource: import('./resourceTypes.js').ResourceRef }[];
+};
+
 export interface ServiceCapabilities {
   protocolVersion: 2;
   resourcesProtocol: 1;
@@ -197,19 +204,7 @@ export function parseServiceCapabilities(value: unknown): ServiceCapabilities {
     !['server', 'public'].includes(capabilities.delivery.mode) ||
     !Array.isArray(capabilities.delivery.families) ||
     new Set(capabilities.delivery.families).size !== capabilities.delivery.families.length ||
-    capabilities.delivery.families.some(
-      (kind) =>
-        ![
-          'chunk',
-          'texture',
-          'atlas-image',
-          'atlas-manifest',
-          'asset-bundle',
-          'game-data',
-          'top-map-tile',
-          'overlay-media',
-        ].includes(kind),
-    ) ||
+    capabilities.delivery.families.some((kind) => !RESOURCE_KINDS.includes(kind)) ||
     !['none', 'static', 'users'].includes(capabilities.authMode) ||
     ['adminApi', 'users', 'worldReads', 'worldWrites', 'dataWrites', 'diagnostics'].some(
       (key) => typeof (value as Record<string, unknown>)[key] !== 'boolean',

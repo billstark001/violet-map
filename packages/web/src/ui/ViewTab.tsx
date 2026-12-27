@@ -132,6 +132,12 @@ export function ViewTab() {
         step={0.5}
         onChange={(fastMoveMultiplier) => settings.update({ fastMoveMultiplier })}
       />
+      <ToggleField
+        id="always-fast-toggle"
+        label={t('alwaysFast')}
+        checked={value.alwaysFast}
+        onChange={(alwaysFast) => settings.update({ alwaysFast })}
+      />
       <p className={controls.text}>{t('movementKeys')}</p>
       <KeyboardLockControl />
       <ToggleField

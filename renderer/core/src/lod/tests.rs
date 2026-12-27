@@ -1,0 +1,139 @@
+use super::*;
+use crate::{
+    sample::world,
+    scene::Fluid,
+    top_map::{Approach, sample},
+};
+use serde_json::json;
+
+fn palette() -> Palette {
+    Palette::new(&json!({
+        "atlasIndex": {"test:brick":{}, "test:glass":{}},
+        "avgColors": {"test:brick":[0.8,0.72,0.59], "test:glass":[0.17,0.51,0.66]}
+    }))
+}
+
+fn digest<T: Copy + Into<u32>>(values: &[T]) -> u32 {
+    values
+        .iter()
+        .fold(0x811c9dc5, |h, &v| (h ^ v.into()).wrapping_mul(0x01000193))
+}
+
+#[test]
+fn tower_matches_browser_lod() {
+    let scene = world();
+    let mut colors = palette();
+    // Numeric FNV-1a checksums of positions, colors, lights and indices from
+    // meshLodChunk on the same two-color tower. Includes a ragged step grid.
+    for (cx, cz, step, sky, expected) in [
+        (
+            0,
+            0,
+            1,
+            true,
+            [1717901833, 510866725, 3369723765, 1039115687],
+        ),
+        (
+            1,
+            3,
+            2,
+            true,
+            [2934923777, 1897973189, 396464069, 3769358661],
+        ),
+        (
+            2,
+            2,
+            3,
+            true,
+            [2918818121, 599079621, 2665879173, 2706906645],
+        ),
+        (0, 1, 4, true, [11833963, 2357353221, 1847943557, 122063317]),
+        (
+            3,
+            0,
+            8,
+            false,
+            [1436913685, 2233735829, 586390661, 1001351357],
+        ),
+        (
+            1,
+            2,
+            16,
+            false,
+            [2822569637, 1544350721, 887656581, 1694160701],
+        ),
+    ] {
+        let m = mesh(&scene, cx, cz, step, sky, &mut colors).unwrap();
+        assert_eq!(
+            [
+                digest(&m.positions),
+                digest(&m.colors),
+                digest(&m.lights),
+                digest(&m.indices)
+            ],
+            expected,
+            "column {cx},{cz}, step {step}"
+        );
+    }
+}
+
+#[test]
+fn partial_heights_neighbor_clipping_and_negative_y() {
+    let mut scene = world();
+    scene.origin = [-16, -16, -16];
+    for cell in &mut scene.cells {
+        cell.state = 0;
+    }
+    scene.states[1].name = "test:brick_slab".into();
+    scene.states[1].properties = json!({"type":"top"});
+    scene.states[2].fluid = Fluid::parse(
+        &json!({"texture":"test:glass", "tint":"none"}),
+        &std::collections::HashMap::from([("test:glass".into(), 1)]),
+    );
+    scene.states[2].properties = json!({"level":"2"});
+    let mut colors = palette();
+    assert!(mesh(&scene, -1, -1, 1, true, &mut colors).is_none());
+    scene.set(&[[-1, -3, -1, 2], [0, -3, -1, 1]]).unwrap();
+    let m = mesh(&scene, -1, -1, 1, true, &mut colors).unwrap();
+    assert_eq!(m.min, [15., -3., 15.]);
+    assert_eq!(m.max, [16., -3. + 6. / 9., 16.]);
+    // The top slab across the chunk boundary covers the upper side of water.
+    assert_eq!(m.indices.len(), 36);
+    let last = &m.positions[m.positions.len() - 12..];
+    let y = |v: f64| ((v + 2048.) / 4096. * 65535.).round() as u16;
+    assert_eq!([last[1], last[7]], [y(-2.5), y(-3.)]);
+}
+
+#[test]
+fn top_and_bottom_keep_nearest_surface_and_light() {
+    let mut scene = world();
+    for cell in &mut scene.cells {
+        cell.state = 0;
+    }
+    scene
+        .set(&[[1, 2, 1, 1], [1, 3, 1, 2], [1, 4, 1, 2], [2, 0, 1, 2]])
+        .unwrap();
+    let i = scene.index([1, 5, 1]).unwrap();
+    scene.cells[i].light = 0x95;
+    let i = scene.index([1, 1, 1]).unwrap();
+    scene.cells[i].light = 0x17;
+    let mut colors = palette();
+    colors.prepare(&scene);
+    let top = sample(&scene, &colors, 1, 1, Approach::Top).unwrap();
+    assert_eq!((top.y, top.state, top.sky, top.block), (4, 2, 9, 5));
+    let bottom = sample(&scene, &colors, 1, 1, Approach::Bottom).unwrap();
+    assert_eq!(
+        (bottom.y, bottom.state, bottom.sky, bottom.block),
+        (2, 1, 1, 7)
+    );
+    assert_eq!(bottom.color, [0.8, 0.72, 0.59]);
+    let glass = sample(&scene, &colors, 2, 1, Approach::Bottom).unwrap();
+    assert_eq!([glass.sky, glass.block], [0, 0]);
+    assert_eq!(glass.color, [0.17, 0.51, 0.66]);
+    for i in 0..3 {
+        let expected =
+            bottom.color[i] * 0.58_f64.powi(2) + glass.color[i] * (1. - 0.58_f64.powi(2));
+        assert!((top.color[i] - expected).abs() < 1e-12);
+    }
+    assert!(sample(&scene, &colors, 3, 1, Approach::Top).is_none());
+}

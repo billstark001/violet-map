@@ -9,18 +9,20 @@ import { execute, stopProcess } from '../helpers/process.mjs';
 import { canonicalPath, isWithinDirectory } from '../helpers/filesystem.mjs';
 
 test('filesystem containment handles drive roots, sibling names and directory aliases without creating paths', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-paths-'));
+  // The runner's temp directory may itself be a symlink or a Windows short path.
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'violet-paths-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const source = path.join(root, 'source'),
     alias = path.join(root, 'alias');
   await fs.mkdir(source);
   await fs.symlink(source, alias, process.platform === 'win32' ? 'junction' : 'dir');
-  const target = path.join(alias, 'missing', 'snapshot');
-  assert.equal(isWithinDirectory(source, await canonicalPath(target)), true);
+  const target = await canonicalPath(path.join(alias, 'missing', 'snapshot'));
+  assert.equal(target, path.join(source, 'missing', 'snapshot'));
+  assert.equal(isWithinDirectory(source, target), true);
   assert.equal(isWithinDirectory(source, path.join(root, 'source-sibling')), false);
   assert.equal(isWithinDirectory(path.parse(root).root, root), true);
-  const missing = path.join(process.cwd(), 'missing-platform-fixture', 'nested');
-  assert.equal(await canonicalPath(path.relative(process.cwd(), missing)), missing);
+  const missing = path.join('missing-platform-fixture', 'nested');
+  assert.equal(await canonicalPath(missing), path.join(await fs.realpath(process.cwd()), missing));
   await assert.rejects(fs.stat(path.join(source, 'missing')), { code: 'ENOENT' });
 });
 

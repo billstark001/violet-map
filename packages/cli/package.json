@@ -1,6 +1,6 @@
 {
   "name": "@violet-map/cli",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "bin": {
     "violet-map": "./dist/cli.js"
   },
@@ -29,24 +29,24 @@
     "@types/node": "^26.1.0",
     "@types/pngjs": "^6.0.5",
     "@types/yauzl": "^3.4.0",
-    "@violet-map/render": "workspace:*",
     "@violet-map/resources": "workspace:*",
     "@violet-map/server": "workspace:*",
     "@violet-map/storage": "workspace:*",
+    "@violet-renderer/wasm": "workspace:*",
     "tsx": "^4.23.0",
     "typescript": "^6.0.3"
   },
   "peerDependencies": {
-    "@violet-map/render": "workspace:^",
     "@violet-map/resources": "workspace:^",
     "@violet-map/server": "workspace:^",
-    "@violet-map/storage": "workspace:^"
+    "@violet-map/storage": "workspace:^",
+    "@violet-renderer/wasm": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@violet-map/server": {
       "optional": true
     },
-    "@violet-map/render": {
+    "@violet-renderer/wasm": {
       "optional": true
     },
     "@violet-map/storage": {

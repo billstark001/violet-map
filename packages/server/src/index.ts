@@ -57,6 +57,11 @@ try {
         c.req.path === '/admin/'
       )
         c.header('cache-control', 'no-store');
+      else if (/^\/(?:admin\/)?assets\/[^/]+-[\w-]{8,}\.(?:js|css|wasm)$/.test(c.req.path)) {
+        await next();
+        if (c.res.ok) c.header('cache-control', 'public, max-age=31536000, immutable');
+        return;
+      }
       await next();
     });
     application.get('*', serveStatic({ root: config.server.staticDir }));

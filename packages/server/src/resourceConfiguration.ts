@@ -48,8 +48,16 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
   );
   const work = obj(root.work, ['memoryBytes', 'handoffBytes', 'handoffMs', 'maxTasks', 'workspace'], 'work');
   const source = obj(root.source, ['consistency', 'revalidateMs', 'scope'], 'source');
-  const delivery = obj(root.delivery, ['mode', 'targetMount', 'publicBaseUrl', 'httpPublisher'], 'delivery');
-  const publication = obj(root.publication, ['storeMount', 'debounceMs', 'maxDelayMs', 'retainedMs'], 'publication');
+  const delivery = obj(
+    root.delivery,
+    ['mode', 'targetMount', 'publicBaseUrl', 'httpPublisher', 'objectSuffix'],
+    'delivery',
+  );
+  const publication = obj(
+    root.publication,
+    ['storeMount', 'debounceMs', 'maxDelayMs', 'retainedMs', 'warmup'],
+    'publication',
+  );
   const mount = (group: Record<string, unknown>, field: string, stem: string): StorageMount | null => {
     const raw = group[field];
     const m = raw === null || raw === undefined ? {} : obj(raw, ['backend', 'prefix'], field);
@@ -115,12 +123,15 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
       ? text(typeof tokenEnv === 'string' ? env[tokenEnv] : null, 'HTTP publisher token environment variable')
       : null;
   const httpPublisher = httpUrl === null ? null : { url: httpUrl as string, token: httpToken };
+  const objectSuffix = read(delivery, 'objectSuffix', 'RESOURCES_DELIVERY_OBJECT_SUFFIX', '');
+  if (objectSuffix !== '' && objectSuffix !== '.bin') throw new Error('delivery.objectSuffix must be empty or .bin');
+  if (objectSuffix && httpPublisher && roles.includes('publish'))
+    throw new Error('HTTP CAS publishers require extensionless public objects');
   const storeMount = mount(publication, 'storeMount', 'RESOURCES_PUBLICATION_STORE_MOUNT');
-  if (
-    (mode === 'public' || roles.includes('publish')) &&
-    ((!targetMount && !httpPublisher) || !storeMount || !publicBaseUrl)
-  )
-    throw new Error('public/publish resources require targetMount, storeMount and publicBaseUrl');
+  if ((mode === 'public' || roles.includes('publish')) && (!storeMount || !publicBaseUrl))
+    throw new Error('public/publish resources require storeMount and publicBaseUrl');
+  if (roles.includes('publish') && !targetMount && !httpPublisher)
+    throw new Error('publishing requires targetMount or httpPublisher');
   const index = obj(cache.index, ['driver', 'path'], 'index');
   const driver = read(index, 'driver', 'RESOURCES_CACHE_INDEX_DRIVER', 'memory');
   const indexPath = read(index, 'path', 'RESOURCES_CACHE_INDEX_PATH', null);
@@ -139,7 +150,12 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
         'memoryBytes',
       ),
       metadataBytes: integer(
-        read(cache, 'metadataBytes', 'RESOURCES_CACHE_METADATA_BYTES', 8 * 1024 ** 2),
+        read(
+          cache,
+          'metadataBytes',
+          'RESOURCES_CACHE_METADATA_BYTES',
+          (mode === 'public' || roles.includes('publish') ? 64 : 8) * 1024 ** 2,
+        ),
         8192,
         'metadataBytes',
       ),
@@ -181,11 +197,15 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
     delivery: {
       mode: mode as 'server' | 'public',
       targetMount,
+      objectSuffix: objectSuffix as '' | '.bin',
       httpPublisher,
       publicBaseUrl: publicBaseUrl as string | null,
     },
     publication: {
       storeMount,
+      warmup: text(read(publication, 'warmup', 'RESOURCES_PUBLICATION_WARMUP', 'manual'), 'publication warmup') as
+        | 'manual'
+        | 'startup',
       debounceMs: integer(read(publication, 'debounceMs', 'RESOURCES_PUBLICATION_DEBOUNCE_MS', 100), 0, 'debounceMs'),
       maxDelayMs: integer(read(publication, 'maxDelayMs', 'RESOURCES_PUBLICATION_MAX_DELAY_MS', 1000), 1, 'maxDelayMs'),
       retainedMs: integer(
@@ -195,6 +215,13 @@ export function resourceConfiguration(settings: ReturnType<typeof configurationS
       ),
     },
   };
+  if (!['manual', 'startup'].includes(result.publication.warmup))
+    throw new Error('publication warmup must be manual or startup');
+  if (
+    result.publication.warmup === 'startup' &&
+    (result.delivery.mode !== 'public' || !result.roles.includes('publish') || result.source.consistency !== 'snapshot')
+  )
+    throw new Error('startup publication warmup requires public delivery, publish role and snapshot source');
   if (result.source.revalidateMs > 5000) throw new Error('bounded source revalidation cannot exceed 5000 ms');
   if (result.cache.sharedBytes > 0 && !result.cache.sharedMount)
     throw new Error('sharedBytes > 0 requires sharedMount');

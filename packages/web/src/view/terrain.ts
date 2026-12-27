@@ -1,17 +1,10 @@
-import type { RenderLayer } from '@violet-map/core/assets';
-import type { MeshBuffers } from '@violet-map/render';
+import type { MeshBuffers, SectionMesh } from '@violet-renderer/data/mesh';
 
 export const LOD_STEPS = [1, 2, 4, 8] as const;
 
 export type LodStep = (typeof LOD_STEPS)[number];
 
 export type MeshTaskKind = 'full' | 'lod';
-
-export interface SectionMesh {
-  sy: number;
-  layers: Partial<Record<RenderLayer, MeshBuffers>>;
-  visibility: number;
-}
 
 export type TerrainMesh = { mode: 'full'; sections: SectionMesh[] } | { mode: 'lod'; mesh: MeshBuffers | null };
 

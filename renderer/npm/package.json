@@ -1,0 +1,39 @@
+{
+  "name": "@violet-renderer/wasm",
+  "version": "0.1.0",
+  "files": [
+    "dist",
+    "generated"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./analysis": {
+      "types": "./dist/analysis.d.ts",
+      "default": "./dist/analysis.js"
+    },
+    "./display": {
+      "types": "./dist/display.d.ts",
+      "default": "./dist/display.js"
+    }
+  },
+  "scripts": {
+    "build:wasm": "cargo build --locked --profile wasm -p violet-wasm --target wasm32-unknown-unknown && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir generated --out-name violet ../target/wasm32-unknown-unknown/wasm/violet_wasm.wasm && cargo build --locked --profile wasm -p violet-viewer --features map --target wasm32-unknown-unknown && wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir generated --out-name display ../target/wasm32-unknown-unknown/wasm/violet_viewer.wasm",
+    "build": "pnpm run build:wasm && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@violet-renderer/data": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.0",
+    "typescript": "^6.0.3"
+  }
+}

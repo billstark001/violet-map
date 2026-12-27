@@ -2,16 +2,22 @@ import { createServer } from 'node:http';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? process.argv[2] ?? 3305);
 const base = process.env.STATIC_BASE_PATH ?? '/';
+
 if (!base.startsWith('/') || !base.endsWith('/') || base.includes('..'))
   throw new Error('STATIC_BASE_PATH must start and end with /');
+
 const apiBaseUrl = process.env.API_BASE_URL ?? process.argv[3];
+
 if (apiBaseUrl !== undefined) await writeFile(path.join(root, 'runtime-config.json'), JSON.stringify({ apiBaseUrl }));
+
 const mime = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.json': 'application/json',
   '.css': 'text/css',
   '.png': 'image/png',
@@ -55,8 +61,11 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 });
+
 server.listen(port, '0.0.0.0', () => console.log(`Static Violet Map on :${server.address().port}${base}`));
+
 let closing = false;
+
 function shutdown() {
   if (closing) return;
   closing = true;
@@ -65,7 +74,9 @@ function shutdown() {
   });
   server.closeIdleConnections();
 }
+
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown);
+
 if (process.send)
   process.on('message', (message) => {
     if (message?.type === 'violet-map:shutdown') shutdown();

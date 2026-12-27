@@ -20,6 +20,53 @@ function browserKeyboard(): BrowserKeyboard | undefined {
   return (navigator as Navigator & { keyboard?: BrowserKeyboard }).keyboard;
 }
 
+/** A browser may consume W before the page sees the chord. Request its
+ * standard leave confirmation only while a navigation modifier is held. */
+export function guardNavigationClose(canvas: HTMLElement, doc: Document = document, host: Window = window) {
+  let armed = false;
+  const clear = () => {
+    armed = false;
+    host.removeEventListener('beforeunload', confirm);
+  };
+  const confirm = (event: BeforeUnloadEvent) => {
+    if (!armed) return;
+    armed = false;
+    event.preventDefault();
+    event.returnValue = true;
+    // Chromium can suppress the prompt when the last listener disappears
+    // during dispatch, including via { once: true } or a microtask. Consume
+    // this chord now, then detach next task unless a new chord has started.
+    setTimeout(() => {
+      if (!armed) clear();
+    }, 0);
+  };
+  const key = (event: KeyboardEvent) => {
+    if (
+      (!event.ctrlKey && !event.metaKey) ||
+      event.isComposing ||
+      (event.target !== canvas && event.target !== doc.body)
+    ) {
+      clear();
+      return;
+    }
+    if (event.type === 'keydown' && ['Control', 'Meta', 'w', 'W'].includes(event.key)) {
+      armed = true;
+      host.addEventListener('beforeunload', confirm);
+    }
+  };
+  const controller = new AbortController();
+  const { signal } = controller;
+  doc.addEventListener('keydown', key, { capture: true, signal });
+  doc.addEventListener('keyup', key, { capture: true, signal });
+  doc.addEventListener('focusin', clear, { signal });
+  doc.addEventListener('visibilitychange', clear, { signal });
+  host.addEventListener('blur', clear, { signal });
+  return () => {
+    clear();
+    controller.abort();
+  };
+}
+
 /** One explicit, user-initiated fullscreen/keyboard lifetime. Never locks Escape. */
 export class NavigationKeyboardLock {
   private session: Session | null = null;

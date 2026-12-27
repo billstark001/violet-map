@@ -1,4 +1,4 @@
-# Unified resources (0.4)
+# Unified resources
 
 The API, viewer, admin and CLI switch together to capabilities protocol 2 and overlay manifest 2. A resource has one URL and a SHA-256, exact byte length, MIME type and format. `server` and `public` are explicit modes. Errors never select another URL. Old media delivery settings, runtime capability inference and the temporary atlas image route have been removed.
 
@@ -38,13 +38,33 @@ Online chunk reads load the header and selected sector spans, validate revisions
 
 Asset/game-data observation is independent from per-world observation. A request validates only its selected worlds; background checks cover worlds used within the handoff interval (at least 30 seconds). Idle fingerprints remain bounded by the metadata budget and are validated on reactivation. Evicting an idle fingerprint expires prior views before accepting a new baseline. Ordinary reads never enumerate unrelated world contents; a detected source change still clears shared source caches.
 
-Mesh render keys use the same strict `canonicalJson` contract as resource keys, with a new mesh cache schema. Browser textures and overlay images share one abortable image loader; rasterization and GPU disposal remain specific to each consumer.
+Browser textures and overlay images share one abortable image loader. Each consumer controls rasterization and GPU disposal.
 
-Offline meshes and browser workers share `blockStateKey` and `blockTint`. Block-state keys escape property delimiters; mesh baking passes the actual biome and block state to tinting. The colors4 top-map generator identity and mesh cache schema invalidate outputs from the previous tint policy; rebake old top maps with the matching CLI.
+Offline meshes and browser workers share `blockStateKey` and `blockTint`. Block-state keys escape property delimiters. Mesh baking passes the actual biome and block state to tinting. Rebake old top maps with the matching CLI when the generator identity changes.
 
 Atlas output is an immutable PNG plus `atlas-manifest-v1`; the manifest contains the PNG ArtifactRef and UV/animation/color metadata, without a URL. The retained explicit atlas POST uses the same generator and repository. Missing optional textures are explicit missing results; malformed PNG/JSON, I/O and integrity errors are errors.
 
-Top-map payloads remain v6. New manifests carry a complete environment dependency digest and per-region action/output references. Terrain (including overrides), pack models/textures/animation metadata/colormaps, biome and block data, lighting and sampling parameters participate. Old MCA SHA-1 records do not prove validity. Use the matching 0.4 CLI to rebake; the server reports `TOPMAP_REBAKE_REQUIRED` for absent/stale dependency records. Bake with the same selected packs, block data, biome data and Minecraft data version as the server.
+Top-map payloads remain v6. New manifests carry a complete environment dependency digest and per-region action/output references. Terrain (including overrides), pack models/textures/animation metadata/colormaps, biome and block data, lighting and sampling parameters participate. Old MCA SHA-1 records do not prove validity. Use the matching CLI to rebake; the server reports `TOPMAP_REBAKE_REQUIRED` for absent/stale dependency records. Bake with the same selected packs, block data, biome data and Minecraft data version as the server.
+
+## Browser persistence and public region indexes
+
+Both delivery modes use the same IndexedDB cache for verified response bodies. The viewer enables it by default. Settings exposes usage, a clear action and an independent switch (`resourceCacheEnabled`). Disabling it stops reads and writes while leaving existing entries available for a later visit. The mesh toggle controls a separate store. The raw store retains up to 256 MiB or 16,384 entries per browser origin. Browser quotas, eviction, slow reads and bounded write queues can all cause misses.
+
+The viewer first obtains a valid reference for the current view. It can then reuse identical bytes across world names, view IDs, URL changes and server restarts. A disk hit must match the referenced length and SHA-256. A miss uses the current URL. This still requires the API for freshness, coverage and non-chunk selectors.
+
+New publications include a `region-msgpack-v1` object per covered region. The private control page retains action keys. The immutable public page contains the world, dimension, region coordinates and rows ordered by slot. Each row stores the slot, byte length, representation key, artifact digest, content digest, terrain digest and optional entity digest. All keys and hashes occupy 32 bytes each. Publication verifies the public object and checks it against the control page before committing. Garbage collection retains both with the publication.
+
+`GET /api/worlds/:world/:dim/chunk-coverage?viewId=...` returns the published directory with `indexes`, `objectBaseUrl` and `objectSuffix`. The viewer loads only regions it visits, verifies membership against the union of MCA masks and overrides, and can resolve chunks locally without a batch POST. Unchanged pages survive a new publication. Corrupt or missing advertised pages fail explicitly. Existing publications without an index directory keep batch resolution until republished. Dynamic `server` views also retain batch resolution to validate the current source and acquire time-limited body access.
+
+## Incremental public snapshots
+
+[World publication](world-storage.md#publish-all-generated-terrain) writes a complete manifest even when only one chunk changes. The private store holds the authoritative head, per-region source digests, action keys, retained versions and writer state. It can be a shared private S3-compatible bucket. A publisher compares and replaces the current head only after the new resources are readable. A source-free reader reads that head for new views, independent of the lifetime of the Railway container.
+
+The CLI checks the current head against a local manifest hint. Reuse requires the same verified target identity and packing profile. Matching filtered region digests reuse prior pages. In a changed region, matching content digests retain their previous chunk slices. New slices are independent gzip members in immutable packs up to 8 MiB. A packed index row replaces the object key with the pack key and appends the byte offset and compressed length after the nullable entity digest. The logical artifact remains the uncompressed MessagePack chunk.
+
+Serve packs as `application/octet-stream` with single HTTP byte ranges. The CDN must return `206` for a valid range. Allow `GET`, `HEAD` and the `Range` request header for the actual viewer origins. Expose `Content-Range` and `Content-Length`. Do not transparently recompress or rewrite the objects. The viewer bounds the compressed and decompressed sizes and verifies the original chunk digest before caching it.
+
+Only additions incur public object checks during incremental publication. This relies on immutable objects and exclusive, coordinated GC. Keep bucket lifecycle expiry disabled for live objects. Use `resources verify` for a complete audit, including inherited objects. GC retains a whole pack as long as any retained slice needs it. A complete audit and GC still visit the full graph.
 
 ## Protocol and operations
 
@@ -79,7 +99,7 @@ Content commits keep their own revision. Co-located publishers mark publication 
 
 ## Backends and public HTTP
 
-See [role examples](../examples/resources). Object targets use the same local/S3 adapter regardless of AWS, MinIO or R2. Configure a public base URL explicitly; bucket names never imply a domain. Public GET/HEAD must be anonymous, return the exact MIME and bytes, permit the viewer's Origin, and carry `public, max-age=31536000, immutable`. Heads use no-cache/bypass. Do not cache 404 responses for long periods. Configure caching for extensionless MessagePack objects explicitly. After changing a CDN CORS policy, invalidate cached responses as required by that provider.
+See [role examples](../examples/resources). Object targets use the same local/S3 adapter across AWS, MinIO and R2. Configure a public base URL explicitly. Public GET/HEAD must be anonymous, return the exact MIME and bytes, permit the viewer's Origin, and carry `public, max-age=31536000, immutable`. Heads use no-cache/bypass. Avoid long-lived negative caching. For R2 use `resources.delivery.objectSuffix: .bin` on both publisher and reader or configure an explicit CDN rule for extensionless objects. Use a fresh prefix when switching layouts. After changing a CDN CORS policy, invalidate cached responses as required by that provider.
 
 Local public CAS creates `.violet-http` metadata sidecars before making bodies visible. A static host must apply those sidecars' MIME/cache metadata; merely serving extensionless files as octet-stream fails publication verification. Keep that private metadata directory inaccessible from HTTP. Do not expose the original blobs mount.
 
@@ -99,5 +119,35 @@ Stop all writers before content snapshots. Back up world identities, business he
 Run `test:resources`, `test:resources:browser`, `test:resources:roles` and `bench:resources`, in addition to workspace production/frontend/release checks. The fixed benchmark fixture and 1.10 low-benefit P95/CPU thresholds live in `scripts/bench/resources-fixture.json`; reports distinguish generation, byte hits, capacity and RSS. Real provider runs and skipped tests must be reported separately. No script in this change deploys automatically.
 
 Controlled source synchronization does not trigger an intermediate publication. Source mutations mark `requiresSourceSnapshot`; complete the synchronization, freeze the source, then explicitly prepare/publish. This marker survives publisher restart and prevents an unrelated content debounce from publishing a partially synchronized source. Content revisions remain committed even while their publication is pending.
+
+## Online preparation and public links
+
+A server with public delivery and the `publish` role can prepare the complete frozen source online, upload missing derived objects to its configured S3/HTTP target, verify their anonymous HTTP representation, then conditionally commit the publication head. The ordinary public head and resolve APIs continue to read committed publications. A missing public selector does not trigger source generation.
+
+With the existing admin API and `ci` authorization enabled, send:
+
+```http
+POST /api/admin/resources/readiness
+Authorization: Bearer <existing CI credential>
+Content-Type: application/json
+
+{"expectedHead":null,"world":"world","selectors":[{"kind":"chunk","world":"world","dimension":"minecraft:overworld","cx":0,"cz":0}]}
+```
+
+Use `null` only for the first publication; otherwise supply the current publication ID. The response is `202` with `{id,state:"pending",startedAt}` and a `Location` header. Poll `GET /api/admin/resources/readiness/:id` with the same authorization. Only `state:"ready"` includes `result:{head,resources}`. Resources use the existing single public URL contract, including the atlas manifest/image pair; the browser downloads bodies anonymously from S3/CDN with the existing integrity downloader. Requested selectors, at most 128, choose the returned references, not the scope of the uploaded closure. Omitted selectors return the ready public head alone. A genuine missing chunk/texture retains the ordinary `missing:true` result.
+
+The server owns one online task, independent of the initiating connection. Identical pending requests join that task; another intent while it runs receives retryable `RESOURCE_BUSY`. It retains one bounded result, whose status expires after 24 hours; starting another replaces the previous terminal task and revalidates the frozen source, even with identical parameters. A completed task cannot suppress publication of later source changes while the head is unchanged. IDs/status are process-local and disappear on restart. Committed heads and existing prepared-publication recovery remain durable. After a lost status or restart, inspect the authoritative head before retrying with its expected parent. Failed tasks contain a resource error and no partial links; the head remains the visibility authority, including if result projection fails after a successful commit. Repeating a stable publication still performs no object/control writes.
+
+`resources.publication.warmup: startup` (ENV `RESOURCES_PUBLICATION_WARMUP=startup`) opts into online preparation when no head or pending state exists. The default is `manual`. Startup warmup requires public delivery, `publish` and `snapshot`; service startup does not wait for the upload. Existing pending reconciliation and `requiresSourceSnapshot` rules still apply. Pure public readers never initialize an uploader or writable source.
+
+## Bounded read paths
+
+Immutable publication documents and selector/region indexes share a bounded metadata cache. Head/retention checks remain authoritative. Top-map terrain/environment dependency digests are memoized only against reliable unchanged revisions; weak terrain revisions bypass retention, and a changed revision during validation fails explicitly. Portable content digests and output formats are unchanged. Top-map preparation reads two terrain columns per batch and retains no decoded terrain between operations. Render-root preparation reuses its admitted bundle/block artifacts for atlas preparation without adding a persistent parsed-data cache.
+
+Resolve cancellation belongs to each caller; shared work ends when its last owner leaves, while uninterruptible backend reads remain charged until settlement. A 25-second resolve deadline is shorter than the browser transport deadline. Handoff availability is renewed after the complete batch is ready; an intermediate expired pin produces an explicit retry instead of dead references. Server body membership has a bounded index owned by the same member lifetime. Game-data inputs are limited to 8 MiB before body reads and checked again after bounded reading. Browser world owners release old heads on navigation/disposal, so polling and the active-head limit do not accumulate navigation history.
+
+Coalesced results acquire an independent lease for each caller before that caller can release it. Batch membership stays owned until the whole batch settles. Dependency revision probes admit at most 16 concurrent operations before source IO. Automatic reconciliation waits for foreground builds and rechecks durable source-snapshot requirements after snapshot admission; failure markers share the same write barrier. Cancellation/source checks remain effective until the conditional head write begins, after which the storage outcome determines visibility.
+
+Resolve observation and view lookup also use bounded shared coordination. A canceled caller detaches promptly during control-store IO while surviving callers keep their read; retiring work remains charged until settlement and is drained during shutdown.
 
 For a source-free reader, `compose.resources-reader.yaml` demonstrates a read-only root and only a read-only configuration bind. Select a private environment file containing reader credentials; no local cache/workspace/user database is required. The application must have explicit read access to committed control/objects. Do not use writer credentials for this reader.

@@ -1,27 +1,20 @@
 deployment:
   profile: public
-features:
-  users: false
-  worldReads: false
 storage:
   backends:
-    resources:
+    control:
       driver: s3
-      bucket: violet-resources
+      bucket: violet-private
       region: us-east-1
-      accessKeyIdEnv: RESOURCE_READER_ACCESS_KEY
-      secretAccessKeyEnv: RESOURCE_READER_SECRET_KEY
+      accessKeyIdEnv: CONTROL_READER_ACCESS_KEY
+      secretAccessKeyEnv: CONTROL_READER_SECRET_KEY
 resources:
   roles: [serve]
   cache:
-    memoryBytes: 0
-    local: null
-    index: { driver: memory }
-  work:
-    workspace: null
+    metadataBytes: 134217728
   delivery:
     mode: public
-    targetMount: { backend: resources, prefix: public }
-    publicBaseUrl: https://resources.example/public/
+    publicBaseUrl: https://resources.example.com/maps/
+    objectSuffix: .bin
   publication:
-    storeMount: { backend: resources, prefix: control }
+    storeMount: { backend: control, prefix: production }

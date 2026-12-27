@@ -19,17 +19,6 @@ function includesPackage(id: string, packageName: string): boolean {
 
 const vendorGroups: CodeSplittingGroup[] = [
   {
-    name: 'overlay-gltf',
-    includeDependenciesRecursively: false,
-    test: (id) =>
-      includesPackage(id, 'three') &&
-      /\/examples\/jsm\/(loaders\/GLTFLoader|utils\/(?:BufferGeometryUtils|SkeletonUtils))\.js$/.test(
-        normalizedModuleId(id),
-      ),
-    priority: 50,
-  },
-  { name: 'vendor-three', test: (id) => includesPackage(id, 'three'), priority: 40 },
-  {
     name: 'vendor-ui',
     test: (id) =>
       ['preact', 'i18next'].some((pkg) => includesPackage(id, pkg)) ||

@@ -102,7 +102,10 @@ export function createAssetPack(config: AssetPackOptions) {
   const textureInflight = new Map<string, Promise<{ bytes: Uint8Array } | null>>();
   const MAX_ATLAS_TEXTURES = 2048;
   const MAX_TEXTURE_CACHE_BYTES = config.cache.textureBytes;
-  const BUNDLED_RENDERER_ASSETS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../data-defaults/assets');
+  const BUNDLED_RENDERER_ASSETS = path.join(
+    path.dirname(fileURLToPath(import.meta.resolve('@violet-renderer/data/biomes.json'))),
+    'assets',
+  );
   let textureGeneration = 0;
 
   /** 扫描资源目录，合并所有命名空间的 blockstates 与 models（后加载的目录覆盖先前）。 */
@@ -410,7 +413,7 @@ export function createAssetPack(config: AssetPackOptions) {
           return { tiles, times: frames.map((frame) => frame.time), interpolate: false };
         // Minecraft's interpolated sprites blend within a frame duration. Bake
         // those 20-tick subframes into the atlas so the normal frame selector
-        // remains compact and every WebGL target gets the same result.
+        // remains compact and every display backend gets the same result.
         const interpolated: TextureTile[] = [];
         for (let i = 0; i < tiles.length; i++) {
           const duration = frames[i].time;
@@ -572,7 +575,7 @@ export function createAssetPack(config: AssetPackOptions) {
     return { key, png: bytes, manifest };
   }
 
-  async function prepareTextureAtlas(ids: string[]) {
+  async function prepareTextureAtlas(ids: string[], bundle?: AssetBundle) {
     const normalized = [
       '__missing__',
       ...Array.from(new Set(ids.map(normalizeId)))
@@ -580,7 +583,7 @@ export function createAssetPack(config: AssetPackOptions) {
         .sort(),
     ];
     if (normalized.length - 1 > MAX_ATLAS_TEXTURES) throw new RangeError('atlas texture set exceeds limits');
-    const textureAnimations = (await buildAssetBundle()).textureAnimations;
+    const textureAnimations = (bundle ?? (await buildAssetBundle())).textureAnimations;
     const textures: ({ bytes: Uint8Array } | null)[] = [];
     let inputBytes = 0,
       decodedBytes = 0;
@@ -640,14 +643,17 @@ export function createAssetPack(config: AssetPackOptions) {
           for (const child of children) {
             const rel = relative ? relative + '/' + child.name : child.name;
             if (child.isDirectory()) await walk(path.join(directory, child.name), rel);
-            else if (child.isFile() && child.name.endsWith('.png')) ids.add(ns.name + ':' + rel.slice(0, -4));
+            else if (child.isFile() && child.name.endsWith('.png')) {
+              const id = ns.name + ':' + rel.slice(0, -4);
+              ids.add(id);
+              if (ids.size > 16384)
+                throw new ResourceError('RESOURCE_BUSY', 'resource pack texture catalog exceeds metadata budget');
+            }
           }
         };
         await walk(path.join(dir, ns.name, 'textures'));
       }
     }
-    if (ids.size > 16384)
-      throw new ResourceError('RESOURCE_BUSY', 'resource pack texture catalog exceeds metadata budget');
     return [...ids].sort();
   }
   return {

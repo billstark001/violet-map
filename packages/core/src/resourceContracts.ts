@@ -39,8 +39,17 @@ export function parseArtifactRef(value: unknown): ArtifactRef {
   return { digest: digest(item.digest), bytes: integer(item.bytes), mediaType, format: text(item.format) };
 }
 
+export const MAX_CHUNK_PACK_BYTES = 8 * 1024 ** 2;
+
+export function parseChunkRange(offset: unknown, bytes: unknown) {
+  const range = { offset: integer(offset), bytes: integer(bytes) };
+  if (!range.bytes || range.offset + range.bytes > MAX_CHUNK_PACK_BYTES)
+    throw new TypeError('invalid chunk pack range');
+  return range;
+}
+
 export function parseResourceRef(value: unknown): ResourceRef {
-  const item = record(value, ['schemaVersion', 'kind', 'artifact', 'url']);
+  const item = record(value, ['schemaVersion', 'kind', 'artifact', 'url', 'range']);
   if (item.schemaVersion !== 1 || !RESOURCE_KINDS.includes(item.kind as ResourceKind))
     throw new TypeError('unsupported resource reference');
   const url = text(item.url);
@@ -52,7 +61,24 @@ export function parseResourceRef(value: unknown): ResourceRef {
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.hash)
       throw new TypeError('invalid resource URL');
   }
-  return { schemaVersion: 1, kind: item.kind as ResourceKind, artifact: parseArtifactRef(item.artifact), url };
+  const ref: ResourceRef = {
+    schemaVersion: 1,
+    kind: item.kind as ResourceKind,
+    artifact: parseArtifactRef(item.artifact),
+    url,
+  };
+  if ('range' in item) {
+    if (
+      ref.kind !== 'chunk' ||
+      url.startsWith('/') ||
+      ref.artifact.format !== 'chunk-msgpack-v1' ||
+      ref.artifact.mediaType !== 'application/msgpack'
+    )
+      throw new TypeError('invalid packed chunk reference');
+    const range = record(item.range, ['offset', 'bytes']);
+    ref.range = parseChunkRange(range.offset, range.bytes);
+  }
+  return ref;
 }
 
 export function parseResourceViewHead(value: unknown): ResourceViewHead {

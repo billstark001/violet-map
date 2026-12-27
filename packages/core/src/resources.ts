@@ -5,6 +5,8 @@ export type * from './resourceTypes.js';
 
 export {
   parseArtifactRef,
+  MAX_CHUNK_PACK_BYTES,
+  parseChunkRange,
   parseResourceRef,
   parseResourceViewHead,
   parseResourceError,
@@ -17,9 +19,19 @@ export interface PublicationManifest {
   archiveIds: Record<string, string>;
   sourceScopes: Record<string, string>;
   renderRoot: string;
+  /** Identifies a previously verified immutable publication target and packing profile. */
+  incrementalTarget?: string;
   worlds: import('./contracts.js').WorldInfo[];
   entries: PublicationEntry[];
-  regions: { world: string; dimension: string; rx: number; rz: number; artifact: ArtifactRef }[];
+  regions: {
+    world: string;
+    dimension: string;
+    rx: number;
+    rz: number;
+    artifact: ArtifactRef;
+    index?: ArtifactRef;
+    sourceDigest?: string;
+  }[];
   coverage: Record<string, import('./contracts.js').ChunkCoverage>;
   topMaps: Record<string, import('./contracts.js').TopMapDimensionManifest>;
   overlays: import('./overlayTypes.js').OverlaySnapshot[];

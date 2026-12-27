@@ -21,6 +21,7 @@ export interface ViewerSettings {
   viewDistance: number;
   lodDistance: number;
   fastMoveMultiplier: number;
+  alwaysFast: boolean;
   inertiaEnabled: boolean;
   viewMode: ViewMode;
   topClipRange: TopClipRange;
@@ -29,6 +30,7 @@ export interface ViewerSettings {
   diagnosticDetail: DiagnosticDetail;
   schedulerPreset: SchedulerPreset;
   idbCacheEnabled: boolean;
+  resourceCacheEnabled: boolean;
 }
 
 type SettingsStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -104,6 +106,7 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
     viewDistance: number('viewDistance', 8, 2, 32),
     lodDistance: number('lodDistance', 12, 0, 128),
     fastMoveMultiplier: number('fastMoveMultiplier', 4, 1, 16),
+    alwaysFast: bool('alwaysFast', false),
     inertiaEnabled: bool('inertiaEnabled', false),
     viewMode: choice('viewMode', 'perspective', ['perspective', 'topPerspective', 'topOrthographic']),
     topClipRange: rangeFor(dimension),
@@ -112,6 +115,7 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
     diagnosticDetail: choice('diagnosticDetail', 'standard', ['off', 'simple', 'standard', 'detailed']),
     schedulerPreset: choice('schedulerPreset', 'medium', SCHEDULER_PRESETS),
     idbCacheEnabled: bool('idbCacheEnabled', true),
+    resourceCacheEnabled: bool('resourceCacheEnabled', true),
   });
   return {
     state,

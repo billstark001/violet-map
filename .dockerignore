@@ -4,7 +4,15 @@
 **/.DS_Store
 TEMP*
 packages/server/data
-assets
+/assets/
+!renderer/data/assets/**
+renderer/target
+renderer/results
+renderer/bench
+renderer/npm/generated
+renderer/viewer/site/generated
+prototypes/violet-renderer
+renderer/LOCAL*
 *.log
 
 LOCAL*

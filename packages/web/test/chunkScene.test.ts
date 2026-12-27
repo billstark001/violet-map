@@ -1,19 +1,120 @@
 import { captureView } from '../src/render/viewSnapshot.js';
-import * as THREE from 'three';
+import { PerspectiveCamera } from '../src/render/camera.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ChunkScene } from '../src/render/chunkScene.js';
-import { SECTION_VISIBILITY_ALL } from '@violet-map/render';
-import { chunkKey } from '../src/worker/protocol.js';
+import { TerrainBuffers } from '../src/render/display.js';
+import { meshByteLength, SECTION_VISIBILITY_ALL } from '../src/view/meshBuffers.js';
+import { UNCLIPPED_VIEW } from '../src/view/worldGeometry.js';
+import { RecordingDisplay } from './helpers/terrainDisplay.js';
+
+const mesh = {
+  positions: new Uint16Array([0, 0, 0, 65535, 0, 0, 0, 65535, 0]),
+  indices: new Uint16Array([0, 1, 2]),
+  colors: new Uint8Array(9),
+  lights: new Uint8Array(6),
+};
+const entry = { key: 'chunk', cx: -2, cz: 3, surfaceY: 64 };
+
+test('device startup only uploads surviving layers with their latest visibility and stable handles', () => {
+  const buffers = new TerrainBuffers();
+  const scene = new ChunkScene(buffers);
+  scene.replace(entry, { mode: 'lod', mesh }, 1, 2);
+  scene.replace(
+    entry,
+    {
+      mode: 'full',
+      sections: [{ sy: -1, layers: { opaque: mesh, specialCutout: mesh }, visibility: SECTION_VISIBILITY_ALL }],
+    },
+    2,
+    1,
+  );
+  const calls: unknown[] = [];
+  const device: Parameters<TerrainBuffers['attach']>[0] = {
+    upload(id, layer, x, y, z, positions) {
+      assert.equal(positions, mesh.positions);
+      calls.push([id, layer, x, y, z]);
+    },
+    visible(id, value) {
+      calls.push([id, value]);
+    },
+    remove(id) {
+      calls.push([id]);
+    },
+    texture() {
+      assert.fail('unexpected texture');
+    },
+    remove_texture() {
+      assert.fail('unexpected texture');
+    },
+  };
+  buffers.attach(device);
+  assert.deepEqual(calls, [
+    [2, 'opaque', -32, -16, 48],
+    [3, 'specialCutout', -32, -16, 48],
+    [3, false],
+  ]);
+  assert.throws(() => buffers.attach(device), /already attached/);
+  calls.length = 0;
+  scene.updateVisibility(new Set([entry.key]));
+  scene.dispose();
+  assert.deepEqual(calls, [[3, true], [2], [3]]);
+  const cancelled = new TerrainBuffers();
+  const abandoned = new ChunkScene(cancelled);
+  abandoned.replace(entry, { mode: 'lod', mesh }, 1, 2);
+  abandoned.dispose();
+  calls.length = 0;
+  cancelled.attach(device);
+  assert.deepEqual(calls, []);
+});
+
+test('a rejected staged layer releases only its own column, including any unsubmitted layers', () => {
+  const buffers = new TerrainBuffers();
+  const scene = new ChunkScene(buffers);
+  const other = { ...entry, cx: 4, key: 'other' };
+  scene.replace(
+    entry,
+    {
+      mode: 'full',
+      sections: [
+        { sy: 0, layers: { opaque: mesh, cutout: mesh, translucent: mesh }, visibility: SECTION_VISIBILITY_ALL },
+      ],
+    },
+    1,
+    1,
+  );
+  scene.replace(other, { mode: 'lod', mesh }, 1, 2);
+  const live = new Set<number>();
+  const submitted: number[] = [];
+  buffers.onRejectedColumn = (cx, cz, error) => {
+    assert.deepEqual([cx, cz], [entry.cx, entry.cz]);
+    assert.match(String(error), /indices/);
+    scene.remove(entry.key);
+  };
+  buffers.attach({
+    upload(id) {
+      submitted.push(id);
+      if (id === 2) throw new Error('invalid terrain indices');
+      live.add(id);
+    },
+    remove(id) {
+      live.delete(id);
+    },
+    visible() {},
+    texture() {},
+    remove_texture() {},
+  });
+  assert.deepEqual(submitted, [1, 2, 4]);
+  assert.deepEqual([...live], [4]);
+  assert.equal(scene.meshBytes, meshByteLength(mesh));
+  scene.dispose();
+  assert.equal(live.size, 0);
+});
 
 test('section visibility revisits independent entrances and stops at a solid neighbor', () => {
   const mask = (pairs: number[][]) =>
     pairs.reduce((value, [from, to]) => value + 2 ** (from * 6 + to) + 2 ** (to * 6 + from), 0);
-  const all = mask(
-    Array.from({ length: 6 }, (_, from) =>
-      Array.from({ length: 5 - from }, (_, offset) => [from, from + offset + 1]),
-    ).flat(),
-  );
+  const all = SECTION_VISIBILITY_ALL;
   const sections = [
     [0, 0, mask([[2, 3]])],
     [1, 0, all],
@@ -31,103 +132,129 @@ test('section visibility revisits independent entrances and stops at a solid nei
     [2, 1, all],
     [3, 0, 0],
     [4, 0, all],
-  ].map(([cx, cz, visibility]) => ({
-    key: `${cx},0,${cz}`,
-    cx,
-    sy: 0,
-    cz,
-    visibility,
-    visible: true,
-    meshes: [{ visible: true }],
-  }));
-  const manager = Object.assign(Object.create(ChunkScene.prototype), {
-    entryAt: () => ({ surfaceY: 100 }),
-    fullSectionIndex: new Map(sections.map((section) => [section.key, section])),
-    chunks: new Map([[chunkKey('test', 'minecraft:overworld', 0, 0), { surfaceY: 100 }]]),
-    topDownView: false,
-    visibilityRevision: 1,
-    lastVisibilityRevision: -1,
-    visibleSectionKeys: new Set(),
-    visibilityEntryMasks: new Map(),
-    visibilityQueueSections: [],
-    visibilityQueueEntries: [],
-    sectionVisibilityRevision: 0,
-  });
-  manager.updateFullSectionVisibility({ position: { x: 1, y: 1, z: 1 } });
-  assert.equal(
-    manager.fullSectionIndex.get('2,0,1').visible,
-    true,
-    'the north entrance must reveal the south corridor even after a west entry',
-  );
-  assert.equal(
-    manager.fullSectionIndex.get('3,0,0').visible,
-    true,
-    'the visible face of a solid boundary still renders',
-  );
-  assert.equal(
-    manager.fullSectionIndex.get('4,0,0').visible,
-    false,
-    'zero connectivity must stop traversal behind the boundary',
-  );
+  ];
+  const gpu = new RecordingDisplay();
+  const scene = new ChunkScene(gpu);
+  const camera = new PerspectiveCamera();
+  camera.position.set(1, 1, 1);
+  scene.setView(captureView(camera, false, UNCLIPPED_VIEW));
+  for (const [cx, cz, visibility] of sections) {
+    scene.replace(
+      { key: [cx, cz].join(','), cx, cz, surfaceY: 100 },
+      { mode: 'full', sections: [{ sy: 0, visibility, layers: { opaque: mesh } }] },
+      1,
+      1,
+    );
+  }
+  scene.updateVisibility(new Set());
+  assert.equal(scene.hasVisibleMesh('2,1'), true, 'a north entrance reveals the south corridor after a west entry');
+  assert.equal(scene.hasVisibleMesh('3,0'), true, 'a solid boundary still renders');
+  assert.equal(scene.hasVisibleMesh('4,0'), false, 'zero connectivity stops traversal');
+  assert.equal(gpu.meshes.get(8)?.visible, false);
+  scene.updateSurface('0,0', -3);
+  scene.updateVisibility(new Set());
+  assert.equal(scene.hasVisibleMesh('4,0'), true, 'above the surface all sections become visible');
+  scene.dispose();
+  assert.equal(gpu.meshes.size, 0);
 });
 
-test('the scene owns mesh replacement, clip visibility and geometry disposal but shares materials', () => {
-  const entry = {
-    key: 'chunk',
-    cx: 0,
-    cz: 0,
-    surfaceY: 64,
-    displayed: 'none' as 'none' | 'full' | 'lod',
-    displayedVersion: -1,
-    displayedLodStep: 0,
-    group: null as THREE.Object3D | null,
-    fullSections: [],
-    meshBytes: 0,
-  };
-  const scene = new THREE.Scene();
-  const material = new THREE.MeshBasicMaterial();
-  let materialDisposals = 0,
-    geometryDisposals = 0;
-  material.addEventListener('dispose', () => materialDisposals++);
-  const terrain = new ChunkScene(scene, { opaque: material, specialCutout: material, lod: material } as never);
-  const camera = new THREE.PerspectiveCamera();
+test('scene applies section clipping, full detail radius and LOD to distinct mesh handles', () => {
+  const gpu = new RecordingDisplay();
+  const terrain = new ChunkScene(gpu);
+  const camera = new PerspectiveCamera();
   camera.position.set(0, 80, 0);
-  terrain.setView(captureView(camera, false, { minY: -80, maxY: 384 }));
-  const mesh = {
-    positions: new Uint16Array([0, 0, 0, 65535, 0, 0, 0, 65535, 0]),
-    indices: new Uint16Array([0, 1, 2]),
-    colors: new Uint8Array(12),
-    lights: new Uint8Array(6),
-  };
-  terrain.replace(
+  terrain.setView(captureView(camera, false, UNCLIPPED_VIEW));
+  const full = terrain.replace(
     entry,
     {
       mode: 'full',
-      sections: [{ sy: 0, layers: { opaque: mesh, specialCutout: mesh }, visibility: SECTION_VISIBILITY_ALL }],
+      sections: [{ sy: -1, layers: { opaque: mesh, specialCutout: mesh }, visibility: SECTION_VISIBILITY_ALL }],
     },
     1,
     1,
   );
-  terrain.updateVisibility(new Set([entry.key]));
-  assert.equal(terrain.displayedChunkKeys().has('0,0'), true);
-  terrain.root.traverse((object) => {
-    if (object instanceof THREE.Mesh) object.geometry.addEventListener('dispose', () => geometryDisposals++);
-  });
-  terrain.setView(captureView(camera, true, { minY: 32, maxY: 64 }));
+  assert.equal(full.meshBytes, 2 * meshByteLength(mesh));
+  assert.equal(terrain.meshBytes, full.meshBytes);
+  assert.deepEqual(gpu.meshes.get(0)?.origin, [-32, -16, 48]);
+  assert.equal(gpu.meshes.get(0)?.layer, 'opaque');
+  assert.equal(gpu.meshes.get(1)?.visible, false);
+  const detail = new Set([entry.key]);
+  terrain.updateVisibility(detail);
+  assert.equal(gpu.meshes.get(1)?.visible, true);
+  assert.equal(terrain.displayedChunkKeys().has('-2,3'), true);
+  terrain.setView(captureView(camera, true, { minY: 0, maxY: 64 }));
   assert.equal(terrain.displayedChunkKeys().size, 0);
-  terrain.setView(captureView(camera, false, { minY: -80, maxY: 384 }));
+  assert.equal(gpu.meshes.get(0)?.visible, false);
+  assert.equal(gpu.meshes.get(1)?.visible, false);
+  terrain.setView(captureView(camera, false, UNCLIPPED_VIEW));
+  terrain.updateVisibility(detail);
+  assert.equal(terrain.displayedChunkKeys().size, 1);
+  assert.equal(gpu.meshes.get(1)?.visible, true);
+  const lod = terrain.replace(entry, { mode: 'lod', mesh }, 2, 2);
+  assert.deepEqual(lod, {
+    displayed: 'lod',
+    displayedVersion: 2,
+    displayedLodStep: 2,
+    meshBytes: meshByteLength(mesh),
+  });
+  assert.deepEqual(gpu.removed, [0, 1]);
+  assert.deepEqual(gpu.meshes.get(2)?.origin, [-32, 0, 48]);
+  assert.equal(gpu.meshes.get(2)?.layer, 'lod');
+  terrain.setView(captureView(camera, true, { minY: 0, maxY: 64 }));
+  assert.equal(gpu.meshes.get(2)?.visible, false);
+  assert.equal(terrain.displayedChunkKeys().size, 0);
+  terrain.dispose();
+  terrain.dispose();
+  assert.deepEqual(gpu.removed, [0, 1, 2]);
+  assert.equal(gpu.meshes.size, 0);
+  assert.equal(terrain.meshBytes, 0);
+});
+
+test('special-only chunks do not hide offline tiles outside the detail radius', () => {
+  const gpu = new RecordingDisplay();
+  const terrain = new ChunkScene(gpu);
+  terrain.replace(
+    entry,
+    { mode: 'full', sections: [{ sy: 0, visibility: 0, layers: { specialTranslucent: mesh } }] },
+    1,
+    1,
+  );
+  assert.equal(terrain.displayedChunkKeys().size, 0);
   terrain.updateVisibility(new Set([entry.key]));
   assert.equal(terrain.displayedChunkKeys().size, 1);
-  terrain.replace(entry, { mode: 'lod', mesh }, 2, 2);
-  assert.equal(geometryDisposals, 2);
-  terrain.root.traverse((object) => {
-    if (object instanceof THREE.Mesh) object.geometry.addEventListener('dispose', () => geometryDisposals++);
+  terrain.updateVisibility(new Set());
+  assert.equal(terrain.displayedChunkKeys().size, 0);
+  terrain.replace(entry, { mode: 'lod', mesh: null }, 2, 4);
+  assert.equal(gpu.meshes.size, 0);
+  assert.equal(terrain.hasVisibleMesh(entry.key), false);
+});
+
+test('a failed layer upload releases new handles and keeps the previous chunk resident', (t) => {
+  const gpu = new RecordingDisplay();
+  const terrain = new ChunkScene(gpu);
+  terrain.replace(entry, { mode: 'lod', mesh }, 1, 4);
+  const upload = gpu.upload.bind(gpu);
+  t.mock.method(gpu, 'upload', (...args: Parameters<typeof upload>) => {
+    if (args[0] === 'cutout') throw new Error('upload failed');
+    return upload(...args);
   });
+  assert.throws(
+    () =>
+      terrain.replace(
+        entry,
+        {
+          mode: 'full',
+          sections: [{ sy: 0, visibility: 0, layers: { opaque: mesh, cutout: mesh } }],
+        },
+        2,
+        1,
+      ),
+    /upload failed/,
+  );
+  assert.deepEqual(gpu.removed, [1]);
+  assert.equal(gpu.meshes.get(0)?.layer, 'lod');
+  assert.equal(terrain.meshBytes, meshByteLength(mesh));
+  assert.equal(terrain.hasVisibleMesh(entry.key), true);
   terrain.dispose();
-  terrain.dispose();
-  assert.equal(geometryDisposals, 3);
-  assert.equal(materialDisposals, 0);
-  assert.equal(scene.children.length, 0);
-  assert.equal(terrain.meshBytes, 0);
-  material.dispose();
+  assert.deepEqual(gpu.removed, [1, 0]);
 });

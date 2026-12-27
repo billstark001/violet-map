@@ -1,0 +1,7 @@
+/target/
+/results/
+/npm/generated/
+/npm/dist/
+/LOCAL*
+/cli/design/__pycache__/
+/viewer/site/generated/

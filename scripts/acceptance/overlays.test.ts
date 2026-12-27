@@ -1,5 +1,5 @@
 import { execute, stopProcess, waitForProcessOutput } from '../helpers/process.mjs';
-import { chromiumExecutablePath } from '../helpers/browser.mjs';
+import { launchTestBrowser } from '../helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs/promises';
@@ -8,7 +8,6 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
 import sharp from 'sharp';
 import { createApp } from '../../packages/server/src/app.js';
 import { createServices } from '../../packages/server/src/services.js';
@@ -37,8 +36,8 @@ function cubeGlb() {
   ])
     for (const i of [a, b, c, a, c, d]) vertices.push(...corners[i]);
   const binary = Buffer.from(new Float32Array(vertices).buffer);
-  const raw = Buffer.from(
-    JSON.stringify({
+  return glbFile(
+    {
       asset: { version: '2.0' },
       scene: 0,
       scenes: [{ nodes: [0] }],
@@ -59,8 +58,71 @@ function cubeGlb() {
           max: [1, 1, 1],
         },
       ],
-    }),
+    },
+    binary,
   );
+}
+
+function texturedGlb(png: Buffer) {
+  // Interleaved float positions and normalized UVs, indexed triangles,
+  // nested node transforms, and a real embedded texture.
+  const vertices = Buffer.alloc(80);
+  for (const [i, [x, y]] of [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ].entries()) {
+    vertices.writeFloatLE(x, i * 20);
+    vertices.writeFloatLE(y, i * 20 + 4);
+    vertices.writeUInt16LE(x > 0 ? 65535 : 0, i * 20 + 12);
+    vertices.writeUInt16LE(y > 0 ? 0 : 65535, i * 20 + 14);
+  }
+  const binary = Buffer.concat([vertices, Buffer.from(new Uint16Array([0, 1, 2, 0, 2, 3]).buffer), png]);
+  return glbFile(
+    {
+      asset: { version: '2.0' },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [
+        { translation: [0.5, 0, 0], children: [1] },
+        { scale: [0.5, 0.5, 1], mesh: 0 },
+      ],
+      buffers: [{ byteLength: binary.length }],
+      bufferViews: [
+        { buffer: 0, byteLength: 80, byteStride: 20, target: 34962 },
+        { buffer: 0, byteOffset: 80, byteLength: 12, target: 34963 },
+        { buffer: 0, byteOffset: 92, byteLength: png.length },
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3', min: [-1, -1, 0], max: [1, 1, 0] },
+        { bufferView: 0, byteOffset: 12, componentType: 5123, normalized: true, count: 4, type: 'VEC2' },
+        { bufferView: 1, componentType: 5123, count: 6, type: 'SCALAR' },
+        { bufferView: 0, byteOffset: 16, componentType: 5123, normalized: true, count: 4, type: 'VEC2' },
+      ],
+      meshes: [
+        {
+          primitives: [
+            {
+              attributes: { POSITION: 0, TEXCOORD_0: 3, TEXCOORD_1: 3, TEXCOORD_2: 3, TEXCOORD_3: 1 },
+              indices: 2,
+              material: 0,
+            },
+          ],
+        },
+      ],
+      materials: [{ alphaMode: 'MASK', pbrMetallicRoughness: { baseColorTexture: { index: 0, texCoord: 3 } } }],
+      textures: [{ source: 0 }],
+      images: [{ bufferView: 2, mimeType: 'image/png' }],
+    },
+    binary,
+  );
+}
+
+function glbFile(doc: object, payload: Buffer) {
+  const raw = Buffer.from(JSON.stringify(doc));
+  const binary = Buffer.alloc(Math.ceil(payload.length / 4) * 4);
+  payload.copy(binary);
   const json = Buffer.alloc(Math.ceil(raw.length / 4) * 4, 0x20);
   raw.copy(json);
   const out = Buffer.alloc(28 + json.length + binary.length);
@@ -76,8 +138,9 @@ function cubeGlb() {
   return out;
 }
 test(
-  'overlay WebGL: projected terrain masks, walls, curves, API-prefixed media and resource lifetimes',
-  { timeout: 180_000 },
+  'overlay WebGPU: projected terrain masks, walls, curves, API-prefixed media and resource lifetimes',
+  // Software WebGPU renders the same 540 benchmark frames on shared CI CPUs.
+  { timeout: process.env.CI ? 420_000 : 180_000 },
   async (t) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'violet-overlay-browser-'));
     const output = path.join(project, 'LOCAL_railway_deploy/overlay-acceptance');
@@ -230,6 +293,9 @@ test(
     const glb = path.join(root, 'cube.glb');
     await fs.writeFile(glb, cubeGlb());
     media.glb = await cli(['media', 'import', glb]);
+    const textured = path.join(root, 'textured.glb');
+    await fs.writeFile(textured, texturedGlb(await fs.readFile(path.join(root, 'image.png'))));
+    media.textured = await cli(['media', 'import', textured]);
     const instance = (
       id: string,
       asset: (typeof media)[string],
@@ -254,6 +320,9 @@ test(
       instance('jpeg', media.jpeg, [-16, 35, 0]),
       instance('webp', media.webp, [8, 35, 0]),
       instance('svg', media.svg, [32, 35, 0]),
+    ]);
+    const texturedMap = await map([
+      instance('textured', media.textured, [0, 12, 0], 'model', { scale: [8, 8, 8], lighting: 'label' }),
     ]);
     const modelMap = await map(
       [
@@ -337,11 +406,7 @@ test(
     t.after(() => stopProcess(fixture));
     const fixtureMarker = await waitForProcessOutput(fixture, /Static Violet Map on :(\d+)(?=\/|\s)/, 'built fixture');
     const fixtureUrl = `http://127.0.0.1:${fixtureMarker[1]}`;
-    const browser = await chromium.launch({
-      executablePath: chromiumExecutablePath(),
-      headless: true,
-      args: ['--enable-unsafe-swiftshader'],
-    });
+    const browser = await launchTestBrowser({ webgpu: true });
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     await page.addInitScript('globalThis.__name = fn => fn');
@@ -450,7 +515,7 @@ test(
     assert.deepEqual(pngBounds.max, [-24, 35, 0]);
     await page.screenshot({ path: path.join(output, 'top-images.png') });
     assert.ok(
-      !requests.some((url) => /GLTFLoader|overlay-gltf/.test(url)),
+      !requests.some((url) => /overlay-gltf/.test(url)),
       'GLB loader must remain lazy before the first visible model',
     );
     const changedFile = path.join(root, 'changed.png');
@@ -490,6 +555,22 @@ test(
     );
     const upgraded = await page.evaluate(() => window.overlayHarness.pixel([-36, 35, -6]));
     assert.ok(upgraded[0] > 240 && upgraded[1] > 240, 'explicit instance upgrade selects new version');
+    await page.evaluate(() => window.overlayHarness.camera('player', [0, 12, 45], [0, 12, 0]));
+    await set(texturedMap.mapId);
+    await page.waitForFunction(
+      () => window.overlayHarness.status().versions === 1 && window.overlayHarness.status().pending === 0,
+    );
+    const [upper, lower, empty] = await page.evaluate(() => [
+      window.overlayHarness.pixel([2, 14, 0]),
+      window.overlayHarness.pixel([2, 10, 0]),
+      window.overlayHarness.pixel([-2, 12, 0]),
+    ]);
+    assert.ok(upper[0] > 225 && upper[1] < 30, JSON.stringify(upper));
+    assert.ok(lower[1] > 225 && lower[0] < 30, JSON.stringify(lower));
+    assert.ok(
+      empty.slice(0, 3).every((v) => Math.abs(v - 16) < 4),
+      'nested GLB nodes transform the visible quad',
+    );
     await set(modelMap.mapId);
     await page.evaluate(() => window.overlayHarness.camera('player', [0, 16, 55], [0, 12, 0]));
     await page.waitForFunction(
@@ -503,6 +584,8 @@ test(
       rightBounds = modelBounds.find((o) => o.position[0] === 12)!.bounds;
     assert.deepEqual(leftBounds, { min: [-16, 4, -4], max: [-8, 12, 4] });
     assert.ok(Math.abs(rightBounds.max[0] - (12 + 4 * Math.SQRT2)) < 1e-5);
+    const lit: number[] = [],
+      labels: number[] = [];
     for (const dimension of ['overworld', 'the_nether', 'the_end'])
       for (const day of [0, 1]) {
         await set(modelMap.mapId, dimension);
@@ -515,7 +598,13 @@ test(
         );
         const p = await page.evaluate(() => window.overlayHarness.pixel([-12, 8, 4]));
         assert.ok(p[0] > 35, JSON.stringify({ dimension, day, p }));
+        if (dimension === 'overworld') {
+          lit.push(p[0]);
+          labels.push(await page.evaluate(() => window.overlayHarness.pixel([0, 20, 4])[0]));
+        }
       }
+    assert.ok(lit[1] > lit[0] + 20, 'models without a lighting override follow day and night');
+    assert.equal(labels[0], labels[1], 'unlit models keep their label color');
     await page.screenshot({ path: path.join(output, 'player-models.png') });
     const beforeDelete = requests.filter((url) => url.includes('/media/')).length;
     await fs.writeFile(
@@ -723,7 +812,8 @@ test(
       if (r.ok() && r.url().includes('/overlay-media/')) uiMedia.add(r.url());
     });
     ui.on('console', (message) => {
-      if (/THREE.WebGLProgram|GL_INVALID|VALIDATE_STATUS/.test(message.text())) uiErrors.push(message.text());
+      if (/GPUValidationError|GPUDeviceLost|ShaderModule|WebGPU.*error/.test(message.text()))
+        uiErrors.push(message.text());
     });
     ui.on('pageerror', (e) => uiErrors.push(e.message));
     await ui.route('**/runtime-config.json', (route) => route.fulfill({ json: { apiBaseUrl: apiBase } }));
@@ -737,17 +827,24 @@ test(
     await ui.locator('[data-testid="overlay-status"]').filter({ hasText: /4/ }).waitFor();
     for (let i = 0; i < 100 && uiMedia.size < 4; i++) await ui.waitForTimeout(50);
     assert.equal(uiMedia.size, 4, 'built viewer downloads all visible images');
-    await ui.waitForTimeout(200);
-    const viewerShot = await ui.screenshot({ path: path.join(output, 'viewer-integration.png') });
-    const centerPixels = await sharp(viewerShot)
-      .extract({ left: 500, top: 300, width: 300, height: 160 })
-      .removeAlpha()
-      .raw()
-      .toBuffer();
-    let yellow = 0;
-    for (let i = 0; i < centerPixels.length; i += 3)
-      if (centerPixels[i] > 200 && centerPixels[i + 1] > 200 && centerPixels[i + 2] < 100) yellow++;
-    assert.ok(yellow > 5, 'built viewer renders the upgraded yellow image');
+    // A completed response can precede decoding, GPU upload and presentation.
+    async function expectRendered(filename: string, matches: (r: number, g: number, b: number) => boolean) {
+      const deadline = Date.now() + 15_000;
+      do {
+        const shot = await ui.screenshot({ path: path.join(output, filename) });
+        const pixels = await sharp(shot)
+          .extract({ left: 500, top: 300, width: 300, height: 160 })
+          .removeAlpha()
+          .raw()
+          .toBuffer();
+        let count = 0;
+        for (let i = 0; i < pixels.length; i += 3)
+          if (matches(pixels[i], pixels[i + 1], pixels[i + 2]) && ++count > 5) return;
+        await ui.waitForTimeout(100);
+      } while (Date.now() < deadline);
+      assert.fail(`Missing overlay pixels in ${filename}. ${uiErrors.join('\n')}`);
+    }
+    await expectRendered('viewer-integration.png', (r, g, b) => r > 200 && g > 200 && b < 100);
     let modelSource = false,
       loaderSource = false;
     ui.on('response', (response) => {
@@ -760,17 +857,7 @@ test(
     await ui.getByTestId('overlay-status').filter({ hasText: /2/ }).waitFor({ timeout: 30000 });
     for (let i = 0; i < 100 && (!modelSource || !loaderSource); i++) await ui.waitForTimeout(50);
     assert.ok(modelSource && loaderSource, 'built /map viewer loads a visible GLB and its deferred bundle');
-    await ui.waitForTimeout(150);
-    const modelShot = await ui.screenshot({ path: path.join(output, 'viewer-model-integration.png') });
-    const modelPixels = await sharp(modelShot)
-      .extract({ left: 500, top: 300, width: 300, height: 160 })
-      .removeAlpha()
-      .raw()
-      .toBuffer();
-    let redPixelsCount = 0;
-    for (let i = 0; i < modelPixels.length; i += 3)
-      if (modelPixels[i] > 100 && modelPixels[i + 1] < 100 && modelPixels[i + 2] < 100) redPixelsCount++;
-    assert.ok(redPixelsCount > 5, 'built /map viewer renders GLB');
+    await expectRendered('viewer-model-integration.png', (r, g, b) => r > 100 && g < 100 && b < 100);
     assert.deepEqual(uiErrors, []);
     await ui.close();
     const legacy = await browser.newPage();
@@ -787,9 +874,7 @@ test(
     assert.equal(await legacy.locator('canvas').count(), 0);
     await legacy.waitForTimeout(400);
     assert.equal(await legacy.locator('#overlay-toggle').count(), 0);
-    assert.ok(
-      !legacyRequests.some((url) => /\/api\/maps\/[^/]+\/(overlays|media\/)|GLTFLoader|overlay-gltf/.test(url)),
-    );
+    assert.ok(!legacyRequests.some((url) => /\/api\/maps\/[^/]+\/(overlays|media\/)|overlay-gltf/.test(url)));
     await legacy.close();
     assert.deepEqual(errors, []);
     assert.ok(requests.some((url) => url.includes('/violet/api/resources/') && url.includes('/overlay-media/')));

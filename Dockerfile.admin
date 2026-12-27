@@ -3,7 +3,8 @@ RUN npm install --global pnpm@12
 WORKDIR /workspace
 COPY . .
 ARG VITE_BASE_PATH=/
-RUN pnpm install --frozen-lockfile && pnpm --filter @violet-map/admin... build
+RUN pnpm --filter @violet-map/admin... install --frozen-lockfile \
+    && pnpm --filter @violet-map/admin... build
 
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production PORT=3310 STATIC_BASE_PATH=/

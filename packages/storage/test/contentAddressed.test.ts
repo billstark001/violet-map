@@ -30,6 +30,9 @@ test('concurrent local CAS writers expose exactly one complete object; corruptio
   assert.notEqual(representationKey(ref), representationKey({ ...ref, mediaType: 'image/png' }));
   assert.equal(publicObjectKey(ref), `objects/${representationKey(ref).slice(0, 2)}/${representationKey(ref)}`);
   await local.write(contentObjectKey(ref.digest), new Uint8Array(bytes.byteLength));
+  await assert.rejects(cas.createIfMissing(ref, bytes, contentObjectKey(ref.digest), { contentType: ref.mediaType }), {
+    code: 'RESOURCE_INTEGRITY_FAILED',
+  });
   await assert.rejects(cas.ensure(ref, bytes), { code: 'RESOURCE_INTEGRITY_FAILED' });
   await assert.rejects(cas.read(ref), { code: 'RESOURCE_INTEGRITY_FAILED' });
 });

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { CachedStorage } from '../src/cached.js';
 import { LocalStorage } from '../src/local.js';
 import { S3Storage } from '../src/s3.js';
@@ -21,12 +22,31 @@ test('local change tokens agree across stat/list and detect same-size edits with
   const before = await storage.stat('file');
   assert.equal((await storage.list())[0].etag, before!.etag);
   assert.equal((await storage.stat('file'))!.etag, before!.etag);
+  // Exercise ctime independently of mtime. On Windows two writes can land in
+  // the same filesystem tick even when stat exposes nanosecond fields.
+  const initial = await fs.stat(file, { bigint: true });
+  const probe = path.join(root, 'clock');
+  await fs.writeFile(probe, '');
+  const deadline = performance.now() + 2000;
+  while ((await fs.stat(probe, { bigint: true })).ctimeNs === initial.ctimeNs) {
+    assert.ok(performance.now() < deadline, 'filesystem change clock did not advance');
+    await delay(5);
+    await fs.utimes(probe, fixed, fixed);
+  }
   await storage.write('file', new Uint8Array([2, 1]));
   await fs.utimes(file, fixed, fixed);
   const after = await storage.stat('file');
+  assert.equal((await fs.stat(file, { bigint: true })).ino, initial.ino);
   assert.equal(after!.modifiedAt, before!.modifiedAt);
   assert.notEqual(after!.etag, before!.etag);
   assert.notEqual(before!.etag, '0102');
+
+  await storage.replace('file', new Uint8Array([1, 2]));
+  await fs.utimes(file, fixed, fixed);
+  const replaced = await storage.stat('file');
+  assert.notEqual((await fs.stat(file, { bigint: true })).ino, initial.ino);
+  assert.equal(replaced!.modifiedAt, after!.modifiedAt);
+  assert.notEqual(replaced!.etag, after!.etag);
 });
 
 test('a metadata request from before a write cannot refill the cache', async () => {

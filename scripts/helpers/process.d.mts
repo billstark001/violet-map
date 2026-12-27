@@ -17,3 +17,5 @@ export function waitForProcessOutput(
   label: string,
   timeoutMs?: number,
 ): Promise<RegExpMatchArray>;
+export function freePort(): Promise<number>;
+export function listenForBrowser(server: import('node:net').Server): Promise<void>;

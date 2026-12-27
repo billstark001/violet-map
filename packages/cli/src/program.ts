@@ -270,6 +270,19 @@ export function createProgram(): Command {
     });
   }
   const assets = child(program, 'assets', 'Extract Minecraft assets and generate data');
+  action<GlobalOptions & { dir: string }>(
+    child(
+      assets,
+      'import-client',
+      'Extract a local Minecraft client, biomes and dimension lighting for map publication',
+    )
+      .argument('<jar>', 'local Java release client')
+      .requiredOption('--dir <path>', 'new, private output directory'),
+    async (options, [jar]) => {
+      const { importClient } = await import('./commands/importClient.js');
+      console.log(JSON.stringify(await importClient(jar, options.dir), null, 2));
+    },
+  );
   for (const name of ['list', 'extract', 'extract-all', 'generate-biomes', 'generate-dimensions'] as const) {
     const command = child(assets, name, name.replaceAll('-', ' '));
     if (name === 'list' || name === 'extract-all') command.option('--include-snapshots', 'include snapshot versions');
@@ -361,6 +374,17 @@ export function createProgram(): Command {
     await runProfileMca({ ...options, region });
   });
   const world = child(program, 'world', 'World file operations');
+  action<GlobalOptions & import('./commands/worldPublish.js').WorldPublishOptions>(
+    child(world, 'publish', 'Export a closed Java save and publish changed terrain to public storage')
+      .requiredOption('--from <dir>', 'stable local Java save')
+      .requiredOption('--world <name>', 'published world name')
+      .option('--top-map', 'enable surface tiles for every dimension and keep them updated on subsequent publishes')
+      .requiredOption('--server-config <file>', 'offline snapshot publisher configuration'),
+    async (options) => {
+      const { publishWorld } = await import('./commands/worldPublish.js');
+      console.log(JSON.stringify(await publishWorld(options), null, 2));
+    },
+  );
   const sync = s3Options(
     child(world, 'sync', 'Synchronize a local archive using identity verification')
       .requiredOption('--from <dir>', 'local source world archive')

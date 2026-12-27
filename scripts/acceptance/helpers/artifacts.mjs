@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stopProcess, waitForProcessOutput } from '../../helpers/process.mjs';
+import { freePort, stopProcess, waitForProcessOutput } from '../../helpers/process.mjs';
 export const project = fileURLToPath(new URL('../../../', import.meta.url));
 export const cleanEnv = { ...process.env, NODE_OPTIONS: '', NODE_PATH: '' };
 for (const key of Object.keys(cleanEnv))
@@ -14,13 +13,6 @@ for (const key of Object.keys(cleanEnv))
   )
     delete cleanEnv[key];
 
-async function freePort() {
-  const server = net.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 export async function boot(artifact, env, cwd, { legacySignals = false } = {}) {
   // Archived artifacts predate ephemeral-port configuration. Keep that fixture policy here.
   const port = legacySignals ? await freePort() : 0;

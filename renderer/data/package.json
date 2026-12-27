@@ -1,0 +1,16 @@
+{
+  "name": "@violet-renderer/data",
+  "version": "0.1.0",
+  "files": [
+    "assets",
+    "*.json",
+    "*.tsv",
+    "*.d.ts"
+  ],
+  "exports": {
+    "./mesh": {
+      "types": "./mesh.d.ts"
+    },
+    "./*": "./*"
+  }
+}

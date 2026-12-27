@@ -1,11 +1,10 @@
-import { chromiumExecutablePath } from '../helpers/browser.mjs';
+import { launchTestBrowser } from '../helpers/browser.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
 import { createApp } from '../../packages/server/src/app.js';
 import { createServices } from '../../packages/server/src/services.js';
 import { loadServerConfig } from '../../packages/server/src/configuration.js';
@@ -55,10 +54,7 @@ test(
       : '/';
     const site = await startStaticSite(root, 'admin', base, apiBase);
     t.after(() => site.close());
-    const browser = await chromium.launch({
-      executablePath: chromiumExecutablePath(),
-      headless: true,
-    });
+    const browser = await launchTestBrowser();
     t.after(() => browser.close());
     const page = await browser.newPage({ locale: 'en-US' });
     const errors: string[] = [];

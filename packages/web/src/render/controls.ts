@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import { type PerspectiveCamera, OrthographicCamera, type ActiveCamera, Vector3 } from './camera';
 import { FAST_MOVEMENT_KEYS, FLY_MOVEMENT_KEYS, TOP_MOVEMENT_KEYS } from '../view/navigationKeys';
 
 export interface FlyView {
@@ -16,10 +16,13 @@ export interface TopView {
   zoom: number;
 }
 
-export type TopDownCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
+export type TopDownCamera = PerspectiveCamera | OrthographicCamera;
 
 const FLY_KEYS = new Set<string>(FLY_MOVEMENT_KEYS);
 const TOP_KEYS = new Set<string>(TOP_MOVEMENT_KEYS);
+const FLY_PITCH_LIMIT = Math.PI / 2 - 0.01;
+const FULL_YAW_PITCH = (80 * Math.PI) / 180;
+const RADIANS_PER_PIXEL = 0.0025;
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -35,16 +38,36 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
 
 /** Consume only camera keys, preserving editing shortcuts and clearing releases
  * even when focus moved into an input while the key was held. */
-function handleMovementKey(e: KeyboardEvent, keys: Set<string>, supported: ReadonlySet<string>): void {
+function handleMovementKey(
+  e: KeyboardEvent,
+  keys: Set<string>,
+  supported: ReadonlySet<string>,
+  canvas: HTMLElement,
+): void {
+  // Prefer physical keys across layouts. Some keyboards deliver a usable
+  // letter but no physical code. Apply the same mapping on release.
+  let code = e.code;
+  if (!code || code === 'Unidentified') {
+    if (/^[wasdr]$/i.test(e.key)) code = 'Key' + e.key.toUpperCase();
+    else if (e.key === ' ') code = 'Space';
+    else code = e.key;
+  }
   if (e.type === 'keyup') {
-    keys.delete(e.code);
+    keys.delete(code);
     // macOS may omit the other key releases while Command is held.
-    if (e.code === 'MetaLeft' || e.code === 'MetaRight') keys.clear();
+    if (code === 'MetaLeft' || code === 'MetaRight' || code === 'Meta') keys.clear();
     return;
   }
-  if (e.defaultPrevented || e.isComposing || !supported.has(e.code) || isInteractiveTarget(e.target)) return;
+  if (e.defaultPrevented || !supported.has(code) || isInteractiveTarget(e.target)) return;
+  // An IME can flag one key in a chord as composing on a non-editable
+  // canvas. Only accept physical navigation there when the map owns input.
+  if (
+    e.isComposing &&
+    !(e.target === canvas && (document.activeElement === canvas || document.pointerLockElement === canvas))
+  )
+    return;
   e.preventDefault();
-  keys.add(e.code);
+  keys.add(code);
 }
 
 function focusViewport(dom: HTMLElement): void {
@@ -59,12 +82,110 @@ export function normalizeFlyYaw(yaw: number): number {
 }
 
 export function clampFlyPitch(pitch: number): number {
-  return Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, Number.isFinite(pitch) ? pitch : 0));
+  return Math.max(-FLY_PITCH_LIMIT, Math.min(FLY_PITCH_LIMIT, Number.isFinite(pitch) ? pitch : 0));
+}
+
+/** Near vertical, world yaw mostly spins the image around the sight line.
+ * Ease down to 10% at either stop while keeping heading controllable. */
+function yawSensitivity(pitch: number): number {
+  if (Math.abs(pitch) <= FULL_YAW_PITCH) return 1;
+  const t = (Math.abs(pitch) - FULL_YAW_PITCH) / (FLY_PITCH_LIMIT - FULL_YAW_PITCH);
+  return 1 - 0.9 * t * t * (3 - 2 * t);
+}
+
+/** Preserve a sustained fast horizontal sweep across the yaw wrap. */
+class YawInput {
+  private previous = 0;
+  private previousTime = 0;
+  private pending = false;
+  private movement = 0;
+
+  add(pixels: number, time: number) {
+    const delta = pixels * RADIANS_PER_PIXEL;
+    if (!Number.isFinite(delta) || Math.abs(delta) > 2 * Math.PI) {
+      this.previous = 0;
+      this.pending = false;
+      return;
+    }
+    const ratio = this.previous ? delta / this.previous : 0;
+    const elapsed = time - this.previousTime;
+    const continuing = elapsed >= 0 && elapsed <= 50 && ratio >= 0.5 && ratio <= 2;
+    if (this.pending && continuing) this.movement += this.previous;
+    this.pending = !continuing && Math.abs(delta) > Math.PI / 4;
+    if (!this.pending) this.movement += delta;
+    this.previous = delta;
+    this.previousTime = time;
+  }
+
+  take(): number {
+    const movement = this.movement;
+    this.movement = 0;
+    return movement;
+  }
+
+  reset() {
+    this.previous = 0;
+    this.pending = false;
+    this.movement = 0;
+  }
+}
+
+/** A vertical jump while sweeping sideways can be much smaller than a
+ * full turn. Reject a short burst independently of X. Never replay it when
+ * vertical movement resumes, since that can snap directly to a pitch stop. */
+class PitchInput {
+  private horizontalUntil = -Infinity;
+  private previousTime = -Infinity;
+  private run = 0;
+  private movement = 0;
+  rejected = 0;
+  limited = 0;
+  peakPixels = 0;
+
+  add(x: number, y: number, time: number) {
+    if (!Number.isFinite(y) || Math.abs(y) > (Math.PI * 2) / RADIANS_PER_PIXEL) {
+      this.rejected++;
+      this.run = 0;
+      return;
+    }
+    const size = Math.abs(y);
+    this.peakPixels = Math.max(this.peakPixels, size);
+    if (time < this.previousTime || time - this.previousTime > 50) this.run = 0;
+    this.previousTime = time;
+    if (size > 32) {
+      const direction = Math.sign(y);
+      this.run = Math.sign(this.run) === direction ? this.run + direction : direction;
+      if (Math.abs(this.run) < 3 && (time <= this.horizontalUntil || size * RADIANS_PER_PIXEL > Math.PI / 4)) {
+        this.rejected++;
+        return;
+      }
+      this.horizontalUntil = -Infinity;
+    } else {
+      this.run = 0;
+      if (Number.isFinite(x) && Math.abs(x) >= Math.max(2, 2 * size)) this.horizontalUntil = time + 65;
+    }
+    this.movement += y * RADIANS_PER_PIXEL;
+  }
+
+  take(dt: number) {
+    // Do not feed a backlog into subsequent frames after a long frame.
+    const limit = Math.min(Math.PI / 8, Math.max(Math.PI / 18, dt * 5 * Math.PI));
+    const value = Math.max(-limit, Math.min(limit, this.movement));
+    if (value !== this.movement) this.limited++;
+    this.movement = 0;
+    return value;
+  }
+
+  reset() {
+    this.horizontalUntil = this.previousTime = -Infinity;
+    this.run = this.movement = 0;
+  }
 }
 
 /** Pointer-lock flight with WASD, Space/Shift and Control/R acceleration. Call
  * update with elapsed seconds; dispose disables movement and releases the lock. */
 export class FlyControls {
+  private alwaysFast = false;
   private keys = new Set<string>();
   private enabled = true;
   private yaw = 0;
@@ -72,46 +193,90 @@ export class FlyControls {
   private baseSpeed = 12;
   private fastMultiplier = 4;
   inertiaEnabled = false;
-  velocity = new THREE.Vector3();
+  velocity = new Vector3();
   acceleration = 48;
   damping = 4.5;
-  private readonly forward = new THREE.Vector3();
-  private readonly right = new THREE.Vector3();
-  private readonly move = new THREE.Vector3();
+  private readonly forward = new Vector3();
+  private readonly right = new Vector3();
+  private readonly move = new Vector3();
+  private readonly lookX = new YawInput();
+  private readonly lookY = new PitchInput();
+  private readonly movementEvent = typeof window.PointerEvent === 'function' ? 'pointermove' : 'mousemove';
+  private lockMode: 'idle' | 'raw-requested' | 'standard' | 'denied' = 'idle';
+  private samples = 0;
+  private resetLook = () => {
+    this.lookX.reset();
+    this.lookY.reset();
+  };
   private onMouseMove = (e: MouseEvent) => {
     if (!this.enabled) return;
     if (document.pointerLockElement !== this.dom) return;
-    this.yaw = normalizeFlyYaw(this.yaw - e.movementX * 0.0025);
-    this.pitch = clampFlyPitch(this.pitch - e.movementY * 0.0025);
+    const pointer = e as PointerEvent;
+    if (pointer.pointerType && pointer.pointerType !== 'mouse') return;
+    const events = pointer.getCoalescedEvents?.();
+    if (events?.length) for (const sample of events) this.addLookSample(sample);
+    else this.addLookSample(e);
   };
+  private addLookSample(e: MouseEvent) {
+    this.samples++;
+    this.lookX.add(e.movementX, e.timeStamp);
+    this.lookY.add(e.movementX, e.movementY, e.timeStamp);
+  }
+  inputDiagnostics() {
+    return {
+      lockMode: this.lockMode,
+      source: this.movementEvent,
+      samples: this.samples,
+      peakVerticalPixels: this.lookY.peakPixels,
+      rejectedVerticalSamples: this.lookY.rejected,
+      limitedPitchFrames: this.lookY.limited,
+    };
+  }
   private onKey = (e: KeyboardEvent) => {
     if (!this.enabled) return;
-    handleMovementKey(e, this.keys, FLY_KEYS);
+    handleMovementKey(e, this.keys, FLY_KEYS, this.dom);
   };
-  private onClick = () => {
+  private onClick = async () => {
     if (!this.enabled) return;
     focusViewport(this.dom);
+    if (document.pointerLockElement === this.dom || !this.dom.requestPointerLock) return;
     try {
-      void this.dom.requestPointerLock?.()?.catch(() => {});
-    } catch {
-      // Sandboxed or unsupported browsers can deny pointer lock synchronously.
+      this.lockMode = 'raw-requested';
+      await this.dom.requestPointerLock({ unadjustedMovement: true });
+    } catch (error) {
+      if (
+        !(error instanceof DOMException && error.name === 'NotSupportedError') ||
+        !this.enabled ||
+        document.pointerLockElement
+      ) {
+        this.lockMode = 'denied';
+        return;
+      }
+      try {
+        this.lockMode = 'standard';
+        await this.dom.requestPointerLock();
+      } catch {
+        this.lockMode = 'denied';
+      }
     }
+    if (!this.enabled && document.pointerLockElement === this.dom) document.exitPointerLock();
   };
   private onBlur = () => {
+    this.resetLook();
     this.keys.clear();
     if (!this.inertiaEnabled) this.velocity.set(0, 0, 0);
   };
 
   constructor(
     private dom: HTMLElement,
-    private camera: THREE.Camera,
+    private camera: ActiveCamera,
     initial?: Pick<FlyView, 'yaw' | 'pitch'>,
   ) {
-    camera.rotation.order = 'YXZ';
     if (initial) this.setAngles(initial.yaw, initial.pitch);
     else this.syncFromCamera();
     dom.addEventListener('click', this.onClick);
-    document.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener('pointerlockchange', this.resetLook);
+    document.addEventListener(this.movementEvent, this.onMouseMove);
     document.addEventListener('keydown', this.onKey, { capture: true, passive: false });
     document.addEventListener('keyup', this.onKey, true);
     window.addEventListener('blur', this.onBlur);
@@ -119,16 +284,21 @@ export class FlyControls {
 
   update(dt: number) {
     if (!this.enabled) return;
+    // Clamp once per frame so cancelling deltas at a pitch stop don't drift.
+    const pitch = clampFlyPitch(this.pitch - this.lookY.take(dt));
+    this.yaw = normalizeFlyYaw(this.yaw - this.lookX.take() * yawSensitivity((this.pitch + pitch) / 2));
+    this.pitch = pitch;
     this.camera.rotation.set(this.pitch, this.yaw, 0);
-    const multiplier = FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
+    const multiplier =
+      this.alwaysFast || FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
     const speed = this.baseSpeed * multiplier;
     this.forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.right.set(-this.forward.z, 0, this.forward.x);
     this.move.set(0, 0, 0);
-    if (this.keys.has('KeyW')) this.move.add(this.forward);
-    if (this.keys.has('KeyS')) this.move.sub(this.forward);
-    if (this.keys.has('KeyD')) this.move.add(this.right);
-    if (this.keys.has('KeyA')) this.move.sub(this.right);
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.move.add(this.forward);
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.move.sub(this.forward);
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.move.add(this.right);
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.move.sub(this.right);
     if (this.keys.has('Space')) this.move.y += 1;
     if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) this.move.y -= 1;
 
@@ -149,6 +319,7 @@ export class FlyControls {
   }
 
   setAngles(yaw: number, pitch: number) {
+    this.resetLook();
     this.yaw = normalizeFlyYaw(yaw);
     this.pitch = clampFlyPitch(pitch);
     this.camera.rotation.set(this.pitch, this.yaw, 0);
@@ -159,7 +330,8 @@ export class FlyControls {
     this.velocity.set(0, 0, 0);
   }
 
-  setFastMultiplier(value: number) {
+  setFastMultiplier(value: number, alwaysFast = false) {
+    this.alwaysFast = alwaysFast;
     this.fastMultiplier = Math.max(1, Math.min(16, Number.isFinite(value) ? value : 4));
   }
 
@@ -171,14 +343,14 @@ export class FlyControls {
   setEnabled(value: boolean) {
     if (this.enabled === value) return;
     this.enabled = value;
+    this.resetLook();
     this.keys.clear();
     this.velocity.set(0, 0, 0);
     if (!value && document.pointerLockElement === this.dom) document.exitPointerLock();
   }
 
   syncFromCamera() {
-    this.yaw = normalizeFlyYaw(this.camera.rotation.y);
-    this.pitch = clampFlyPitch(this.camera.rotation.x);
+    this.setAngles(this.camera.rotation.y, this.camera.rotation.x);
   }
 
   getView(): FlyView {
@@ -194,7 +366,8 @@ export class FlyControls {
   dispose() {
     this.setEnabled(false);
     this.dom.removeEventListener('click', this.onClick);
-    document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('pointerlockchange', this.resetLook);
+    document.removeEventListener(this.movementEvent, this.onMouseMove);
     document.removeEventListener('keydown', this.onKey, true);
     document.removeEventListener('keyup', this.onKey, true);
     window.removeEventListener('blur', this.onBlur);
@@ -204,27 +377,27 @@ export class FlyControls {
 /** Top-down pan/zoom for orthographic and perspective cameras. Drag ownership
  * ends on pointer loss, blur, disable or dispose; update receives seconds. */
 export class TopDownControls {
+  private alwaysFast = false;
   private keys = new Set<string>();
   private enabled = true;
   private baseSpeed = 96;
   private fastMultiplier = 4;
   private dragging = false;
   private capturedPointerId: number | null = null;
-  private readonly move = new THREE.Vector3();
+  private readonly move = new Vector3();
   private readonly onKey = (e: KeyboardEvent) => {
     if (!this.enabled) return;
-    handleMovementKey(e, this.keys, TOP_KEYS);
+    handleMovementKey(e, this.keys, TOP_KEYS, this.dom);
   };
   private readonly onWheel = (e: WheelEvent) => {
     if (!this.enabled) return;
     e.preventDefault();
     const factor = Math.exp(-e.deltaY * 0.0015);
-    if (this.camera instanceof THREE.OrthographicCamera) {
+    if (this.camera instanceof OrthographicCamera) {
       this.camera.zoom = Math.max(0.05, Math.min(32, this.camera.zoom * factor));
     } else {
       this.camera.position.y = Math.max(32, Math.min(4096, this.camera.position.y / factor));
     }
-    this.camera.updateProjectionMatrix();
   };
   private readonly onPointerDown = (e: PointerEvent) => {
     if (!this.enabled) return;
@@ -254,7 +427,6 @@ export class TopDownControls {
     private camera: TopDownCamera,
     initial?: Partial<TopView>,
   ) {
-    this.camera.rotation.order = 'YXZ';
     this.lockTopDown();
     if (initial) {
       this.camera.position.set(
@@ -262,13 +434,12 @@ export class TopDownControls {
         Number.isFinite(initial.y) ? initial.y! : this.camera.position.y,
         Number.isFinite(initial.z) ? initial.z! : this.camera.position.z,
       );
-      if (this.camera instanceof THREE.OrthographicCamera) {
+      if (this.camera instanceof OrthographicCamera) {
         this.camera.zoom = Math.max(
           0.05,
           Math.min(32, Number.isFinite(initial.zoom) ? initial.zoom! : this.camera.zoom),
         );
       }
-      this.camera.updateProjectionMatrix();
     }
     document.addEventListener('keydown', this.onKey, { capture: true, passive: false });
     document.addEventListener('keyup', this.onKey, true);
@@ -284,14 +455,15 @@ export class TopDownControls {
   update(dt: number) {
     if (!this.enabled) return;
     this.lockTopDown();
-    const multiplier = FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
+    const multiplier =
+      this.alwaysFast || FAST_MOVEMENT_KEYS.some((key) => this.keys.has(key)) ? this.fastMultiplier : 1;
     this.move.set(0, 0, 0);
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.move.z -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.move.z += 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.move.x += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.move.x -= 1;
     const scale =
-      this.camera instanceof THREE.OrthographicCamera
+      this.camera instanceof OrthographicCamera
         ? 1 / Math.sqrt(this.camera.zoom)
         : Math.max(0.25, this.camera.position.y / 512);
     if (this.move.lengthSq() > 0)
@@ -303,12 +475,13 @@ export class TopDownControls {
     this.lockTopDown();
   }
 
-  setFastMultiplier(value: number) {
+  setFastMultiplier(value: number, alwaysFast = false) {
+    this.alwaysFast = alwaysFast;
     this.fastMultiplier = Math.max(1, Math.min(16, Number.isFinite(value) ? value : 4));
   }
 
   resize(aspect: number, frustumHeight: number) {
-    if (this.camera instanceof THREE.OrthographicCamera) {
+    if (this.camera instanceof OrthographicCamera) {
       this.camera.left = (-frustumHeight * aspect) / 2;
       this.camera.right = (frustumHeight * aspect) / 2;
       this.camera.top = frustumHeight / 2;
@@ -316,7 +489,6 @@ export class TopDownControls {
     } else {
       this.camera.aspect = aspect;
     }
-    this.camera.updateProjectionMatrix();
   }
 
   setEnabled(value: boolean) {
@@ -335,8 +507,7 @@ export class TopDownControls {
       x: this.camera.position.x,
       y: this.camera.position.y,
       z: this.camera.position.z,
-      zoom:
-        this.camera instanceof THREE.OrthographicCamera ? this.camera.zoom : 512 / Math.max(1, this.camera.position.y),
+      zoom: this.camera instanceof OrthographicCamera ? this.camera.zoom : 512 / Math.max(1, this.camera.position.y),
     };
   }
 
@@ -366,11 +537,9 @@ export class TopDownControls {
 
   private worldPerPixel(): number {
     const height = Math.max(1, this.dom.clientHeight);
-    if (this.camera instanceof THREE.OrthographicCamera) {
+    if (this.camera instanceof OrthographicCamera) {
       return (this.camera.top - this.camera.bottom) / this.camera.zoom / height;
     }
-    return (
-      (2 * Math.max(1, this.camera.position.y) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5)) / height
-    );
+    return (2 * Math.max(1, this.camera.position.y) * Math.tan(((this.camera.fov * Math.PI) / 180) * 0.5)) / height;
   }
 }

@@ -1,17 +1,8 @@
+import type { RenderLayer } from '@violet-renderer/data/mesh';
+
 export type Direction = 'down' | 'up' | 'north' | 'south' | 'west' | 'east';
 
 export { applyBlockInfoOverrides, createBlockInfoMap, type BlockDefinition } from './blockInfo.js';
-
-export type RenderLayer =
-  | 'opaque'
-  | 'opaqueTiled'
-  | 'cutout'
-  | 'translucent'
-  /** Resource-driven block entities / entities. Kept separate so the viewer
-   * can apply its full-chunk radius policy without affecting terrain. */
-  | 'specialOpaque'
-  | 'specialCutout'
-  | 'specialTranslucent';
 
 export type TintType = 'none' | 'grass' | 'foliage' | 'water' | 'redstone' | 'stem' | 'attachedStem';
 

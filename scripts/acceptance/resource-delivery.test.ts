@@ -1,12 +1,11 @@
-import { chromiumExecutablePath } from '../helpers/browser.mjs';
-import { stopProcess, waitForProcessOutput } from '../helpers/process.mjs';
+import { launchTestBrowser } from '../helpers/browser.mjs';
+import { freePort, stopProcess, waitForProcessOutput } from '../helpers/process.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
-import { chromium } from 'playwright';
 import type { ResourceRef, ResourceKind } from '../../packages/core/src/resources.js';
 
 test(
@@ -88,22 +87,22 @@ test(
       ),
     );
     const origins = servers.map((server) => `http://127.0.0.1:${(server.address() as { port: number }).port}`);
-    const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '0'], {
-      cwd: fileURLToPath(new URL('../../packages/web/', import.meta.url)),
-      env: { ...process.env, FORCE_COLOR: '0' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const vite = spawn(
+      process.execPath,
+      ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(await freePort())],
+      {
+        cwd: fileURLToPath(new URL('../../packages/web/', import.meta.url)),
+        env: { ...process.env, FORCE_COLOR: '0' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
     t.after(() => stopProcess(vite));
     stage = 'starting Vite';
     vite.stderr.on('data', (bytes) => diagnostics.push(String(bytes)));
     vite.stdout.on('data', (bytes) => diagnostics.push(String(bytes)));
     const [origin] = await waitForProcessOutput(vite, /http:\/\/127\.0\.0\.1:\d+(?=\/|\s)/, 'Vite');
     stage = 'launching browser';
-    const browser = await chromium.launch({
-      timeout: 15_000,
-      executablePath: chromiumExecutablePath(),
-      headless: true,
-    });
+    const browser = await launchTestBrowser({ timeout: 15_000 });
     t.after(() => browser.close());
     const context = await browser.newContext();
     await context.addCookies([{ name: 'private-session', value: 'must-not-leak', url: origins[0] }]);
@@ -220,6 +219,7 @@ test(
         cache: { memoryBytes: 0 },
         delivery: {
           mode: 'public',
+          objectSuffix: '.bin',
           targetMount: { backend: 'data', prefix: 'public' },
           publicBaseUrl: publicOrigin + '/public/',
         },
@@ -260,7 +260,10 @@ test(
       { bindingId: 'main', layerId: layer.layerId, dimension: 'minecraft:overworld', enabled: true, order: 0 },
       map.revision,
     );
-    const first = await writer.resources.publication.publish(null);
+    writer.resources.publication.start(null);
+    await writer.resources.publication.drain();
+    assert.equal(writer.resources.publication.taskStatus()!.state, 'ready');
+    const first = (await writer.resources.store!.head())!;
     const before = {
       generated: writer.resources.repository!.metrics.generation,
       uploaded: writer.resources.target!.metrics.uploadedBytes,
@@ -271,12 +274,34 @@ test(
       { ...layer, revision: 2, features: [{ ...feature, position: [2, 0, 0] }] },
       layer.revision,
     );
-    const second = await writer.resources.publication.publish(first.publicationId);
+    const task = writer.resources.publication.start(
+      first.publicationId,
+      [
+        { kind: 'chunk', world: 'fixture', dimension: 'minecraft:overworld', cx: 0, cz: 0 },
+        { kind: 'atlas', textureSetId: 'default' },
+        { kind: 'top-map-tile', world: 'fixture', dimension: 'minecraft:overworld', rx: 0, rz: 0 },
+        {
+          kind: 'overlay-media',
+          mapId: map.mapId,
+          dimension: 'minecraft:overworld',
+          assetId: media.document.assetId,
+          versionId: media.version.versionId,
+        },
+      ],
+      'fixture',
+    );
+    assert.equal(task.result, undefined);
+    await writer.resources.publication.drain();
+    const ready = writer.resources.publication.taskStatus(task.id)!;
+    assert.equal(ready.state, 'ready', JSON.stringify(ready));
+    const second = (await writer.resources.store!.head())!;
     assert.notEqual(second.publicationId, first.publicationId);
     assert.equal(writer.resources.repository!.metrics.generation, before.generated);
     assert.equal(writer.resources.target!.metrics.uploadedBytes, before.uploaded);
     await writer.close();
     settings.deployment.profile = 'public';
+    // The public reader needs no access to the target bucket credentials.
+    Reflect.deleteProperty(settings.resources.delivery, 'targetMount');
     settings.features = { contentReads: false, contentWrites: false };
     settings.resources.roles = ['serve'];
     await fs.writeFile(file, JSON.stringify(settings));
@@ -296,21 +321,27 @@ test(
       },
     });
     t.after(() => closeServer(api));
-    const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '0'], {
-      cwd: fileURLToPath(new URL('../../packages/web/', import.meta.url)),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const vite = spawn(
+      process.execPath,
+      ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(await freePort())],
+      {
+        cwd: fileURLToPath(new URL('../../packages/web/', import.meta.url)),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
     t.after(() => stopProcess(vite));
     const [origin] = await waitForProcessOutput(vite, /http:\/\/127\.0\.0\.1:\d+(?=\/|\s)/, 'Vite');
-    const browser = await chromium.launch({
-      executablePath: chromiumExecutablePath(),
-      headless: true,
-    });
+    const browser = await launchTestBrowser();
     t.after(() => browser.close());
     const page = await browser.newPage();
     await page.goto(`${origin}/test/resource-delivery-browser.html?api=${encodeURIComponent(await serverOrigin(api))}`);
     await page.waitForFunction(() => typeof (window as any).readPublication === 'function');
     publicRequests = 0;
+    const direct = await browser.newPage();
+    await direct.goto(
+      `${origin}/test/resource-delivery-browser.html?api=${encodeURIComponent(await serverOrigin(api))}`,
+    );
+    await direct.waitForFunction(() => typeof (window as any).readResource === 'function');
     const result = await page.evaluate(
       async (args) => (window as any).readPublication(...args),
       [map.mapId, media.document.assetId, media.version.versionId],
@@ -318,6 +349,17 @@ test(
     assert.equal(result.viewId, second.publicationId);
     assert.deepEqual(result.formats, ['chunk-msgpack-v1', 'atlas-manifest-v1', 'png', 'topmap-msgpack-v6', 'png']);
     assert.equal(apiBodies, 0);
-    assert.equal(publicRequests, 5);
+    assert.equal(publicRequests, 6, 'five bodies and the public region index');
+    publicRequests = 0;
+    const references = ready.result!.resources.flatMap((entry) =>
+      'resource' in entry ? [entry.resource] : 'manifest' in entry ? [entry.manifest, entry.image] : [],
+    );
+    assert.equal(references.length, 5);
+    for (const ref of references) {
+      const downloaded = await direct.evaluate(async (value) => (window as any).readResource(value), ref);
+      assert.equal(createHash('sha256').update(new Uint8Array(downloaded)).digest('hex'), ref.artifact.digest);
+    }
+    assert.equal(apiBodies, 0);
+    assert.equal(publicRequests, 5, 'online readiness links use the same anonymous browser downloader');
   },
 );

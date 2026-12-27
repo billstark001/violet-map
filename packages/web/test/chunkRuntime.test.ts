@@ -9,8 +9,58 @@ import { ChunkRuntime } from '../src/runtime/chunkRuntime.js';
 import { encode } from '@msgpack/msgpack';
 import { chunkKey } from '../src/worker/protocol.js';
 
+test('preloading keeps scheduling until its buffer budget, first live view or disposal', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const ticks: string[] = [];
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    terrain: { setView() {}, meshBytes: 0, dispose() {} },
+    budget: { workerBytes: 1024 },
+    requests: new AbortController(),
+    scheduler: new ChunkScheduler(),
+    metrics: new LoadingMetrics(),
+    chunks: new Map(),
+    deferredMeshTimers: new Map(),
+    meshJobs: new Map(),
+    workers: [],
+    tick(view: string) {
+      ticks.push(view);
+    },
+  });
+  runtime.preload('initial', assert.fail);
+  t.mock.timers.tick(80);
+  assert.deepEqual(ticks, ['initial', 'initial']);
+  runtime.terrain.meshBytes = 128;
+  t.mock.timers.tick(500);
+  assert.equal(ticks.length, 2);
+  runtime.update('live', performance.now(), true);
+  runtime.terrain.meshBytes = 0;
+  t.mock.timers.tick(500);
+  assert.deepEqual(ticks, ['initial', 'initial', 'live']);
+  runtime.preload('cancelled', assert.fail);
+  runtime.dispose();
+  t.mock.timers.tick(500);
+  assert.equal(ticks.length, 4);
+});
+
+test('a failing preload stops its timer and reports once', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let calls = 0;
+  const failures: unknown[] = [];
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    terrain: { setView() {}, meshBytes: 0 },
+    budget: { workerBytes: 1024 },
+    tick() {
+      if (++calls > 1) throw new Error('scheduler failed');
+    },
+  });
+  runtime.preload('initial', (error: unknown) => failures.push(String(error)));
+  t.mock.timers.tick(500);
+  assert.equal(calls, 2);
+  assert.deepEqual(failures, ['Error: scheduler failed']);
+});
+
 // Drive a mesh request through the real cache/error path, with only the worker
-// boundary replaced. No browser globals or WebGL context are needed.
+// boundary replaced. No browser globals or GPU device are needed.
 test('a failed Worker send revokes the remaining dispatch plan and releases its execution slots', async (t) => {
   const entries = [0, 4].map((cx, index) => ({
     key: chunkKey('world', 'minecraft:overworld', cx, 0),
@@ -486,7 +536,7 @@ test('a known neighborhood hits cached geometry before restoring any worker colu
   const manager = Object.assign(Object.create(ChunkRuntime.prototype), {
     metrics: new LoadingMetrics(),
     chunks: new Map(entries.map((e) => [e.key, e])),
-    opts: { sourceScope: 'scope', world: 'world', dimension: 'minecraft:overworld', renderKey: 'r' },
+    opts: { sourceScope: 'scope', world: 'world', dimension: 'minecraft:overworld', renderRoot: 'r' },
     workers: [{}],
     meshJobs: new Map(),
     versionCounter: 0,
@@ -510,6 +560,79 @@ test('a known neighborhood hits cached geometry before restoring any worker colu
   assert.equal(manager.meshJobs.size, 0);
   assert.equal(manager.workerExecution().activeTasks, 0);
   await clearMeshCache();
+});
+
+test('late neighbor digests repair provisional full and LOD boundaries even without a chunkReady', async (t) => {
+  await import('fake-indexeddb/auto');
+  const { clearMeshCache, putCachedMesh, setMeshCacheEnabled } = await import('../src/resources/meshCache.js');
+  setMeshCacheEnabled(true);
+  await clearMeshCache();
+  t.after(clearMeshCache);
+  for (const kind of ['full', 'lod'] as const) {
+    const step = kind === 'full' ? 1 : 2;
+    const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+      opts: { world: 'world', dimension: 'minecraft:overworld', renderRoot: 'r', sourceScope: kind },
+      chunks: new Map(),
+      meshJobs: new Map(),
+      metrics: new LoadingMetrics(),
+      workers: [{ postMessage() {} }],
+      activity: { meshRequests: 0, meshApplications: 0 },
+      versionCounter: 0,
+      fullCacheHits: 0,
+      lodCacheHits: 0,
+      scheduler: { notify() {}, shouldAcceptMeshResult: () => true, demandFor: () => ({ targetStep: step }) },
+      terrain: {
+        replace: () => ({ displayed: kind, displayedLodStep: step }),
+        updateSurface() {},
+      },
+      flushMeshQueue() {},
+      reportStats() {},
+    });
+    for (let dz = -2; dz <= 1; dz++) for (let dx = -1; dx <= 2; dx++) runtime.ensureEntry(dx, dz).state = 'absent';
+    const center = runtime.ensureEntry(0, 0);
+    Object.assign(center, { state: 'stored', contentDigest: 'center' });
+    const late = runtime.ensureEntry(1, kind === 'full' ? 0 : -1);
+    late.state = 'resolving';
+    const warm = runtime.ensureEntry(1, 1 + late.cz);
+    Object.assign(warm, { state: 'stored', contentDigest: 'warm', displayed: 'full' });
+    const partial = runtime.neighborhoodCacheParts(center);
+    assert.equal(partial.stable, false);
+    const version = runtime.beginPendingMesh(center, kind, step, partial);
+    runtime.dispatchWorkerMesh(center, kind, step, version, 0);
+    assert.equal(runtime.meshJobs.get(version).cacheParts, null);
+    const finish = () =>
+      runtime.handleMessage(
+        kind === 'full'
+          ? { type: 'meshResult', version, key: center.key, sections: [] }
+          : { type: 'lodResult', version, key: center.key, step, mesh: null },
+        0,
+      );
+    if (kind === 'full') finish();
+    const resolution = { head: { renderRoot: 'r' }, cx: late.cx, cz: late.cz, contentDigest: 'late' };
+    runtime.handleFetchedResolution(resolution);
+    if (kind === 'lod') finish();
+    assert.equal(center.dirty, true, 'the provisional result cannot clear a later invalidation');
+    assert.equal(center.dirtyToken, 1);
+    assert.equal(warm.dirtyToken, 0);
+    assert.equal(late.state, 'hashed');
+    runtime.handleFetchedResolution(resolution);
+    assert.equal(center.dirtyToken, 1, 'duplicate metadata must not repeat the repair');
+    const complete = runtime.neighborhoodCacheParts(center);
+    assert.equal(complete.stable, true);
+    await putCachedMesh(
+      { ...complete.parts, step },
+      kind === 'full' ? { mode: kind, sections: [] } : { mode: kind, mesh: null },
+    );
+    runtime.requestMesh(center, kind, step);
+    await nextTurn();
+    assert.equal(center.dirty, false);
+    assert.equal(center.displayedUnknownMask, 0);
+    assert.equal(runtime.activity.meshRequests, 1, 'the repaired mesh was cached and required no Worker input');
+    assert.equal(runtime.activity.meshApplications, 2);
+    late.state = 'decoding';
+    runtime.handleMessage({ type: 'chunkReady', key: late.key, contentDigest: 'late', surfaceY: 64 }, 0);
+    assert.equal(center.dirtyToken, 1, 'restoring the same column must not dirty a complete mesh');
+  }
 });
 
 test('transient IO backs off without discarding displayed terrain; a worker deadline initiates recovery', async () => {
@@ -836,4 +959,24 @@ test('resource refresh ignores replacement entries, newer IO and out-of-order re
   await older;
   assert.equal(entry.contentDigest, 'f'.repeat(64));
   assert.deepEqual(queued, ['fetch']);
+
+  for (const mode of ['disposed', 'superseded', 'current']) {
+    const { manager } = fixture();
+    const failure = new Error('refresh failed');
+    let fail!: () => void;
+    globalThis.fetch = async () =>
+      new Promise<Response>((_, reject) => {
+        fail = () => reject(failure);
+      });
+    const refresh = manager.refreshResources();
+    await nextTurn();
+    if (mode === 'disposed') {
+      manager.disposed = true;
+      manager.requests.abort();
+    }
+    if (mode === 'superseded') manager.refreshSeq++;
+    fail();
+    if (mode === 'current') await assert.rejects(refresh, /refresh failed/);
+    else await refresh;
+  }
 });

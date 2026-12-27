@@ -1,21 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import * as THREE from 'three';
-import { createSharedUniforms } from '../src/render/materials.js';
+import { PerspectiveCamera } from '../src/render/camera.js';
+import type { Display } from '../src/render/display.js';
 import { OverlayScene, type OverlayFrame } from '../src/render/overlayScene.js';
 import { OverlayRuntime, type OverlayTransport } from '../src/runtime/overlayRuntime.js';
 import { createOverlayMediaLoader, type OverlayMediaLoader } from '../src/runtime/overlayMediaLoader.js';
-import { decodeOverlayMedia, type OverlayMediaResource } from '../src/render/overlayMedia.js';
+import { decodeOverlayMedia, type OverlayMediaResource, type MediaDevice } from '../src/render/overlayMedia.js';
 
 function overlayFixture(
   dependencies: Pick<OverlayTransport, 'head' | 'manifest'> & {
-    media?: OverlayMediaLoader<OverlayMediaResource>;
+    media?: OverlayMediaLoader<OverlayMediaResource, MediaDevice>;
   },
 ) {
+  let next = 0;
+  const removed: number[] = [];
+  const gpu = {
+    overlay_limit: () => 4096,
+    overlay_visible(_enabled: boolean) {},
+    overlay_frame() {},
+    overlay_curve(_order: number, _feature: string, points: Float32Array) {
+      assert.ok(points.length >= 6);
+      return ++next;
+    },
+    overlay_remove(id: number) {
+      removed.push(id);
+    },
+    overlay_order() {},
+  } as unknown as Display['gpu'];
   const display = new OverlayScene(
-    new THREE.Scene(),
-    createSharedUniforms(),
+    { gpu },
     dependencies.media === undefined ? createOverlayMediaLoader(decodeOverlayMedia) : dependencies.media,
   );
   const manager = new OverlayRuntime(display, {
@@ -23,7 +37,7 @@ function overlayFixture(
     manifest: dependencies.manifest,
     assertCurrent() {},
   });
-  return { manager, display };
+  return { manager, display, removed };
 }
 
 const manifest = (id: string) => ({
@@ -58,13 +72,11 @@ const manifest = (id: string) => ({
   media: [],
 });
 
-const renderer = { capabilities: { maxTextureSize: 4096 } } as THREE.WebGLRenderer;
-
 function frame(): OverlayFrame {
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100);
   camera.position.set(2, 2, 10);
   camera.lookAt(2, 0, 0);
-  camera.updateProjectionMatrix();
+
   return {
     camera,
     topView: false,
@@ -81,7 +93,7 @@ function frame(): OverlayFrame {
 test('context changes abort requests and ignore stale manifests, including after disable/dispose', async () => {
   const pending = new Map<string, (response: Response) => void>();
   let requests = 0;
-  const { manager, display } = overlayFixture({
+  const { manager, display, removed } = overlayFixture({
     head: async () => ({
       schemaVersion: 1,
       viewId: '1'.repeat(64),
@@ -104,16 +116,12 @@ test('context changes abort requests and ignore stale manifests, including after
   await setImmediate();
   assert.equal(manager.diagnosticSnapshot().mapId, 'new');
   assert.equal(manager.diagnosticSnapshot().features, 1);
-  display.render(renderer, frame());
+  display.render(frame());
   assert.equal(manager.diagnosticSnapshot().active, 1);
-  let geometryDisposed = 0;
-  const line = display.group.children[0] as THREE.Mesh;
-  line.geometry.addEventListener('dispose', () => {
-    geometryDisposed++;
-  });
+  const line = display.objects()[0].id;
   manager.configure('new', 'overworld', false);
-  assert.equal(display.group.children.length, 0);
-  assert.equal(geometryDisposed, 1);
+  assert.equal(display.objects().length, 0);
+  assert.deepEqual(removed, [line]);
   assert.equal(manager.diagnosticSnapshot().resourceBytes, 0);
   manager.dispose();
   manager.configure('another', 'overworld', true);
@@ -141,15 +149,15 @@ test('ETag refresh retains pinned revision objects and transient errors remain l
   });
   manager.configure('m', 'overworld', true);
   await setImmediate();
-  display.render(renderer, frame());
-  const object = display.group.children[0];
+  display.render(frame());
+  const object = display.objects()[0].id;
   await manager.refresh();
-  assert.equal(display.group.children[0], object);
+  assert.equal(display.objects()[0].id, object);
   await manager.refresh();
   assert.equal(manager.diagnosticSnapshot().features, 1);
   assert.match(manager.diagnosticSnapshot().errors[0].message, /offline/);
   manager.dispose();
-  assert.equal(display.group.children.length, 0);
+  assert.equal(display.objects().length, 0);
 });
 
 test('a stalled manifest times out, releases loading state and can be retried', async (t) => {
@@ -258,15 +266,15 @@ test('unknown and failed media leave unrelated curves active and identify the fa
   });
   manager.configure('m', 'overworld', true);
   await setImmediate();
-  display.render(renderer, frame());
-  assert.equal(display.group.children.length, 1);
+  display.render(frame());
+  assert.equal(display.objects().length, 1);
   assert.match(manager.diagnosticSnapshot().errors[0].feature, /unknown/);
   assert.match(manager.diagnosticSnapshot().errors[0].message, /unknown media/);
   known = true;
   await manager.refresh();
-  display.render(renderer, frame());
+  display.render(frame());
   await setImmediate();
-  assert.equal(display.group.children.length, 1);
+  assert.equal(display.objects().length, 1);
   assert.match(manager.diagnosticSnapshot().errors[0].message, /HTTP 503/);
   manager.dispose();
 });

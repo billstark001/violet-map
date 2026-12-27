@@ -23,6 +23,7 @@ export function serviceCapabilities(config: ServerConfig): ServiceCapabilities {
       mode: config.resources.delivery.mode,
       families: [
         'chunk',
+        ...(config.resources.delivery.mode === 'public' ? ['region-index' as const] : []),
         'texture',
         'atlas-image',
         'atlas-manifest',

@@ -96,10 +96,25 @@ S3 uses the AWS SDK's default provider chain when no provider is selected, inclu
 
 ## Optional command capabilities
 
-The only mandatory workspace package is core. Install optional peers in the same npm project as `@violet-map/cli`; a global CLI needs its peers in the global dependency environment. Versions must match the workspace release line (currently 0.4.x). `npm install @violet-map/cli @violet-map/render` enables `profile-mca`; `bake-topmap` also requires resources and storage; add `@violet-map/storage` for `world sync`, or `@violet-map/server` for explicit database administration. API login/users/credentials, help/version/config/profiles, file credential storage and asset extraction/generation work without these peers. Registration and `--help` never load optional implementations. Missing peers give a command-specific installation error; installed implementation errors are preserved. The native keyring retains its existing explicit file-backend fallback policy.
+Install optional peers alongside `@violet-map/cli`. Use the CLI's release line for `@violet-map/*` peers. The renderer has its own release line. Help, profiles, API administration, file credentials and asset extraction work without optional peers.
+
+| Command | Optional packages |
+| --- | --- |
+| `profile-mca` | `@violet-renderer/wasm` |
+| `bake-topmap` | `@violet-renderer/wasm`, `@violet-map/resources`, `@violet-map/storage` |
+| `world sync` | `@violet-map/storage` |
+| [`world publish`](world-storage.md), explicit database administration and local resource management | `@violet-map/server` |
+| `world publish` with Top Map enabled | `@violet-map/server` and the packages for `bake-topmap` |
+
+For a standalone publisher with Top Map enabled, install the CLI and its peers in the same project. This command runs locally without starting an API process.
+
+```sh
+npm install @violet-map/cli@0.5.0 @violet-map/server@0.5.0 @violet-map/resources@0.5.0 @violet-map/storage@0.5.0 @violet-renderer/wasm@0.1.0
+npx violet-map world publish --from /saves/village --world village --top-map --server-config publisher.yaml
+```
 
 Asset directories resolve from explicit `--assets-dir`, then `ASSETS_DIRS`, then `assets` under the invocation directory. Shared biome/dimension/block defaults are packaged in core; no CLI command searches server source directories.
 
 See [external overlays and named storage mounts](overlays.md) for the object storage, content API, CLI, configuration and persistence contract.
 
-Resource management (`resources status|prepare|publish|verify|gc|reindex`) uses the online API writer and the selected connection by default, without optional local packages. Local publisher tasks require `--via local --server-config FILE` and the server package; changes additionally require `--writers-quiesced`. `publish` always requires `--expected-head SHA256|none`. See [resource operations](resources.md).
+[Resource management](resources.md) uses the selected API connection by default. For local `resources` commands, pass `--via local --server-config FILE` and confirm `--writers-quiesced` for changes. The lower-level `resources publish` also requires `--expected-head SHA256|none`. To publish directly from a Java save, use `world publish` with a publisher configuration.

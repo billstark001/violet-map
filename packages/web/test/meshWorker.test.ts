@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { initNode } from '@violet-renderer/wasm/node';
 
 function chunkNbt(blockEntityY?: number): ArrayBuffer {
   const bytes: number[] = [];
@@ -74,24 +75,27 @@ test('worker reports meshing failures and renders objects outside stored section
   });
   Object.assign(globalThis, { self: worker });
   try {
+    await initNode();
     await import('../src/worker/meshWorker.js');
     const send = (data: unknown) => worker.onmessage!({ data });
     send({
       type: 'init',
-      bundle: {
-        blockstates: { 'minecraft:stone': { variants: { '': { model: 'minecraft:block/bad' } } } },
-        models: {
-          'minecraft:block/bad': {
-            elements: [{ from: null, to: [16, 16, 16], faces: { up: { texture: 'minecraft:block/stone' } } }],
+      assets: JSON.stringify({
+        bundle: {
+          blockstates: { 'minecraft:stone': { variants: { '': { model: 'minecraft:block/bad' } } } },
+          models: {
+            'minecraft:block/bad': {
+              elements: [{ from: null, to: [16, 16, 16], faces: { up: { texture: 'minecraft:block/stone' } } }],
+            },
           },
         },
-      },
-      blockInfo: { 'minecraft:stone': { occludes: false, emit: 0, filter: 0, layer: 'cutout', tint: 'none' } },
-      biomes: {},
-      atlasIndex: {},
-      avgColors: {},
-      textureHasAlpha: {},
-      textureAnimationIds: {},
+        blockInfo: { 'minecraft:stone': { occludes: false, emit: 0, filter: 0, layer: 'cutout', tint: 'none' } },
+        biomes: {},
+        atlasIndex: {},
+        avgColors: {},
+        textureHasAlpha: {},
+        textureAnimationIds: {},
+      }),
       grassColormap: null,
       foliageColormap: null,
     });
@@ -109,24 +113,26 @@ test('worker reports meshing failures and renders objects outside stored section
 
     send({
       type: 'init',
-      bundle: {
-        blockstates: {},
-        models: {
-          'test:marker': {
-            elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: { north: { texture: 'test:block/marker' } } }],
+      assets: JSON.stringify({
+        bundle: {
+          blockstates: {},
+          models: {
+            'test:marker': {
+              elements: [{ from: [0, 0, 0], to: [16, 16, 16], faces: { north: { texture: 'test:block/marker' } } }],
+            },
           },
+          renderers: { blockEntities: { 'test:marker': { model: 'test:marker' } } },
         },
-        renderers: { blockEntities: { 'test:marker': { model: 'test:marker' } } },
-      },
-      blockInfo: {},
-      biomes: {},
-      atlasIndex: {
-        __missing__: { u0: 0, v0: 0, u1: 1, v1: 1 },
-        'test:block/marker': { u0: 0, v0: 0, u1: 1, v1: 1 },
-      },
-      avgColors: {},
-      textureHasAlpha: {},
-      textureAnimationIds: {},
+        blockInfo: {},
+        biomes: {},
+        atlasIndex: {
+          __missing__: { u0: 0, v0: 0, u1: 1, v1: 1 },
+          'test:block/marker': { u0: 0, v0: 0, u1: 1, v1: 1 },
+        },
+        avgColors: {},
+        textureHasAlpha: {},
+        textureAnimationIds: {},
+      }),
       grassColormap: null,
       foliageColormap: null,
     });
@@ -137,6 +143,21 @@ test('worker reports meshing failures and renders objects outside stored section
       | undefined;
     assert.ok(mesh, 'expected a full mesh result');
     assert.ok(mesh.sections.some((section) => section.sy === 2 && section.layers.specialOpaque));
+    assert.ok(
+      !mesh.sections.some((section) => section.sy === 1),
+      'a detached entity must not create portal nodes in the gap',
+    );
+    send({ type: 'drop', key });
+    send({ type: 'mesh', key, version: 10 });
+    assert.ok(
+      messages.some(
+        (m) =>
+          m.type === 'meshResult' &&
+          m.version === 10 &&
+          'profile' in m &&
+          (m.profile as { missingInput?: boolean }).missingInput,
+      ),
+    );
   } finally {
     Object.assign(globalThis, { self: previousSelf });
   }

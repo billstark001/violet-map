@@ -1,4 +1,4 @@
-import { publicObjectKey, sha256 } from '@violet-map/storage';
+import { sha256 } from '@violet-map/storage';
 import type { PublicationStore } from './publication.js';
 import type { PublicTarget } from './publicTarget.js';
 
@@ -39,7 +39,7 @@ export async function collectPublicationGarbage(
     deletedBytes = 0,
     controlDeleted = 0;
   const artifact = (ref: import('@violet-map/core/resources').ArtifactRef) => {
-    marks.add('public:' + publicObjectKey(ref));
+    marks.add('public:' + target.key(ref));
     marked++;
   };
   for await (const root of store.roots(options.retainedMs, orphanMs)) {
@@ -50,8 +50,9 @@ export async function collectPublicationGarbage(
       if (entry.image) artifact(entry.image);
     }
     for (const region of root.manifest.regions) {
+      if (region.index) artifact(region.index);
       marks.add('control:indexes/' + region.artifact.digest + '.json');
-      for (const entry of (await store.page(region.artifact)).chunks) artifact(entry.artifact);
+      for (const entry of (await store.page(region.artifact)).chunks) artifact(entry.pack?.artifact ?? entry.artifact);
     }
   }
   for await (const object of target.inventory())

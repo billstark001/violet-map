@@ -1,11 +1,19 @@
-FROM node:24-bookworm-slim AS build
-RUN npm install --global pnpm@12
+FROM node:24-bookworm-slim AS node
+
+# Build the workspace's WASM dependency from source. Keep cargo, bindgen
+# and the Rust target out of the static server image.
+FROM rust:1-bookworm AS build
+COPY --from=node /usr/local/ /usr/local/
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install wasm-bindgen-cli --version 0.2.131 --locked \
+    && npm install --global pnpm@12
 WORKDIR /workspace
 COPY . .
 ARG VITE_BASE_PATH=/
-RUN pnpm install --frozen-lockfile && pnpm --filter @violet-map/web... build
+RUN pnpm --filter @violet-map/web... install --frozen-lockfile \
+    && pnpm --filter @violet-map/web... build
 
-FROM node:24-bookworm-slim
+FROM node AS runtime
 ENV NODE_ENV=production PORT=3305 STATIC_BASE_PATH=/
 WORKDIR /app
 COPY --from=build --chown=node:node /workspace/packages/web/dist/ ./

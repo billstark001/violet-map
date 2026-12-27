@@ -1,0 +1,69 @@
+//! The asset-free regression sample from the initial benchmark. Normal
+//! previews use --scene and take both materials and geometry from the pack.
+use crate::{atlas::Atlas, scene::Scene};
+use serde_json::json;
+
+pub fn tower() -> (serde_json::Value, Vec<u8>) {
+    let mut bytes = vec![0u8; 64 * 64 * 48 * 4];
+    for (i, cell) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        cell[3] = 0xf0;
+        let (x, y, z) = (i % 64, i / 4096, i / 64 % 64);
+        if !(3..=60).contains(&x) || !(3..=60).contains(&z) {
+            continue;
+        }
+        let end = x == 3 || x == 60;
+        let wall = end || z == 3 || z == 60;
+        let edge = if end { z } else { x };
+        if y.is_multiple_of(6)
+            || y == 47
+            || x.is_multiple_of(8) && z.is_multiple_of(8)
+            || wall && (matches!(y % 6, 1 | 5) || edge.is_multiple_of(6))
+        {
+            cell[0] = 1;
+        } else if wall {
+            cell[0] = 2;
+        }
+    }
+    let mut doc = json!({
+        "origin":[0,0,0],"size":[64,48,64],
+        "palette":[{"name":"minecraft:air","properties":{}},{"name":"minecraft:bricks","properties":{}},{"name":"minecraft:light_blue_stained_glass","properties":{}}],
+        "biomeNames":["minecraft:plains"],"entities":[],"blockEntities":[],"missingLight":[],
+        "camera":{"eye":[32.+110.*0.6_f64.sin(),67.,32.+110.*0.6_f64.cos()],"target":[32,22,32],"fov":45},
+        "patch":[[42,28,60,0]],"brush":[],
+        "biomes":[{"grass":[1,1,1],"foliage":[1,1,1],"water":[1,1,1]}]
+    });
+    for x in 28..36 {
+        for y in 14..18 {
+            doc["brush"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!([x, y, 60, 0]));
+        }
+    }
+    (doc, bytes)
+}
+
+pub fn world() -> Scene {
+    let (mut doc, bytes) = tower();
+    let mut faces = json!({});
+    for d in ["up", "down", "north", "south", "east", "west"] {
+        faces[d] = json!({"texture":"#all","cullface":d});
+    }
+    for (i, name) in ["test:brick", "test:glass"].iter().enumerate() {
+        doc["palette"][i + 1]["name"] = json!(name);
+        doc["blockInfo"][name] = json!({"occludes":i==0,"layer":if i==0{"opaque"}else{"translucent"},"filter":if i==0{15}else{0},"tint":"none","cullSameBlock":true});
+        doc["bundle"]["blockstates"][name] = json!({"variants":{"":{"model":name}}});
+        doc["bundle"]["models"][name] = json!({"textures":{"all":name},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":faces}]});
+        doc["atlas"][name] =
+            json!({"u0":i as f32/2.+0.05,"v0":0.05,"u1":i as f32/2.+0.45,"v1":0.95});
+        doc["textureHasAlpha"][name] = json!(i == 1);
+    }
+    let atlas = Atlas {
+        width: 2,
+        height: 1,
+        pixels: vec![204, 183, 151, 255, 43, 130, 168, 150],
+        table: vec![],
+    };
+    Scene::build(&doc, &bytes, atlas, crate::light::Lighting::Stored)
+        .expect("invalid regression sample")
+}

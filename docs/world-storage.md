@@ -1,10 +1,55 @@
 # World storage and safe synchronization
 
-Resource delivery uses the coordinated 0.4 protocol. See [Unified resources](resources.md) for role, zero-retention, optional persistence, publication and migration contracts.
+See [Unified resources](resources.md) for delivery modes, persistence, publication and recovery.
 
 [Back to README](../README.md)
 
 World names are single portable directory segments, including Unicode, spaces and URL characters such as `#` and `%`. HTTP callers encode the complete name as one URL component. Empty names, path separators, control characters, Windows-invalid filename characters, reserved device names and trailing dots/spaces are rejected; names are at most 255 UTF-16 code units. This is shared by server operations, CLI world synchronization and overlay registrations so a world cannot escape or alias its mount. Creation validates level names and every dimension before any write; malformed JSON/metadata returns HTTP 400 without leaving a partial world.
+
+## Publish all generated terrain
+
+Use the same command for a first upload and after each play session. Exit the world first or take a stable filesystem snapshot. Run this from a built workspace or [install the publisher and its peers](cli-configuration.md#optional-command-capabilities).
+
+```sh
+pnpm violet-map world publish --from /saves/village --world village --top-map --server-config /private/publisher.yaml
+```
+
+1. Copy the [publisher configuration](../examples/resources/publisher.yaml) outside the repository. Choose a dedicated local worlds directory outside every save, [import the matching client](viewer-and-assets.md#assets-and-local-worlds) and list the actual viewer origins. Supply the named credential variables through the environment.
+2. Give the publisher write access to a public object bucket and a **separate private** S3-compatible control bucket. Configure the endpoint and region of each provider. Control storage must support conditional create and replace. Configure the public domain, prefix, CORS and byte ranges as described in [public HTTP](resources.md#backends-and-public-http).
+3. Run the command. It discovers Java terrain in the classic dimension locations and in `dimensions/<namespace>/<path>/region`. It reads only Anvil terrain, ignores zero-byte placeholders, and rebuilds filtered regions without entities, block entities, containers, players, mod attachments or unrelated files. Block IDs, state properties, coordinates, light and biomes remain visible. Full-resolution biome grids are sampled at the centers of the 4×4×4 cells used by the renderer. This export cannot restore a playable save.
+4. Deploy the [reader](../examples/resources/public-reader.yaml) once with **read-only** access to the same private bucket and prefix. The base URL and suffix must match the publisher. It needs no world archive or write credentials. A new view observes the updated head after each successful publish. Existing views can continue to use retained versions.
+
+Keep the worlds directory and its sibling `<worlds-dir>.violet-publish` together. The latter holds private record fingerprints, the last manifest hint and a local lock. Every world in this mount must be a managed export. Reuse the same name for the same world. To add another world run the command with its own name and source. A missing previously published world aborts the operation.
+
+Every run hashes local region files to detect edits even if their size and timestamp are unchanged. Only changed records need filtering. Deleted columns disappear from the new indexes. Metadata-only edits can leave the published terrain identical. The command reports export and publication time, changed and reused chunks, successful public uploads, verification downloads and separate storage counters. The public target and its storage counters describe the same writes.
+
+### Maintain Top Map tiles
+
+Use `--top-map` on the first run or add it later to an existing publication. The first bake processes every terrain region in every dimension of the selected world. Regions with no visible surface have an empty result and need no tile. To publish terrain alone, omit the flag from the beginning. Once enabled, Top Map stays enabled on subsequent runs even if the flag is omitted.
+
+The publisher checks the filtered terrain, local tiles and rendering inputs before reusing a result. A changed region can require a new bake even when the final tile bytes stay the same. An unchanged tile needs no new public object. Changes to shared inputs such as textures, block metadata or biome colors can require rebaking all enabled worlds. A single publication switches terrain, assets and tiles together. No separate `bake-topmap` or reader restart is needed.
+
+See [measured publication costs](world-publication.md) for upload and verification traffic on a three-dimension save.
+
+### Recover a failed publication
+
+If publication fails, fix the reported cause and rerun the same command. A filtered export can be newer than the last committed head. After a crash, check that **all** publishers sharing the mount have stopped before removing an abandoned local `lock` directory. For an abandoned remote writer, use [offline recovery](resources.md#protocol-and-operations). Keep older packs until publication GC releases all retained references.
+
+## Export terrain for a map
+
+To share a terrain selection from a modded Java save, run the following command from the project root against a stable local copy. Use an existing parent directory outside the save and a new world name.
+
+```sh
+pnpm exec tsx --conditions=development scripts/operations/export-terrain.mjs --source /backups/my-world --out /exports/village --bounds=-6,3,-3,6
+```
+
+Bounds are inclusive chunk coordinates `x0,z0,x1,z1`. The default dimension is `minecraft:overworld`. Use `--dimension` to select another. The exporter reads terrain overrides before region files, skips absent columns and fails on an empty selection. It builds a temporary directory and moves the completed set into `chunks/<encoded dimension>` under the new world. It never updates the source or an existing destination.
+
+The output contains version and position fields, section light, block states and biomes. It supports Java palettes with `Name`/`Properties` and newer string, empty-key and `id`/`properties` entries. It drops entities, block entities, inventories, other chunk metadata and all unrelated files, including player data, backups and mod directories. Signs, containers and other entity-dependent models can lose detail. Terrain, coordinates, custom IDs and scalar block properties remain visible. The exporter rejects resource names over 256 characters and states with over 64 scalar properties or keys and string values outside `[a-z0-9_.-]{1,128}`.
+
+Review the exported world before sharing. Point any later sync or publisher at the export only. Running `world sync` directly on the source archive does not apply this filter.
+
+## Storage and synchronization
 
 S3 prefix deletion uses [bulk deletion](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html), which [R2 also supports](https://developers.cloudflare.com/r2/api/s3/api/). Each request contains at most 1000 keys and at most four requests run simultaneously; an HTTP 200 with per-key failures still rejects. Deletion is not transactional: completed keys remain deleted if another key/batch fails. Directory prefixes exclude same-name and sibling objects, including after normalization of `/` or `.` to the root.
 
