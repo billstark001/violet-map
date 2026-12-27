@@ -32,6 +32,16 @@ pnpm dev:full
 
 Docker equivalents are `docker compose --profile light up` and `docker compose --profile full up`. Follow the [database operations guide](docs/database.md#database-operations) to initialize or upgrade the database manually before starting these services; Compose does not run migrations.
 
+## Publish a Java world
+
+Set up a [publisher and public reader](docs/resources.md) with private publication storage and a public resource bucket. Close the world in Minecraft or use a stable copy of the save. Run the same command for the first publication and after each play session.
+
+```sh
+pnpm violet-map world publish --from /saves/village --world village --server-config publisher.yaml
+```
+
+The [terrain export](docs/world-storage.md) keeps block states, biomes and lighting. It omits player data, inventories, entities and unrelated mod files. Coordinates and custom block IDs remain visible. Keep the original save and private control data out of the public bucket. For a complete archive copy, use `world sync` with a private destination.
+
 ## Documentation
 
 | Guide | Topics |
@@ -40,7 +50,9 @@ Docker equivalents are `docker compose --profile light up` and `docker compose -
 | [Authentication and users](docs/authentication.md) | Roles, administrator bootstrap, login, user management, and API permissions. |
 | [CLI configuration and credentials](docs/cli-configuration.md) | Profiles, settings, state locations, credential storage, and secret references. |
 | [Database administration](docs/database.md) | Database drivers, migrations, maintenance, and the optional server library. |
-| [World storage and synchronization](docs/world-storage.md) | Local, S3, and server storage; archive identity checks and sync commands. |
+| [World storage and publication](docs/world-storage.md) | Filtered terrain updates, local and remote archives, identity checks and synchronization. |
+| [Resource delivery](docs/resources.md) | Server and public modes, private publication state, verification and recovery. |
+| [Loading and cache behavior](docs/loading-performance.md) | Browser storage, repeated visits, network measurements and device recovery. |
 | [Server configuration](docs/server-configuration.md) | Deployment YAML, environment variables, and defaults. |
 | [Independent deployment](docs/deployment.md) | Production artifacts, Docker services, static API configuration and subpaths. |
 | [Viewer architecture](docs/viewer-architecture.md) | Scheduling, runtime, resource and GPU ownership; quality contracts and enforced module boundaries. |

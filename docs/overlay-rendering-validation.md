@@ -27,7 +27,7 @@ Overlay screenshots and `browser-results.json` are written to ignored `LOCAL_rai
 | Context and ownership | Disabled/offscreen content releases media and masks; canceled or stale downloads cannot resurrect an obsolete context. Shared versions remain loaded until their last owner leaves. Repeated cycles return renderer counts to the captured baseline. |
 | Viewer integration | Production `/map/` builds exercise controls, real media, deferred GLB loading, static/API prefixes and servers without overlay capabilities. |
 
-The dedicated transparency suite uses the actual mesher to build a four-chunk synthetic world with cross-chunk glass, water and a special translucent model. It verifies both camera projections, actual changed draw sequences, pixel alpha/occlusion, texture cutouts, GLTFLoader alpha blending, allocation limits, error-state restoration and disposal. See [the pipeline guide](transparency.md) for GPU requirements and memory accounting.
+The [transparency suite](transparency.md) builds a synthetic four-chunk world with the Rust renderer. It checks occlusion, cutouts and blended GLB materials in both camera projections, reverses draw order and exercises WebGPU device loss and recovery.
 
 ## Resource and performance comparisons
 

@@ -1,7 +1,5 @@
 # Viewer, assets, and local worlds
 
-Resource delivery uses the coordinated 0.4 protocol. See [Unified resources](resources.md) for role, zero-retention, optional persistence, publication and migration contracts.
-
 [Back to README](../README.md)
 
 ## Assets and local worlds
@@ -29,7 +27,7 @@ Block metadata in `block-overrides.json` distinguishes `occludes` (a solid model
 
 ## Viewer and asset tooling
 
-The viewer persists its selected world, camera, scheduler, diagnostics, and settings in local storage. The **Settings** tab includes **Enable IndexedDB cache**. Disabling it bypasses all mesh-cache reads and writes without deleting existing cache data; clear it explicitly if desired. Viewer initialization errors appear in the center of the screen so the tabs never obscure them.
+The viewer saves its selected world, camera, scheduler, diagnostics and settings in local storage. In **Settings**, you can disable or clear the [IndexedDB caches for downloaded resources and generated meshes](loading-performance.md#returning-to-a-map) independently. Both are enabled by default. Disabling either preserves its saved entries.
 
 The web UI uses native Preact controls and CSS Modules. Shared loading, capabilities, settings and diagnostics are coordinated through signals. The canvas is mounted in a separate `#viewport` outside the UI's `#root`; changing panels, languages or settings does not recreate the renderer. URL settings override saved values for the current session without overwriting those saved values. Clip ranges are saved separately for each dimension. Failed world-list requests show a retry action, and keyboard shortcuts remain available in form controls while camera movement consumes its own browser shortcuts.
 
@@ -54,6 +52,7 @@ pnpm violet-map --help
 | `assets generate-dimensions --version <id> --output <file>` | Generate standard dimension data. |
 | `profile-mca <file.mca>` | Profile region parsing and meshing. |
 | `bake-topmap <world>` | Bake top-map tiles and manifest under `.violet-map/top-map`. |
+| `world publish …` | [Publish filtered terrain](world-storage.md) from a stable Java save and update the same map on subsequent runs. |
 | `world sync …` | Sync a local archive to local/S3/server storage with identity protection and shared remote authorization. |
 | `users list/create/update/delete` | Manage users via API (default) or explicit database mode. |
 | `auth login/whoami/logout` | Save, inspect, or revoke a server login. |

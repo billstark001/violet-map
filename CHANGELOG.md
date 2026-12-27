@@ -4,10 +4,8 @@ All notable changes to Violet Map are documented in this file. Entries follow th
 
 ## Version policy
 
-- Versions use `MAJOR.MINOR.PATCH`; release candidates may append `-rc.N`.
-- All workspace packages must share the same MAJOR version.
-- While MAJOR is `0`, all packages must also share the same MINOR version. A new development release line therefore updates every package's MAJOR.MINOR.
-- PATCH versions may be equal for a coordinated release, or differ when only one package or a narrow group changes. Unaffected packages do not need a patch bump. For example, CLI `0.3.1` may coexist with core, server, web, admin, and root workspace metadata at `0.3.0`; CLI `0.4.0` may not.
+- Versions use `MAJOR.MINOR.PATCH`. Release candidates may append `-rc.N`.
+- The root workspace and `@violet-map/*` packages share a MAJOR version and, while MAJOR is `0`, a MINOR version. Each package can ship compatible patches independently. The Rust workspace and `@violet-renderer/*` packages have a separate release line.
 - Once MAJOR is stable (at least `1`), package MINOR and PATCH versions may advance independently. Incompatible public API changes require a coordinated MAJOR increase; compatible functionality increases MINOR, and compatible fixes increase PATCH.
 - Before `1.0.0`, compatibility is not guaranteed. Prefer a shared MINOR bump for incompatible changes. A targeted security correction may ship as a package PATCH, but its compatibility impact and migration must be explicit.
 - A component's package metadata, default executable version, and default client user-agent version must agree where those representations exist. Release build metadata must identify the component version being released; the root package version identifies the shared workspace line, not every independently patched component.
@@ -23,6 +21,30 @@ All notable changes to Violet Map are documented in this file. Entries follow th
 ---
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-27
+
+### Upgrade notes
+
+- Update the viewer, API and publisher together before using packed terrain. The map now requires WebGPU over HTTPS or localhost. Serve the two WASM modules with `application/wasm`. See [build requirements](README.md#quick-start) and [deployment](docs/deployment.md).
+- Use a private publication store and a public CDN that preserves byte ranges. A reader can follow the current publication without a writable source archive or a restart. Keep world backups and publication credentials private.
+
+### Added
+
+- [`world publish`](docs/world-storage.md) exports terrain from a Java save and publishes the first snapshot and subsequent changes with the same command. It filters unrelated mod data, player data, entities and block entities. Signs and containers can lose visual detail.
+- Public terrain uses persistent region indexes and immutable packs of individually gzipped chunks. A viewer can request a single chunk with HTTP `Range` and verify its content digest. The publisher can reuse unchanged regions and chunks, then atomically switch the private publication head.
+- The viewer stores verified downloads in IndexedDB across reloads, world changes and restarts in both delivery modes. [Cache controls](docs/loading-performance.md#returning-to-a-map) let users disable or clear resource and mesh storage independently.
+- The [renderer workspace](renderer/README.md) includes native previews, a WebGPU workbench and editing tools with brushes, undo history, layers and Starlark generators.
+
+### Changed
+
+- Rust and WebAssembly handle terrain meshing and offline analysis. The Rust WebGPU display replaces the Three.js and WebGL viewer. Worker preparation overlaps GPU initialization, and the viewer restores the scene after a device loss.
+- Public startup batches resource requests. Server projections support conditional reads across compressed responses. Public readers can use cacheable object paths on R2.
+
+### Fixed
+
+- Flight controls limit pitch spikes during turns and keep movement responsive across keyboard layouts. The viewer requests confirmation when browser shortcuts may close the map. [Navigation controls](docs/viewer-and-assets.md#viewer-and-asset-tooling) describe platform limits.
+- Switching worlds releases stale view owners and canceled requests. Newly available neighbor data triggers repairs to provisional terrain edges.
 
 ## [0.4.0] - 2026-10-23
 

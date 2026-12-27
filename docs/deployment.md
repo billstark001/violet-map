@@ -1,12 +1,18 @@
 # Independent production deployment
 
-Resource delivery uses the coordinated 0.4 protocol. See [Unified resources](resources.md) for role, zero-retention, optional persistence, publication and migration contracts.
-
 [Back to README](../README.md)
+
+The deployment profile controls access to the API. [Resource delivery](resources.md) independently determines whether browsers fetch objects from the API or a public origin. To update a map from a local save without redeploying the reader, configure both processes to use the same private publication store and follow the [world publication guide](world-storage.md).
 
 Builds use the workspace. Running services need only their own artifacts. Server does not serve or depend on either frontend; web/admin can point to an external API and start while it is unavailable.
 
 The map needs HTTPS or localhost and a device with WebGPU enabled. A plain HTTP LAN address may load the UI but cannot initialize the map. Serve both WASM files with `application/wasm` and allow their URLs under the configured static prefix. See [GPU requirements](transparency.md).
+
+## Updating a public map
+
+Deploy the matching viewer and API before publishing packed chunks. Give the publisher write access to the private control store and the public bucket. The reader needs read access to the control store. Keep credentials and private manifests out of the web build and the public bucket. The publisher switches the current publication atomically after the new objects are ready. Readers can then serve the updated map without a new image or a restart.
+
+Each chunk in a pack occupies a separate gzip member. The viewer reads its byte range and verifies the decompressed chunk. Serve packs as `application/octet-stream`, preserve the stored bytes and allow the viewer origin through CORS. Disable automatic compression or transformation of pack objects. Check that a single HTTP `Range` request through the CDN returns `206 Partial Content` for the requested interval. A full-object `200` response fails the viewer's range check.
 
 ## Node artifacts
 

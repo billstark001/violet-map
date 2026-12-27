@@ -1,7 +1,5 @@
 # External overlays
 
-Resource delivery uses the coordinated 0.4 protocol. See [Unified resources](resources.md) for role, zero-retention, optional persistence, publication and migration contracts.
-
 External overlays provide storage, configuration, persistence, API/CLI management and viewer rendering for curves, areas, images, SVG and static GLB. Admin has no overlay editor; publish content with CLI/API, then select the registered map in the viewer.
 
 ## Object storage
