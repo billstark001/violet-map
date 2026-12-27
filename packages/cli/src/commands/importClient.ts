@@ -17,6 +17,7 @@ const HOME = {
 } as const;
 
 const visualPrefix = 'minecraft:visual/';
+
 function numeric(field: string, raw: unknown): number {
   const value = rgb(raw);
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('invalid visual attribute ' + field);
@@ -99,6 +100,8 @@ export async function readClientProfile(archive: string) {
         if (!Object.hasOwn(HOME, id)) continue;
         if (dimensions[id] || typeof value.has_skylight !== 'boolean')
           throw new Error('invalid client dimension ' + id);
+        if (!Object.hasOwn(value.attributes ?? {}, visualPrefix + 'ambient_light_color'))
+          throw new Error('missing visual environment attributes in ' + id + '. Use a Java 26.x client.');
         dimensions[id] = {
           defaultBiome: HOME[id as keyof typeof HOME],
           hasSkyLight: value.has_skylight,
@@ -139,10 +142,13 @@ export async function readClientProfile(archive: string) {
             !track.keyframes.length
           )
             throw new Error('invalid client track ' + field);
-          const keyframes = track.keyframes.map((k: { ticks: number; value: unknown }) => ({
-            ticks: numeric(field + '.ticks', k.ticks),
-            value: numeric(field, k.value),
-          }));
+          let previous = -1;
+          const keyframes = track.keyframes.map((k: { ticks: number; value: unknown }) => {
+            if (!Number.isSafeInteger(k.ticks) || k.ticks <= previous || k.ticks >= period)
+              throw new Error('invalid keyframe time for ' + field);
+            previous = k.ticks;
+            return { ticks: k.ticks, value: numeric(field, k.value) };
+          });
           selected.push({ field, period, modifier, keyframes });
         }
         tracks.set(id, selected);

@@ -382,6 +382,10 @@ export class ChunkRuntime {
 
   // #region Public queries
 
+  get activeRadiusChunks() {
+    return this.opts.scheduling?.activeRadiusChunks;
+  }
+
   climateAt(cx: number, cz: number): Climate | undefined {
     const e = this.chunks.get(this.key(cx, cz));
     return e && e.state !== 'absent' && e.state !== 'error' ? e.climate : undefined;

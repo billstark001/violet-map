@@ -42,6 +42,7 @@ const TOP_CAMERA_HEIGHT = 1024;
 const TOP_ORTHO_HEIGHT = 512;
 const TOP_PERSPECTIVE_FOV = 50;
 const LONG_RANGE_CAMERA_FAR = TOP_MAP_MAX_RADIUS_BLOCKS + 2 * 512;
+
 export type ViewMode = 'perspective' | 'topPerspective' | 'topOrthographic';
 
 export interface CameraPositionRequest {
@@ -251,9 +252,9 @@ function topMapAvailable(capabilities: WorldCapabilities | null, dimension: stri
 }
 
 function dimensionDefinition(dimensions: DimensionMap, dimension: string): ViewerDimensionDef {
-  const def = dimensions[dimension] ?? dimensions['minecraft:overworld'];
+  const def = dimensions[dimension];
   if (!def?.visual || !def.tracks)
-    throw new Error('Missing dimension visual attributes. Re-import the client and republish resources.');
+    throw new Error(`Missing visual attributes for ${dimension}. Re-import the client and republish resources.`);
   return def;
 }
 
@@ -452,7 +453,8 @@ function applyLightingAndFog(
   topView: boolean,
 ) {
   const frame = engine.display.frame;
-  const distance = (props.viewDistance + props.lodDistance) * 16;
+  const requested = props.viewDistance + props.lodDistance;
+  const distance = Math.min(requested, chunks?.activeRadiusChunks ?? requested) * 16;
   Object.assign(
     frame,
     environmentAt(dimDef, engine.biomes, topView ? null : chunks, engine.activeCamera.position, props.timeOfDay),

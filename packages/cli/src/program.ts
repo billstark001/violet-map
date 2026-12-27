@@ -287,7 +287,8 @@ export function createProgram(): Command {
     const command = child(assets, name, name.replaceAll('-', ' '));
     if (name === 'list' || name === 'extract-all') command.option('--include-snapshots', 'include snapshot versions');
     if (name === 'extract-all') command.option('--min-version <id>', 'earliest Minecraft version', '1.18');
-    if (name !== 'list' && name !== 'extract-all') command.option('--version <id>', 'Minecraft version', '1.21.4');
+    if (name !== 'list' && name !== 'extract-all')
+      command.option('--version <id>', 'Minecraft version', name === 'extract' ? '1.21.4' : '26.4.1');
     if (name === 'extract' || name === 'extract-all')
       command
         .option('--dir <dir>', 'output directory', './assets')

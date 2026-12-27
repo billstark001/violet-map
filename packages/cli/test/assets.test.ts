@@ -97,6 +97,17 @@ test('offline client import keeps versioned biome colors and dimension lighting 
   assert.deepEqual(dims['minecraft:the_end'].tracks, []);
   assert.equal((await data('biomes'))['minecraft:plains'].effects.fog_color, undefined);
   await assert.rejects(importClient(file, dest), { code: 'EEXIST' });
+  await writeFile(
+    file,
+    jar(
+      entries.map(([key, value]) =>
+        key.endsWith('dimension_type/the_nether.json')
+          ? [key, '{"has_skylight":false,"ambient_light":0.1}']
+          : [key, value],
+      ),
+    ),
+  );
+  await assert.rejects(importClient(file, path.join(root, 'legacy')), /missing visual environment attributes/);
   await writeFile(file, jar(entries.slice(0, 4)));
   await assert.rejects(importClient(file, path.join(root, 'invalid')), /incomplete/);
 });
