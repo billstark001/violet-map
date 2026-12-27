@@ -30,6 +30,7 @@ test('atlas keeps animation frames when interpolation would exceed the pixel bud
     await mkdir(textureDir, { recursive: true });
     const png = new PNG({ width: 256, height: 1024 });
     png.data.fill(255);
+    for (let i = 3; i < png.data.length; i += 4) png.data[i] = 180;
     await writeFile(path.join(textureDir, 'sheet.png'), PNG.sync.write(png));
     await writeFile(
       path.join(textureDir, 'sheet.png.mcmeta'),
@@ -41,6 +42,8 @@ test('atlas keeps animation frames when interpolation would exceed the pixel bud
       cache: { textureBytes: 0 },
     });
     const { manifest } = await (await prepareTextureAtlas(['test:block/sheet'])).generate();
+    assert.equal(manifest.schemaVersion, 2);
+    assert.deepEqual(manifest.avgColors['test:block/sheet'], [1, 1, 1, 180 / 255]);
     assert.equal(manifest.index['test:block/sheet'].animation?.frames.length, 4);
     assert.deepEqual(manifest.index['test:block/sheet'].animation?.times, [255, 255, 255, 255]);
   } finally {

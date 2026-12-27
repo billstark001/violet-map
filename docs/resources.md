@@ -42,7 +42,7 @@ Browser textures and overlay images share one abortable image loader. Each consu
 
 Offline meshes and browser workers share `blockStateKey` and `blockTint`. Block-state keys escape property delimiters. Mesh baking passes the actual biome and block state to tinting. Rebake old top maps with the matching CLI when the generator identity changes.
 
-Atlas output is an immutable PNG plus `atlas-manifest-v1`; the manifest contains the PNG ArtifactRef and UV/animation/color metadata, without a URL. The retained explicit atlas POST uses the same generator and repository. Missing optional textures are explicit missing results; malformed PNG/JSON, I/O and integrity errors are errors.
+Atlas output is an immutable PNG plus `atlas-manifest-v2`; the manifest contains the PNG ArtifactRef and UV, animation and RGBA texture averages, without a URL. The retained explicit atlas POST uses the same generator and repository. Missing optional textures are explicit missing results; malformed PNG/JSON, I/O and integrity errors are errors.
 
 Top-map payloads remain v6. New manifests carry a complete environment dependency digest and per-region action/output references. Terrain (including overrides), pack models/textures/animation metadata/colormaps, biome and block data, lighting and sampling parameters participate. Old MCA SHA-1 records do not prove validity. Use the matching CLI to rebake; the server reports `TOPMAP_REBAKE_REQUIRED` for absent/stale dependency records. Bake with the same selected packs, block data, biome data and Minecraft data version as the server.
 

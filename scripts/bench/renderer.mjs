@@ -133,15 +133,19 @@ const avgColors = {};
 
 for (const [id, rect] of Object.entries(atlas)) {
   const rgb = [0, 0, 0];
-  let n = 0;
+  let n = 0,
+    opacity = 0,
+    count = 0;
   for (let y = Math.round(rect.v0 * height); y < Math.round(rect.v1 * height); y++)
     for (let x = Math.round(rect.u0 * width); x < Math.round(rect.u1 * width); x++) {
       const i = 4 * (y * width + x);
-      if (!pixels[i + 3]) continue;
+      opacity += pixels[i + 3];
+      count++;
+      if (pixels[i + 3] < 32) continue;
       for (let c = 0; c < 3; c++) rgb[c] += pixels[i + c];
       n++;
     }
-  if (n) avgColors[id] = rgb.map((v) => v / n / 255);
+  if (n) avgColors[id] = [...rgb.map((v) => v / n / 255), opacity / count / 255];
 }
 
 const biomes = {};

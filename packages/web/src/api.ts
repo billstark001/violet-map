@@ -203,7 +203,7 @@ export async function fetchTextureAtlas(ids: string[], signal?: AbortSignal): Pr
   const result = resources[0];
   if (
     !('manifest' in result) ||
-    result.manifest.artifact.format !== 'atlas-manifest-v1' ||
+    result.manifest.artifact.format !== 'atlas-manifest-v2' ||
     result.image.artifact.format !== 'png'
   )
     throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'invalid atlas resource');
@@ -212,7 +212,7 @@ export async function fetchTextureAtlas(ids: string[], signal?: AbortSignal): Pr
   ) as AtlasDocument;
   resourceClient.assertCurrent(head);
   if (
-    document.schemaVersion !== 1 ||
+    document.schemaVersion !== 2 ||
     canonicalJson(document.image) !== canonicalJson(result.image.artifact) ||
     !Number.isSafeInteger(document.width) ||
     !Number.isSafeInteger(document.height) ||

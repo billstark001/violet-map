@@ -202,7 +202,7 @@ export function parseResolvedResource(value: unknown): import('./resourceTypes.j
     if (
       manifest.kind !== 'atlas-manifest' ||
       image.kind !== 'atlas-image' ||
-      manifest.artifact.format !== 'atlas-manifest-v1' ||
+      manifest.artifact.format !== 'atlas-manifest-v2' ||
       manifest.artifact.mediaType !== 'application/json' ||
       image.artifact.mediaType !== 'image/png' ||
       image.artifact.format !== 'png'

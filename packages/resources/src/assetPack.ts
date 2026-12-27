@@ -17,7 +17,7 @@ import {
 } from '@violet-map/core/assets';
 import { mapWithConcurrency } from '@violet-map/core/async';
 import { LruCache } from '@violet-map/core/cache';
-import type { AtlasDocument } from '@violet-map/core/contracts';
+import type { AtlasDocument, TextureAverages } from '@violet-map/core/contracts';
 import { normalizeId } from '@violet-map/core/domain';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -451,13 +451,15 @@ export function createAssetPack(config: AssetPackOptions) {
     }
   }
 
-  function tileStats(tile: TextureTile): { avg: [number, number, number]; alpha: boolean } {
+  function tileStats(tile: TextureTile): { avg: TextureAverages[string]; alpha: boolean } {
     let r = 0,
       g = 0,
       b = 0,
+      opacity = 0,
       n = 0;
     let alpha = false;
     for (let p = 0; p < tile.data.length; p += 4) {
+      opacity += tile.data[p + 3];
       if (tile.data[p + 3] < 250) alpha = true;
       if (tile.data[p + 3] < 32) continue;
       r += tile.data[p];
@@ -465,7 +467,10 @@ export function createAssetPack(config: AssetPackOptions) {
       b += tile.data[p + 2];
       n++;
     }
-    return { avg: n ? [r / n / 255, g / n / 255, b / n / 255] : [1, 0, 1], alpha };
+    return {
+      avg: n ? [r / n / 255, g / n / 255, b / n / 255, opacity / (tile.data.length / 4) / 255] : [1, 0, 1, 0],
+      alpha,
+    };
   }
 
   interface PackedTile {
@@ -532,7 +537,7 @@ export function createAssetPack(config: AssetPackOptions) {
       throw new ResourceError('RESOURCE_BUSY', 'atlas canvas exceeds reserved work memory');
     const png = new PNG({ width: size, height: size, colorType: 6 });
     const index: AtlasIndex = {};
-    const avgColors: Record<string, [number, number, number]> = {};
+    const avgColors: TextureAverages = {};
     const hasAlpha: TextureAlphaMap = {};
 
     let tileIndex = 0;
@@ -559,13 +564,13 @@ export function createAssetPack(config: AssetPackOptions) {
           ? { frames: frameRects, times: sprites[sprite].times, interpolate: sprites[sprite].interpolate || undefined }
           : undefined;
       index[id] = { ...first, ...(animation ? { animation } : {}) };
-      avgColors[id] = firstStats?.avg ?? [1, 0, 1];
+      avgColors[id] = firstStats?.avg ?? [1, 0, 1, 0];
       hasAlpha[id] = firstStats?.alpha ?? true;
     });
 
     const bytes = PNG.sync.write(png);
     const manifest: AtlasDocument = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       image: artifactRef(bytes, 'image/png', 'png'),
       width: size,
       height: size,
@@ -608,8 +613,8 @@ export function createAssetPack(config: AssetPackOptions) {
     }));
     const key = actionKey({
       generator: 'atlas',
-      version: 1,
-      format: 'atlas-v1',
+      version: 2,
+      format: 'atlas-v2',
       params: { ids: normalized, animations: JSON.parse(JSON.stringify(textureAnimations ?? {})), padding: 8 },
       dependencies,
     });

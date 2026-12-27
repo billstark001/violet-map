@@ -1,4 +1,5 @@
 import { type AtlasIndex, type TextureAlphaMap } from '@violet-map/core/assets';
+import type { TextureAverages } from '@violet-map/core/contracts';
 import { fetchTexture, fetchTextureAtlas } from './api';
 import { loadBrowserImage } from './browserImage';
 import { resourceDownloader } from './resources/download';
@@ -6,7 +7,7 @@ import { resourceDownloader } from './resources/download';
 export interface BuiltAtlas {
   canvas: HTMLCanvasElement;
   index: AtlasIndex;
-  avgColors: Record<string, [number, number, number]>;
+  avgColors: TextureAverages;
   hasAlpha: TextureAlphaMap;
   animations: TextureAnimationData;
 }

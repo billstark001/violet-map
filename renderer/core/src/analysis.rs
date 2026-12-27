@@ -24,12 +24,14 @@ fn key(x: i32, z: i32) -> String {
 }
 
 /// CLI texture averages cover the complete source image, including animation
-/// frames. Transparent texels below the historical alpha threshold are skipped.
-pub fn average_rgba(bytes: &[u8]) -> Result<Option<[f64; 3]>> {
+/// frames. Compute RGB from visible texels and opacity over the full image.
+pub fn average_rgba(bytes: &[u8]) -> Result<Option<[f64; 4]>> {
     let (pixels, trailing) = bytes.as_chunks::<4>();
     ensure!(trailing.is_empty(), "expected RGBA8 pixels");
     let (mut sum, mut count) = ([0u64; 3], 0u64);
+    let mut alpha = 0u64;
     for pixel in pixels {
+        alpha += u64::from(pixel[3]);
         if pixel[3] >= 32 {
             for i in 0..3 {
                 sum[i] += u64::from(pixel[i]);
@@ -37,7 +39,10 @@ pub fn average_rgba(bytes: &[u8]) -> Result<Option<[f64; 3]>> {
             count += 1;
         }
     }
-    Ok((count != 0).then(|| sum.map(|v| v as f64 / count as f64 / 255.)))
+    Ok((count != 0).then(|| {
+        let [r, g, b] = sum.map(|v| v as f64 / count as f64 / 255.);
+        [r, g, b, alpha as f64 / pixels.len() as f64 / 255.]
+    }))
 }
 
 impl Analysis {
@@ -213,7 +218,7 @@ mod tests {
         assert_eq!(average_rgba(&[0, 1, 2, 31])?, None);
         assert_eq!(
             average_rgba(&[255, 0, 0, 32, 0, 0, 255, 255])?,
-            Some([0.5, 0., 0.5])
+            Some([0.5, 0., 0.5, 143.5 / 255.])
         );
         assert!(average_rgba(&[0; 3]).is_err());
         Ok(())

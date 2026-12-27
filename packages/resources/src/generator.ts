@@ -176,7 +176,7 @@ export class ResourceGenerator {
             actionKey: prepared.key,
             generation,
             mediaType: 'application/json',
-            format: 'atlas-manifest-v1',
+            format: 'atlas-manifest-v2',
             maxArtifacts: 2,
             maxBytes,
             workBytes,

@@ -2,13 +2,14 @@ import type { MeshBuffers, SectionMesh } from '@violet-renderer/data/mesh';
 import type { LodStep } from '../view/terrain';
 import type { AssetBundle, AtlasIndex, BlockInfoMap, TextureAlphaMap } from '@violet-map/core/assets';
 import type { BiomeMap, DimensionDef } from '@violet-map/core/domain';
+import type { TextureAverages } from '@violet-map/core/contracts';
 
 interface MeshAssets {
   bundle: AssetBundle;
   blockInfo: BlockInfoMap;
   biomes: BiomeMap;
   atlasIndex: AtlasIndex;
-  avgColors: Record<string, [number, number, number]>;
+  avgColors: TextureAverages;
   textureHasAlpha: TextureAlphaMap;
   textureAnimationIds: Record<string, number>;
 }
