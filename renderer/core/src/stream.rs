@@ -258,12 +258,19 @@ impl Stream {
                 .any(|s| s.block.iter().any(|&b| b != 0));
         let mut sections = Sections([0; 256]);
         let mut malformed = false;
+        // The worker's interned IDs are local to its stream. Re-index the
+        // 4³ samples per section so cached columns survive a worker restart.
+        // One printable UTF-16 unit per cell avoids a large JSON number array.
+        let mut names = Vec::new();
+        let mut local = [0u16; 256];
+        let mut samples = String::with_capacity(h * 4);
         let mut cells = vec![AIR; 256 * h];
         for sy in min_sy..=max_sy {
             sections.mark(sy, MARK_TERRAIN);
             let base = (sy - min_sy) as usize * 4096;
             let target = &mut cells[base..base + 4096];
             let Some(s) = col.sections.get(&sy) else {
+                samples.extend(std::iter::repeat_n(' ', 64));
                 for (i, cell) in target.iter_mut().enumerate() {
                     if sy * 16 + ((i >> 8) as i32) < heights[i & 255] {
                         cell.light = 0;
@@ -292,6 +299,18 @@ impl Stream {
                 });
             }
             let biome_grid = unpack::<64>(&s.biome_ids, bits(biomes.len(), 1));
+            for index in biome_grid {
+                let Some(&id) = biomes.get(index as usize) else {
+                    samples.push(' ');
+                    continue;
+                };
+                let code = &mut local[id as usize];
+                if *code == 0 {
+                    names.push(id);
+                    *code = 32 + names.len() as u16;
+                }
+                samples.push(char::from_u32((*code).into()).unwrap());
+            }
             if states.iter().any(|&v| v != 0) {
                 sections.mark(sy, MARK_VISIBLE);
             }
@@ -353,7 +372,15 @@ impl Stream {
             max_sy = max_sy.max(sy);
             sections.mark(sy, MARK_VISIBLE);
         }
-        let report = json!({"surfaceY":surface,"biome":self.biome_names[biome as usize],
+        let palette: Vec<_> = names
+            .iter()
+            .map(|&id| &self.biome_names[id as usize])
+            .collect();
+        if names.len() == 1 && !samples.contains(' ') {
+            samples.clear();
+        }
+        let report = json!({"climate":{"minY":low,"palette":palette,"samples":samples},
+            "surfaceY":surface,"biome":self.biome_names[biome as usize],
             "estimatedColumnBytes":h*256*std::mem::size_of::<Cell>()+2048});
         let loaded = Loaded {
             cx,
