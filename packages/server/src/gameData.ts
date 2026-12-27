@@ -7,6 +7,7 @@ import { sha256 } from '@violet-map/storage';
 import { createGameDataSource } from '@violet-map/resources/game-data';
 import { LocalStorage } from '@violet-map/storage/local';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { ServerConfig } from './configuration.js';
 
@@ -109,8 +110,10 @@ export function createGameDataService(config: ServerConfig, overrides?: AtomicOb
     dataVersion: config.minecraft.dataVersion,
     readOverrides: () => readDataFile<Record<string, Partial<BlockInfo>>>('block-overrides.json'),
   });
+  let registryDigest: string | undefined;
   async function revision() {
-    const inputs = [];
+    registryDigest ??= sha256(await readFile(defaultDataUrl('blocks.tsv')));
+    const inputs = [registryDigest];
     for (const name of ['block-overrides.json', 'biomes.json', 'dimensions.json']) {
       const input = await selectInput(name);
       inputs.push(input.revision ?? canonicalJson([input.label, sha256(await input.read())]));

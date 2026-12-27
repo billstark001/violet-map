@@ -37,6 +37,8 @@ pub(crate) struct Block {
     pub always_wet: bool,
     pub base: Properties,
     pub defaults: &'static str,
+    pub cull_same: bool,
+    pub tint: &'static str,
     cases: Vec<(&'static str, Properties)>,
 }
 
@@ -69,6 +71,8 @@ pub(crate) static BLOCKS: LazyLock<HashMap<&str, Block>> = LazyLock::new(|| {
                     base,
                     cases,
                     defaults: cols.next().unwrap(),
+                    cull_same: cols.next() == Some("1"),
+                    tint: cols.next().unwrap(),
                 },
             )
         })

@@ -27,6 +27,10 @@ test('26.4.1 fills the vanilla terrain registry before applying ordered block ov
   assert.equal(Object.keys(base).length, 1311);
   assert.equal(base['minecraft:ice_crystal'].emit, 4);
   assert.equal(base['minecraft:brittle_ice'].layer, 'translucent');
+  assert.equal(base['minecraft:brittle_ice'].cullSameBlock, true);
+  assert.equal(base['minecraft:water_cauldron'].tint, 'water');
+  assert.equal(base['minecraft:birch_leaves'].fixedTint, 0x80a755);
+  assert.equal(base['minecraft:pink_petals'].tint, 'grass');
   assert.equal(base['minecraft:red_poplar_leaves'].filter, 1);
   assert.equal(base['minecraft:potent_sulfur'].filter, 15);
   assert.equal(base['minecraft:chiseled_soulshale'].occludes, true);
@@ -47,4 +51,6 @@ test('26.4.1 fills the vanilla terrain registry before applying ordered block ov
   assert.equal(base['minecraft:ice_crystal'].emit, 4);
   const older = await createGameDataSource({ dataVersion: '26.1', readOverrides: async () => ({}) }).buildBlockInfo();
   assert.equal(older['minecraft:ice_crystal'], undefined);
+  assert.deepEqual(older['minecraft:water_cauldron'], base['minecraft:water_cauldron']);
+  assert.deepEqual(older['minecraft:campfire'], base['minecraft:campfire']);
 });

@@ -10,14 +10,34 @@ import minecraftData from 'minecraft-data';
 
 // The Rust mesher evaluates the state rules. Only the base metadata is
 // needed to build the resource catalogue and apply named pack overrides.
-async function clientBlocks(): Promise<BlockInfoMap> {
-  const blocks: BlockInfoMap = {};
+async function clientBlocks(dataVersion: string): Promise<BlockInfoMap> {
+  // Select historical IDs using the requested catalogue. Shared states use
+  // the very same rendering queries as the native renderer and WASM.
+  const current = dataVersion === '26.4.1';
+  const data = current ? null : minecraftData(dataVersion);
+  if (!current && !data) throw new Error(`unsupported minecraft-data version: ${dataVersion}`);
+  const blocks: BlockInfoMap = data ? createBlockInfoMap(data.blocksArray) : {};
   const rows = (await readFile(defaultDataUrl('blocks.tsv'), 'utf8')).trimEnd().split('\n');
   for (const row of rows.slice(1)) {
-    const [id, layer, , , , lighting] = row.split('\t');
+    const [id, layer, , , , lighting, , cull, color] = row.split('\t');
+    const name = 'minecraft:' + id;
+    if (!current && !Object.hasOwn(blocks, name)) continue;
     const [emit, filter, flags] = lighting!.split(';', 1)[0]!.split('/').map(Number);
     if (layer !== 'opaque' && layer !== 'cutout' && layer !== 'translucent') throw new Error('invalid block layer');
-    blocks['minecraft:' + id] = { occludes: Boolean(flags! & 1), emit: emit!, filter: filter!, layer, tint: 'none' };
+    const tint = color!.startsWith('#') ? 'none' : color;
+    if (
+      tint !== 'grass' &&
+      tint !== 'foliage' &&
+      tint !== 'water' &&
+      tint !== 'redstone' &&
+      tint !== 'stem' &&
+      tint !== 'none'
+    )
+      throw new Error('invalid client tint');
+    const block: BlockInfo = { occludes: Boolean(flags! & 1), emit: emit!, filter: filter!, layer, tint };
+    if (color!.startsWith('#')) block.fixedTint = Number.parseInt(color!.slice(1), 16);
+    if (cull === '1') block.cullSameBlock = true;
+    blocks[name] = block;
   }
   return blocks;
 }
@@ -38,13 +58,7 @@ export function createGameDataSource(options: {
       if (pending) return pending;
       const current = generation;
       const build = (async () => {
-        const data = options.dataVersion === '26.4.1' ? null : minecraftData(options.dataVersion);
-        const map = data
-          ? createBlockInfoMap(data.blocksArray)
-          : options.dataVersion === '26.4.1'
-            ? await clientBlocks()
-            : null;
-        if (!map) throw new Error(`unsupported minecraft-data version: ${options.dataVersion}`);
+        const map = await clientBlocks(options.dataVersion);
         applyBlockInfoOverrides(map, await options.readOverrides());
         return map;
       })();

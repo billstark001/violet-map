@@ -1,11 +1,17 @@
 // Offline generator. Only run with a verified release client and its launcher libraries.
+import java.lang.reflect.Proxy;
 import java.nio.file.*;
 import java.util.*;
 import java.util.stream.Collectors;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.color.block.BlockColors;
+import net.minecraft.client.renderer.BiomeColors;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.DryFoliageColor;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
@@ -13,6 +19,26 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.Fluids;
 
 public class BlockRegistry {
+    // Detect which biome resolver a tint uses, even when the first layer
+    // is blank. Constants come directly from colorInWorld. Power- and
+    // age-dependent colors are evaluated by the renderer's tint functions.
+    static String tint(BlockState state, BlockColors colors, BlockAndTintGetter world) {
+        for (var source : colors.getTintSources(state)) {
+            int color = source.colorInWorld(state, world, BlockPos.ZERO);
+            if (color == 1) return "grass";
+            if (color == 2) return "foliage";
+            if (color == 3) return "water";
+            if (color == -1) continue;
+            for (var property : source.relevantProperties()) {
+                if (property.getName().equals("power")) return "redstone";
+                if (property.getName().equals("age")) return "stem";
+                throw new IllegalStateException(state.toString());
+            }
+            return "#" + Integer.toHexString(color & 0xffffff);
+        }
+        return "none";
+    }
+
     static <T extends Comparable<T>> String value(BlockState s, Property<T> p) {
         return p.getName() + "=" + p.getName(s.getValue(p));
     }
@@ -52,7 +78,18 @@ public class BlockRegistry {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var lines = new ArrayList<String>();
-        lines.add("# name\tlayer\tsolid\twater_overlay\talways_wet\tlighting\tdefaults");
+        var colors = BlockColors.createDefault();
+        var world = (BlockAndTintGetter)Proxy.newProxyInstance(BlockRegistry.class.getClassLoader(),
+            new Class<?>[]{BlockAndTintGetter.class}, (self, method, values) -> {
+                if (!method.getName().equals("getBlockTint")) throw new IllegalStateException(method.toString());
+                var resolver = values[1];
+                if (resolver == BiomeColors.GRASS_COLOR_RESOLVER) return 1;
+                if (resolver == BiomeColors.FOLIAGE_COLOR_RESOLVER) return 2;
+                if (resolver == BiomeColors.WATER_COLOR_RESOLVER) return 3;
+                if (resolver == BiomeColors.DRY_FOLIAGE_COLOR_RESOLVER) return DryFoliageColor.FOLIAGE_DRY_DEFAULT;
+                throw new IllegalStateException(resolver.toString());
+            });
+        lines.add("# name\tlayer\tsolid\twater_overlay\talways_wet\tlighting\tdefaults\tcull_same\ttint");
         for (var b : BuiltInRegistries.BLOCK) {
             var s = b.defaultBlockState();
             String props = key(s, s.getProperties());
@@ -60,9 +97,10 @@ public class BlockRegistry {
             boolean wet = !(b instanceof LiquidBlock) && b.getStateDefinition().getPossibleStates().stream()
                 .allMatch(t -> t.getFluidState().isSourceOfType(Fluids.WATER));
             String layer = b instanceof HalfTransparentBlock ? "translucent" : s.canOcclude() ? "opaque" : "cutout";
+            boolean cull = Arrays.stream(Direction.values()).allMatch(d -> s.skipRendering(s, d));
             lines.add(String.join("\t", BuiltInRegistries.BLOCK.getKey(b).getPath(), layer,
                 s.isSolid() ? "1" : "0", overlay ? "1" : "0", wet ? "1" : "0",
-                rules(b), props.isEmpty() ? "-" : props));
+                rules(b), props.isEmpty() ? "-" : props, cull ? "1" : "0", tint(s, colors, world)));
         }
         Files.write(Path.of(args[0]), lines);
     }

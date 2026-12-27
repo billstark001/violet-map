@@ -120,7 +120,14 @@ fn registry(doc: &mut Value) -> Result<()> {
     for id in &used {
         if let Some(b) = crate::vanilla::block(id) {
             table[id] = json!({"occludes":b.base.solid_render,"emit":b.base.emit,"filter":b.base.filter,
-                "layer":b.layer,"tint":"none"});
+                "layer":b.layer,"tint":b.tint});
+            if let Some(color) = b.tint.strip_prefix('#') {
+                table[id]["tint"] = json!("none");
+                table[id]["fixedTint"] = json!(u32::from_str_radix(color, 16)?);
+            }
+            if b.cull_same {
+                table[id]["cullSameBlock"] = json!(true);
+            }
         }
     }
     // New saves may omit all or some default state properties.
@@ -307,6 +314,28 @@ mod tests {
         assert_eq!(bundle["models"].as_object().unwrap().len(), 3);
         assert!(bundle["models"]["minecraft:violet_map/block_entity/chest"]["quads"].is_array());
         assert!(bundle["models"]["minecraft:violet_map/block_entity/conduit"].is_null());
+    }
+
+    #[test]
+    fn client_supplies_tints_and_same_block_culling() {
+        let palette: Vec<_> = [
+            "water_cauldron",
+            "spruce_leaves",
+            "brittle_ice",
+            "poplar_stairs",
+            "sea_lantern",
+        ]
+        .map(|name| json!({"name":format!("minecraft:{name}"),"properties":{}}))
+        .into();
+        let mut d = json!({"palette":palette});
+        registry(&mut d).unwrap();
+        let table = &d["blockInfo"];
+        assert_eq!(table["minecraft:water_cauldron"]["tint"], "water");
+        assert_eq!(table["minecraft:spruce_leaves"]["fixedTint"], 0x619961);
+        assert_eq!(table["minecraft:brittle_ice"]["cullSameBlock"], true);
+        assert_eq!(table["minecraft:sea_lantern"]["occludes"], true);
+        assert_eq!(d["palette"][3]["properties"]["shape"], "straight");
+        assert_eq!(d["palette"][3]["properties"]["waterlogged"], "false");
     }
 
     #[test]
