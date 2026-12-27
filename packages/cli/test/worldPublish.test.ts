@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { deflateSync, gunzipSync } from 'node:zlib';
+import type { PublicationManifest } from '@violet-map/core/resources';
 import { LocalStorage } from '@violet-map/storage/local';
 import { publishWorld } from '../src/commands/worldPublish.js';
 
@@ -144,6 +145,31 @@ test('world publish filters a full save, skips unchanged resources and packs onl
   assert.equal(cdn.packs.length, 2);
   assert.ok(cdn.packs[1].includes('minecraft:granite'));
   assert.ok(!cdn.packs[1].includes('minecraft:dirt'));
+});
+
+test('world publish includes Top Map in the initial snapshot and reuses it on an identical run', async (t) => {
+  const { options, worldsRoot, head, cdn } = await fixture(t);
+  const withMap = { ...options, topMap: true };
+  const first = await publishWorld(withMap);
+  assert.equal(first.publicationId, (await head()).publicationId);
+  assert.equal(first.publication.changedChunks, 2);
+  assert.equal(first.topMaps[0].baked, 1);
+  assert.equal(first.topMaps[0].reused, 0);
+  const manifest: PublicationManifest = JSON.parse(
+    await fs.readFile(path.join(worldsRoot + '.violet-publish', 'last-manifest.json'), 'utf8'),
+  );
+  const [dimension] = Object.values(manifest.topMaps);
+  assert.equal(dimension.dimension, 'minecraft:overworld');
+  assert.equal(dimension.topMap?.regions.length, 1);
+
+  const same = await publishWorld(withMap);
+  assert.equal(same.changed, false);
+  assert.equal(same.publicationId, first.publicationId);
+  assert.equal(same.publication.reusedChunks, 2);
+  assert.equal(same.topMaps[0].baked, 0);
+  assert.equal(same.topMaps[0].reused, 1);
+  assert.equal(same.public.put, 0);
+  assert.equal(cdn.reads, first.public.verifyGet);
 });
 
 test('world publish enables Top Map on existing terrain and keeps it current on normal publishes', async (t) => {
