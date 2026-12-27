@@ -59,6 +59,7 @@ function handle({ data: msg }: MessageEvent<WorkerRequest>) {
             cx,
             cz,
             dimension.hasSkyLight,
+            dimension.cardinalLight === 'nether',
             new Uint8Array(chunk),
             entities ? new Uint8Array(entities) : empty,
           ),

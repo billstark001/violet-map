@@ -1,15 +1,155 @@
 {
   "minecraft:overworld": {
+    "defaultBiome": "minecraft:plains",
     "hasSkyLight": true,
-    "ambientLight": 0.18,
+    "cardinalLight": "default",
     "sky": "normal",
-    "defaultBiome": "minecraft:plains"
+    "visual": {
+      "fog_color": 12638463,
+      "sky_color": 7907327,
+      "fog_start_distance": 0,
+      "fog_end_distance": 1024,
+      "water_fog_color": 329011,
+      "water_fog_start_distance": -8,
+      "water_fog_end_distance": 96,
+      "ambient_light_color": 657930,
+      "block_light_tint": 16767116,
+      "sky_light_color": 16777215,
+      "sky_light_factor": 1
+    },
+    "tracks": [
+      {
+        "field": "fog_color",
+        "period": 24000,
+        "modifier": "multiply",
+        "keyframes": [
+          {
+            "ticks": 133,
+            "value": 16777215
+          },
+          {
+            "ticks": 11867,
+            "value": 16777215
+          },
+          {
+            "ticks": 13670,
+            "value": 986902
+          },
+          {
+            "ticks": 22330,
+            "value": 986902
+          }
+        ]
+      },
+      {
+        "field": "sky_color",
+        "period": 24000,
+        "modifier": "multiply",
+        "keyframes": [
+          {
+            "ticks": 133,
+            "value": 16777215
+          },
+          {
+            "ticks": 11867,
+            "value": 16777215
+          },
+          {
+            "ticks": 13670,
+            "value": 0
+          },
+          {
+            "ticks": 22330,
+            "value": 0
+          }
+        ]
+      },
+      {
+        "field": "sky_light_color",
+        "period": 24000,
+        "modifier": "multiply",
+        "keyframes": [
+          {
+            "ticks": 730,
+            "value": 16777215
+          },
+          {
+            "ticks": 11270,
+            "value": 16777215
+          },
+          {
+            "ticks": 13140,
+            "value": 8026879
+          },
+          {
+            "ticks": 22860,
+            "value": 8026879
+          }
+        ]
+      },
+      {
+        "field": "sky_light_factor",
+        "period": 24000,
+        "modifier": "multiply",
+        "keyframes": [
+          {
+            "ticks": 730,
+            "value": 1
+          },
+          {
+            "ticks": 11270,
+            "value": 1
+          },
+          {
+            "ticks": 13140,
+            "value": 0.24
+          },
+          {
+            "ticks": 22860,
+            "value": 0.24
+          }
+        ]
+      }
+    ]
+  },
+  "minecraft:the_end": {
+    "defaultBiome": "minecraft:the_end",
+    "hasSkyLight": true,
+    "cardinalLight": "default",
+    "sky": "end",
+    "visual": {
+      "fog_color": 1577752,
+      "sky_color": 0,
+      "fog_start_distance": 0,
+      "fog_end_distance": 1024,
+      "water_fog_color": 329011,
+      "water_fog_start_distance": -8,
+      "water_fog_end_distance": 96,
+      "ambient_light_color": 4147007,
+      "block_light_tint": 16767116,
+      "sky_light_color": 11296973,
+      "sky_light_factor": 0
+    },
+    "tracks": []
   },
   "minecraft:the_nether": {
+    "defaultBiome": "minecraft:nether_wastes",
     "hasSkyLight": false,
-    "ambientLight": 0.25,
+    "cardinalLight": "nether",
     "sky": "nether",
-    "defaultBiome": "minecraft:nether_wastes"
-  },
-  "minecraft:the_end": { "hasSkyLight": false, "ambientLight": 0.18, "sky": "end", "defaultBiome": "minecraft:the_end" }
+    "visual": {
+      "fog_color": 0,
+      "sky_color": 0,
+      "fog_start_distance": 10,
+      "fog_end_distance": 96,
+      "water_fog_color": 329011,
+      "water_fog_start_distance": -8,
+      "water_fog_end_distance": 96,
+      "ambient_light_color": 3156001,
+      "block_light_tint": 16767116,
+      "sky_light_color": 8026879,
+      "sky_light_factor": 0
+    },
+    "tracks": []
+  }
 }

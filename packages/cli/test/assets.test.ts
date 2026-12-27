@@ -48,13 +48,29 @@ test('offline client import keeps versioned biome colors and dimension lighting 
   const dest = path.join(root, 'input');
   const entries: [string, string][] = [
     ['version.json', JSON.stringify({ id: '26.4.1' })],
+    ['data/minecraft/tags/timeline/in_overworld.json', JSON.stringify({ values: ['#minecraft:all'] })],
+    ['data/minecraft/tags/timeline/all.json', JSON.stringify({ values: ['minecraft:day'] })],
+    [
+      'data/minecraft/timeline/day.json',
+      JSON.stringify({
+        period_ticks: 24000,
+        tracks: {
+          'minecraft:visual/sky_light_color': { modifier: 'multiply', keyframes: [{ ticks: 0, value: '#7a7aff' }] },
+        },
+      }),
+    ],
     ['assets/minecraft/blockstates/cinnabar.json', '{}'],
     ['ignored.class', 'private'],
   ];
   for (const name of ['overworld', 'the_nether', 'the_end'])
     entries.push([
       'data/minecraft/dimension_type/' + name + '.json',
-      JSON.stringify({ ambient_light: 0.25, has_skylight: name !== 'the_nether' }),
+      JSON.stringify({
+        ambient_light: 0,
+        has_skylight: name !== 'the_nether',
+        timelines: name === 'overworld' ? '#minecraft:in_overworld' : [],
+        attributes: { 'minecraft:visual/ambient_light_color': '#302821', 'minecraft:visual/fog_end_distance': 96 },
+      }),
     ]);
   for (const name of ['plains', 'nether_wastes', 'the_end'])
     entries.push([
@@ -73,7 +89,13 @@ test('offline client import keeps versioned biome colors and dimension lighting 
   const data = async (name: string) =>
     JSON.parse(await readFile(path.join(dest, 'versions/26.4.1', name + '.json'), 'utf8'));
   assert.equal((await data('biomes'))['minecraft:plains'].effects.sky_color, 0x123456);
-  assert.equal((await data('dimensions'))['minecraft:the_end'].hasSkyLight, true);
+  const dims = await data('dimensions');
+  assert.equal(dims['minecraft:the_end'].hasSkyLight, true);
+  assert.equal(dims['minecraft:the_nether'].visual.ambient_light_color, 0x302821);
+  assert.equal(dims['minecraft:the_nether'].visual.fog_end_distance, 96);
+  assert.equal(dims['minecraft:overworld'].tracks[0].keyframes[0].value, 0x7a7aff);
+  assert.deepEqual(dims['minecraft:the_end'].tracks, []);
+  assert.equal((await data('biomes'))['minecraft:plains'].effects.fog_color, undefined);
   await assert.rejects(importClient(file, dest), { code: 'EEXIST' });
   await writeFile(file, jar(entries.slice(0, 4)));
   await assert.rejects(importClient(file, path.join(root, 'invalid')), /incomplete/);

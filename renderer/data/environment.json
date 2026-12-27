@@ -1,0 +1,13 @@
+{
+  "fog_color": 0,
+  "sky_color": 0,
+  "fog_start_distance": 0.0,
+  "fog_end_distance": 1024.0,
+  "water_fog_color": 329011,
+  "water_fog_start_distance": -8.0,
+  "water_fog_end_distance": 96.0,
+  "ambient_light_color": 0,
+  "block_light_tint": 16767116,
+  "sky_light_color": 16777215,
+  "sky_light_factor": 1.0
+}

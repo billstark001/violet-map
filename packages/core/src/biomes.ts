@@ -1,7 +1,16 @@
 import type { BiomeMap } from './domain.js';
 
-const COLOR_FIELDS = ['sky_color', 'fog_color', 'water_color', 'grass_color', 'foliage_color'] as const;
-const REQUIRED_COLORS = new Set(['sky_color', 'fog_color', 'water_color']);
+const COLOR_FIELDS = [
+  'sky_color',
+  'fog_color',
+  'water_fog_color',
+  'sky_light_color',
+  'ambient_light_color',
+  'block_light_tint',
+  'water_color',
+  'grass_color',
+  'foliage_color',
+] as const;
 const GRASS_MODIFIERS = new Set(['none', 'dark_forest', 'swamp']);
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -22,9 +31,20 @@ export function parseBiomeMap(value: unknown): BiomeMap {
     )
       throw new TypeError(`invalid biome definition: ${name}`);
     const effects = biome.effects;
+    for (const key of [
+      'fog_start_distance',
+      'fog_end_distance',
+      'sky_light_factor',
+      'water_fog_start_distance',
+      'water_fog_end_distance',
+      'waterFogMultiplier',
+    ]) {
+      if (key in effects && !Number.isFinite(effects[key]))
+        throw new TypeError(`invalid biome attribute: ${name}.${key}`);
+    }
     for (const field of COLOR_FIELDS) {
       const color = effects[field];
-      if (color === undefined && !REQUIRED_COLORS.has(field)) continue;
+      if (color === undefined && field !== 'water_color') continue;
       if (typeof color !== 'number' || !Number.isInteger(color) || color < 0 || color > 0xffffff)
         throw new TypeError(`invalid biome color: ${name}.${field}`);
     }
