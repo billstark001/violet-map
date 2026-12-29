@@ -418,6 +418,108 @@ mod tests {
         Layer::archive(data, &mut remaining)
     }
 
+    fn rgba_png(edge: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let mut png = png::Encoder::new(&mut bytes, edge, edge);
+        png.set_color(png::ColorType::Rgba);
+        png.write_header()?.write_image_data(rgba)?;
+        Ok(bytes)
+    }
+
+    #[test]
+    fn native_atlas_preserves_static_parts_sprite_ids_and_every_texel() -> Result<()> {
+        // The opaque 2x2 part sorts after the translucent 1x1 body by ID,
+        // but must come first on the shelf because it is taller.
+        let body = [11, 22, 33, 128];
+        let corners = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 0, 255],
+        ];
+        let layer = archive(&[
+            ("version.json", br#"{"id":"test"}"#),
+            (
+                "assets/test/blockstates/fixture.json",
+                br#"{"variants":{"":{"model":"test:block/base"}}}"#,
+            ),
+            (
+                "assets/test/models/block/base.json",
+                br#"{"textures":{"all":"test:block/base"}}"#,
+            ),
+            (
+                "assets/test/models/block/part.json",
+                br#"{"textures":{"all":"test:block/part"}}"#,
+            ),
+            (
+                "assets/test/violet_map/renderers.json",
+                br#"{"blocks":{"test:fixture":[{"model":"test:block/part"}]}}"#,
+            ),
+            ("assets/test/textures/block/base.png", &rgba_png(1, &body)?),
+            (
+                "assets/test/textures/block/part.png",
+                &rgba_png(2, corners.as_flattened())?,
+            ),
+        ])?;
+        let mut doc = json!({
+            "palette":[{"name":"test:fixture"}], "entities":[], "blockEntities":[], "atlas":{}
+        });
+        let mut atlas = Atlas::empty();
+        Sources {
+            layers: vec![layer],
+        }
+        .apply_all(&mut doc, &mut atlas)?;
+        assert_eq!(
+            doc["bundle"],
+            json!({
+                "blockstates":{"test:fixture":{"variants":{"":{"model":"test:block/base"}}}},
+                "models":{
+                    "test:block/base":{"textures":{"all":"test:block/base"}},
+                    "test:block/part":{"textures":{"all":"test:block/part"}}
+                },
+                "renderers":{"blocks":{"test:fixture":[{"model":"test:block/part"}]},"entities":{},"blockEntities":{}},
+                "textureAnimations":{}
+            })
+        );
+        assert_eq!(
+            doc["textureHasAlpha"],
+            json!({
+                "__missing__":false, "test:block/base":true, "test:block/part":false
+            })
+        );
+        let ids: Vec<_> = doc["atlas"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(ids, ["__missing__", "test:block/base", "test:block/part"]);
+        assert_eq!((atlas.width, atlas.height), (64, 64));
+        assert_eq!(
+            doc["atlas"],
+            json!({
+                "__missing__":{"u0":0.125,"v0":0.125,"u1":0.375,"v1":0.375},
+                "test:block/base":{"u0":0.125,"v0":0.625,"u1":0.140625,"v1":0.640625},
+                "test:block/part":{"u0":0.625,"v0":0.125,"u1":0.65625,"v1":0.15625}
+            })
+        );
+        // Independent expected image. Each edge texel extends eight pixels
+        // into the gutter, including corners. Unused shelf pixels stay zero.
+        assert_eq!(atlas.pixels.len(), 64 * 64 * 4);
+        for (i, &pixel) in atlas.pixels.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % 64, i / 64);
+            let expected = match (x, y) {
+                (0..32, 0..32) if (x < 16) == (y < 16) => [0, 0, 0, 255],
+                (0..32, 0..32) => [248, 0, 248, 255],
+                (32..50, 0..18) => corners[2 * usize::from(y >= 9) + usize::from(x >= 41)],
+                (0..17, 32..49) => body,
+                _ => [0; 4],
+            };
+            assert_eq!(pixel, expected, "pixel ({x}, {y})");
+        }
+        Ok(())
+    }
+
     #[test]
     fn jar_then_builtin_then_user_zip_only_read_selected_assets() -> Result<()> {
         let jar = archive(&[
@@ -437,12 +539,7 @@ mod tests {
             ("assets/test/textures/block/bar.png.mcmeta", b"overridden"),
             ("assets/test/textures/block/other.png", b"unrelated"),
         ])?;
-        let mut pixels = Vec::new();
-        {
-            let mut png = png::Encoder::new(&mut pixels, 1, 1);
-            png.set_color(png::ColorType::Rgba);
-            png.write_header()?.write_image_data(&[11, 22, 33, 128])?;
-        }
+        let pixels = rgba_png(1, &[11, 22, 33, 128])?;
         let pack = archive(&[
             ("assets/test/textures/block/bar.png", &pixels),
             (

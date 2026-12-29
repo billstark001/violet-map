@@ -231,8 +231,7 @@ fn merge(
     if fresh && let Some(table) = bundle["renderers"]["blocks"].as_object_mut() {
         table.retain(|name, _| names.binary_search(name).is_ok());
     }
-    // The offline preparer keeps registrations only for entities present
-    // in the selected region. Match it so unused renderer skins do not move UVs.
+    // Ignore registrations for absent entities so unused skins do not move UVs.
     if fresh {
         for kind in ["entities", "blockEntities"] {
             if let Some(items) = doc[kind].as_array() {
@@ -336,85 +335,6 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // The Starlark host enables serde_json's arbitrary_precision feature for
-    // the workspace. JS parses 0.40 in a client model and emits 0.4. Compare
-    // decimals as JS Numbers while retaining exact keys, integers and order
-    // of array elements. Atlas bytes are checked separately below.
-    fn matches_js(left: &Value, right: &Value) -> bool {
-        match (left, right) {
-            (Value::Object(a), Value::Object(b)) => {
-                a.len() == b.len()
-                    && a.iter()
-                        .all(|(k, v)| b.get(k).is_some_and(|w| matches_js(v, w)))
-            }
-            (Value::Array(a), Value::Array(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| matches_js(x, y))
-            }
-            (Value::Number(a), Value::Number(b)) if a.is_f64() && b.is_f64() => {
-                a.as_f64().zip(b.as_f64()).is_some_and(|(x, y)| x == y)
-            }
-            _ => left == right,
-        }
-    }
-
-    #[test]
-    fn js_numbers_preserve_semantic_model_differences() -> Result<()> {
-        let fixture = serde_json::from_str(r#"{"scale":[0.40]}"#)?;
-        assert!(matches_js(&fixture, &json!({"scale":[0.4]})));
-        assert!(!matches_js(&fixture, &json!({"scale":[0.40000001]})));
-        assert!(!matches_js(&fixture, &json!({"scale":["0.4"]})));
-        assert!(!matches_js(
-            &json!(9007199254740992_u64),
-            &json!(9007199254740993_u64)
-        ));
-        Ok(())
-    }
-
-    // Run with VIOLET_TEST_CLIENT_JAR and VIOLET_MCA_TEST_SAVE set
-    // after generating both local fixtures through bench/prepare.ts.
-    #[test]
-    #[ignore = "requires local Java client and JS reference scenes"]
-    fn from_client_matches_js_atlases() -> Result<()> {
-        let jar =
-            std::env::var_os("VIOLET_TEST_CLIENT_JAR").context("provide VIOLET_TEST_CLIENT_JAR")?;
-        let save =
-            std::env::var_os("VIOLET_MCA_TEST_SAVE").context("provide VIOLET_MCA_TEST_SAVE")?;
-        for name in ["tower", "real"] {
-            let dir = PathBuf::from("../results/fixtures").join(name);
-            let expected: Value = serde_json::from_slice(&std::fs::read(dir.join("scene.json"))?)?;
-            let image = Atlas::read(&dir.join("atlas.png"))?;
-            let input = crate::source::Input {
-                tower: name == "tower",
-                jar: Some(PathBuf::from(&jar)),
-                save: (name == "real").then(|| PathBuf::from(&save)),
-                region: (name == "real").then(|| "../bench/surv.json".into()),
-                region_inline: None,
-                plan: None,
-                prepare: None,
-            };
-            let snapshot = input.read(&[])?;
-            ensure!(
-                snapshot.bytes == std::fs::read(dir.join("cells.bin"))?,
-                "{name} cells differ"
-            );
-            let doc = snapshot.doc;
-            let actual = snapshot.atlas;
-            for key in ["atlas", "textureHasAlpha", "bundle"] {
-                ensure!(
-                    matches_js(&doc[key], &expected[key]),
-                    "{name} {key} differs"
-                );
-            }
-            ensure!(
-                actual.width == image.width
-                    && actual.height == image.height
-                    && actual.pixels == image.pixels,
-                "{name} atlas image differs"
-            );
-        }
-        Ok(())
-    }
 
     #[test]
     fn fresh_pack_keeps_block_parts_without_entities() -> Result<()> {
