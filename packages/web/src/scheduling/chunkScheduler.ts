@@ -107,10 +107,26 @@ export class ChunkScheduler {
       disableLod: input.options.disableLod === true || !surfaceRepresentationAllowed(input.view.mode, input.view.clip),
     };
     this.lodDisabled = options.disableLod;
+    const previousCenter = this.viewPlanner.center;
     const frame = this.viewPlanner.plan({ ...input, options, demands: this.demands });
+    const jumped =
+      Math.hypot(frame.centerCx - previousCenter.cx, frame.centerCz - previousCenter.cz) >
+      this.viewPlanner.config.activeRadiusChunks;
     const actions: SchedulerAction[] = [];
     let newCandidates = 0;
     for (const candidate of frame.demands) this.rememberDemand(candidate, input.entries.get(candidate.key));
+    // Do not let the ordinary I/O grace period keep an obsolete prediction
+    // ahead of the new view. Preserve real neighbor dependencies.
+    for (const [key, demand] of this.demands) {
+      if (
+        (jumped && !frame.keepKeys.has(key)) ||
+        (demand.predicted && !frame.protectedKeys.has(key) && demand.boost?.reason !== 'dependency')
+      ) {
+        this.demands.delete(key);
+        this.hashQueue.delete(key);
+        this.fetchQueue.delete(key);
+      }
+    }
     for (const candidate of frame.candidates) {
       const entry = input.entries.get(candidate.key);
       if (!entry) {
@@ -179,6 +195,7 @@ export class ChunkScheduler {
           batchSize(FETCH_BATCH_SIZE, BLOCKED_RENDER_FETCH_BATCH_SIZE),
         );
     }
+    for (const key of hash) this.viewPlanner.prediction.dispatched(input.entries.get(key)!, input.now);
     const mesh = candidates.slice(0, meshSlots);
     for (const task of mesh) {
       const demand = this.demands.get(task.key)!;
@@ -278,6 +295,7 @@ export class ChunkScheduler {
         return;
       }
       case 'meshDisplayed': {
+        this.viewPlanner.prediction.displayed(event.entry, event.now);
         const demand = this.demands.get(event.entry.key);
         if (demand) this.demands.set(event.entry.key, { ...demand, boost: null, meshRetryAt: 0 });
         this.viewPlanner.syncEntry(event.entry, trackerTimeSeconds(event.now));
@@ -310,6 +328,7 @@ export class ChunkScheduler {
     const previous = this.demands.get(candidate.key);
     this.demands.set(candidate.key, {
       key: candidate.key,
+      predicted: candidate.predicted,
       cx: candidate.cx,
       cz: candidate.cz,
       wantedAt: candidate.updatedAt,

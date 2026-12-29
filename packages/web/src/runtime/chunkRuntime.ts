@@ -124,7 +124,7 @@ export interface ChunkRuntimeDiagnosticSnapshot {
 type IoQueueKind = 'hash' | 'fetch';
 
 interface ChunkEntry extends ChunkSchedulerEntry, ChunkDisplayState {
-  ioRequest?: symbol;
+  ioRequest?: ChunkIoBatch;
   bypassMeshCache?: boolean;
   retryAttempts: number;
   lastError?: string;
@@ -844,6 +844,7 @@ export class ChunkRuntime {
     this.removeDisplayedMesh(e);
     this.dropWorkerColumn(e);
     this.chunks.delete(key);
+    e.ioRequest?.abortIfUnused(this.chunks);
     this.scheduler.notify({ type: 'chunkDropped', key });
   }
 
@@ -1279,7 +1280,7 @@ export class ChunkRuntime {
       .map((key) => this.chunks.get(key))
       .filter((e): e is ChunkEntry => !!e && e.state === 'checking');
     if (!entries.length) return;
-    const batch = new ChunkIoBatch(entries, 'resolving');
+    const batch = new ChunkIoBatch(entries, 'resolving', this.requests.signal);
     this.checking++;
     const started = performance.now();
     const opId = this.metrics.begin('hashFetch', `${entries.length} hashes`);
@@ -1289,9 +1290,9 @@ export class ChunkRuntime {
         this.opts.world,
         this.opts.dimension,
         entries.map((e) => ({ cx: e.cx, cz: e.cz })),
-        this.requests.signal,
+        batch.signal,
       );
-      if (this.disposed) return;
+      if (batch.signal.aborted) return;
       let missing = 0;
       for (const payload of payloads) {
         seen.add(this.key(payload.cx, payload.cz));
@@ -1303,7 +1304,7 @@ export class ChunkRuntime {
       }
       debugLog('chunk-runtime', 'hash-batch', { requested: entries.length, returned: payloads.length, missing });
     } catch (error) {
-      if (this.disposed) return;
+      if (batch.signal.aborted) return;
       debugLog('chunk-runtime', 'hash-batch-error', {
         requested: entries.length,
         error: error instanceof Error ? error.message : String(error),
@@ -1381,7 +1382,7 @@ export class ChunkRuntime {
     if (this.disposed) return;
     const entries = keys.map((key) => this.chunks.get(key)).filter((e): e is ChunkEntry => !!e && e.state === 'hashed');
     if (!entries.length) return;
-    const batch = new ChunkIoBatch(entries, 'fetching');
+    const batch = new ChunkIoBatch(entries, 'fetching', this.requests.signal);
     this.fetching++;
     const started = performance.now();
     const opId = this.metrics.begin('chunkFetch', `${entries.length} chunks`);
@@ -1393,18 +1394,18 @@ export class ChunkRuntime {
           this.opts.world,
           this.opts.dimension,
           unresolved.map((e) => ({ cx: e.cx, cz: e.cz })),
-          this.requests.signal,
+          batch.signal,
         );
-        if (this.disposed) return;
+        if (batch.signal.aborted) return;
         for (const row of refreshed)
           if (batch.current(this.key(row.cx, row.cz), this.chunks)) this.handleFetchedResolution(row);
       }
       const payloads = await readChunks(
         entries.filter((e) => batch.current(e.key, this.chunks)).map((e) => e.resolution!),
         this.budget.chunkDownloadConcurrency,
-        this.requests.signal,
+        batch.signal,
       );
-      if (this.disposed) return;
+      if (batch.signal.aborted) return;
       let missing = 0;
       let bytes = 0;
       for (const outcome of payloads) {
@@ -1432,7 +1433,7 @@ export class ChunkRuntime {
         bytes,
       });
     } catch (error) {
-      if (this.disposed) return;
+      if (batch.signal.aborted) return;
       debugLog('chunk-runtime', 'chunk-batch-error', {
         requested: entries.length,
         error: error instanceof Error ? error.message : String(error),

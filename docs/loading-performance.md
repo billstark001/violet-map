@@ -49,15 +49,51 @@ The touch viewport was 390 × 844 CSS pixels at device pixel ratio 2.75. The red
 
 In an earlier run with the local sync server's default 8 MiB metadata cache, the mobile queue took about 18 seconds to drain. A follow-up snapshot showed four distant chunks waiting for retries after HTTP 503 responses, with all 52 full meshes visible. Only the local test server's metadata cache was enlarged for the table. Check for retries before attributing long queue times to the renderer.
 
-### Top Map check and next experiments
+### Top Map coverage and local updates
 
 On 29 December 2026, two local production builds read the same published map at the village camera above in fresh Chrome touch contexts. The mobile perspective limit reduced resident tiles from 93 to 16 and the sum of `topMap.residentTiles[].meshBytes` from 147.2 MiB to 37.4 MiB. Both snapshots had all 49 full-detail disk coordinates, 52 full meshes including the sight line, 204 LOD meshes and 256 chunk range responses. The tile counter measures packed mesh data. Textures, the GPU vertex layout, shared indices and frame buffers have separate costs. Load times varied with retries and host activity.
 
-The next experiments should use the same flight path, a fast reversal, a teleport, a height slice and a return to rest. Keep full-detail coverage, stale-result rejection and stationary convergence as acceptance criteria.
+A second flight test exposed a larger cost. As full and LOD columns arrived, the same 16 tiles needed 88 geometry builds. Rebuilding 72 existing meshes at unchanged resolution took 3.20 seconds of main-thread time in that cold load.
 
-1. **Reduce stalls during loading.** Measure time spent in `buildTopMapMesh` and GPU uploads. Changes to a handful of covered chunks currently rebuild an entire 512-block tile on the main thread. Try smaller mesh patches sharing one tile texture, or build them in a Worker and discard obsolete coverage revisions. Compare active P95/P99 intervals and the number of frames over 50 ms.
-2. **Prioritize arrivals.** Estimate the next camera position from recent velocity and measured P90 time from request to display. Use spare slots for a short corridor ahead, cancel speculative work on a jump and keep a small return path after a turn. Compare missing visible columns, unused downloads and repeated uploads. Test delivering ready chunks individually when a slow response holds up a batch in `readChunks`.
-3. **Budget actual residency.** Track live vertex, index and texture bytes separately from Worker copies. Try evicting expensive offscreen meshes with low reuse first. On an orthographic cold start, measure how much LOD work can be deferred behind verified tiles while preserving neighborhood inputs for full meshes and fast fallback during a view change.
+The viewer now splits detailed 512-block tiles into 64-block patches. Coarser tiles stay in one draw until coverage needs to change, then use 128-block patches. Patches keep the original texture and tile coordinates. The XOR of two occupancy masks locates changed chunks. A two-cell margin covers wall, shading and boundary dependencies. The builder reads one extra row and column on each side, adds skirts only on outer edges and stages all replacements before releasing old handles. Initial construction and resolution changes can still take a long frame. Local download contention backs off for 250–1,000 ms with a single probe. Failed network or integrity checks keep the normal 12-second tile cooldown.
+
+### Predictive flight
+
+The scheduler samples horizontal motion independently of camera heading. It estimates P90 time from hash dispatch to first mesh display over up to 48 completed entries and adds one scheduling interval. It projects 240–800 ms ahead, capped at three chunks. Stopping, switching to an overhead view or jumping resets extrapolation. The full disk and sight line still take priority. Predictions compete for existing slots and are limited to the smallest of the available capacity, one twelfth of the tracked limit and 40 columns.
+
+On reversal the viewer can reuse clean full meshes for another 520 ms. The return set is capped at one twelfth of the tracked limit and cannot renew itself at rest. A jump beyond the active radius retires obsolete demands immediately. Only the last departing member can cancel a batch. Mixed batches still deliver live members, with identity checks for entries that left and re-entered.
+
+Run `pnpm exec tsx --conditions=development scripts/bench/chunk-flight.ts` on both revisions with the same script. It drives the real scheduler with a fixed 80 ms tick, flat terrain, deterministic I/O and Worker completion times, and a speed of 48 blocks/s. The movement rows cover forward motion, strafing and reversal. A separate 4,096-block jump on both axes tests recovery, followed by four seconds of rest. The simulated path excludes mesh cache hits, neighbor repairs and GPU work.
+
+| Movement metric                                    | Phone before | Phone after | Desktop before | Desktop after |
+| -------------------------------------------------- | -----------: | ----------: | -------------: | ------------: |
+| Full mesh ready on disk entry                      |       43/234 |     230/234 |          7/442 |       407/442 |
+| Visible samples missing a full mesh                |       58/731 |       0/731 |      490/7,093 |       5/7,093 |
+| Body reads                                         |          341 |         299 |            401 |           393 |
+| Repeated reads                                     |           91 |          78 |            135 |           116 |
+| Mesh applications                                  |          838 |         743 |            850 |           777 |
+| Evictions before first display after fetch started |            4 |           1 |             17 |            13 |
+
+Both profiles reached complete coverage after the jump with no additional reads, evictions or mesh applications during rest. Pinned jobs can briefly exceed the tracked target. In the desktop run the peak was 385 entries against a 384 target on both revisions.
+
+### Browser comparison against `8e58c78`
+
+On 29 December 2026, two runs per version used fresh Chrome contexts, the published village from the earlier comparison, and the same perspective camera and settings. The second run reversed the build and device order. The production builds used the live API and CDN. Each flight held fast movement for 3.5 seconds forward and 3.5 seconds backward. Intervals were measured between WebGPU surface acquisitions. The loading window ended when the full disk count was reached and chunk queues drained. The separate screenshot check also waited for all wanted tiles. Slow frames can change the distance covered, so the fixed path above is the more useful comparison for cache reuse.
+
+| P95 frame interval in ms, both runs |        Before |       After |
+| ----------------------------------- | ------------: | ----------: |
+| Phone viewport, loading             | 155.4 / 204.2 | 45.8 / 48.1 |
+| Phone viewport, forward             | 216.8 / 207.8 | 49.1 / 51.6 |
+| Phone viewport, reverse             | 464.4 / 232.9 | 50.9 / 49.5 |
+| Desktop, loading                    |  160.9 / 87.9 | 35.4 / 35.0 |
+| Desktop, forward                    |  166.7 / 94.5 | 42.7 / 44.0 |
+| Desktop, reverse                    | 259.8 / 173.1 | 63.9 / 53.0 |
+
+The intermediate build with patching alone recorded forward P95 intervals of 53.4 ms and 38.4 ms on the phone and desktop viewports respectively. The prediction test measures earlier detail delivery. These samples cannot establish an additional frame rate improvement from prediction alone. Network latency and retries varied. Cold loads still included isolated long frames, with a phone viewport P99 as high as 395 ms. These tests used desktop hardware, including for the 390 × 844 touch viewport.
+
+Full disk coverage remained 49/49 on the phone viewport and 197/197 on desktop in perspective and orthographic views. Separate checks froze the animated texture tick and excluded UI controls. After all 256 or 384 meshes settled, both phone samples matched at every one of 231,660 pixels. Of 552,000 desktop pixels, six differed in perspective and one in orthographic view. No seam was visible. Unit tests compare the packed attributes and winding of every quad across patch boundaries. WebGPU tests verify handle ownership through mask, resolution and visibility changes.
+
+Next, measure whether scheduling initial patch construction across frames can reduce cold-load spikes without delaying the first visible surface. Compare actual GPU vertex and texture bytes alongside Worker memory. In orthographic views, investigate deferring coarse meshes hidden behind detailed tiles while keeping neighbor inputs and fast fallback on camera switches.
 
 ## Returning to a map
 

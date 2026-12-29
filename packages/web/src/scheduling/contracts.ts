@@ -73,6 +73,7 @@ export interface MeshTask extends ChunkPriority {
 }
 
 export interface ChunkCandidate extends ChunkPriority {
+  predicted?: boolean;
   key: string;
   cx: number;
   cz: number;
@@ -105,6 +106,7 @@ export interface ChunkSchedulerEntry {
 }
 
 export interface ChunkDemand {
+  readonly predicted?: boolean;
   readonly key: string;
   readonly cx: number;
   readonly cz: number;

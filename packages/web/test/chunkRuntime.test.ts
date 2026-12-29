@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { resourceClient } from '../src/resources/client.js';
+import { resourceDownloader } from '../src/resources/download.js';
 import { ChunkRuntime } from '../src/runtime/chunkRuntime.js';
 import { encode } from '@msgpack/msgpack';
 import { chunkKey } from '../src/worker/protocol.js';
@@ -454,6 +455,87 @@ test('disposing a manager cancels pending IO and ignores even an unabortable lat
       assert.equal(manager.fetching, 0);
       assert.equal(manager.hashTimer, null);
       assert.equal(manager.fetchTimer, null);
+    }
+  }
+});
+
+test('eviction cancels only a batch with no surviving leases and ignores reused keys', async (t) => {
+  const world = 'eviction';
+  const dimension = 'minecraft:overworld';
+  const head = { mode: 'server', renderRoot: 'root' };
+  t.mock.method(resourceClient, 'head', async () => head);
+  t.mock.method(resourceClient, 'assertCurrent', () => {});
+  let gate: PromiseWithResolvers<void>;
+  let transport: AbortSignal;
+  t.mock.method(resourceClient, 'resolve', async (selectors, _world, signal) => {
+    transport = signal!;
+    await gate.promise; // This resolve ignores cancellation and finishes late.
+    return { resources: selectors.map(() => ({ missing: true })) };
+  });
+  t.mock.method(resourceDownloader, 'download', async (ref, signal) => {
+    transport = signal!;
+    await gate.promise;
+    transport.throwIfAborted();
+    return encode({ schemaVersion: 1, cx: Number(ref.url), cz: 0, data: Uint8Array.of(1) });
+  });
+
+  for (const stage of ['hash', 'renewal', 'body']) {
+    for (const keepSecond of [false, true]) {
+      gate = Promise.withResolvers<void>();
+      const entries = [0, 1].map((cx) => ({
+        key: chunkKey(world, dimension, cx, 0),
+        cx,
+        cz: 0,
+        state: stage === 'hash' ? 'checking' : 'hashed',
+        workerPins: 0,
+        contentDigest: 'same',
+        resolution:
+          stage === 'body'
+            ? {
+                head,
+                world,
+                cx,
+                cz: 0,
+                validUntil: Date.now() + 30000,
+                contentDigest: 'same',
+                resource: { url: String(cx) },
+              }
+            : undefined,
+      }));
+      const accepted: number[] = [];
+      const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+        opts: { world, dimension, renderRoot: head.renderRoot },
+        chunks: new Map(entries.map((entry) => [entry.key, entry])),
+        scheduler: new ChunkScheduler(),
+        metrics: new LoadingMetrics(),
+        budget: { chunkDownloadConcurrency: 2 },
+        requests: new AbortController(),
+        terrain: { remove() {} },
+        workers: [],
+        checking: 0,
+        fetching: 0,
+        retryIo: assert.fail,
+        markUnavailable(entry: { cx: number; state: string }) {
+          entry.state = 'absent';
+          accepted.push(entry.cx);
+        },
+        handleFetchedChunk(payload: { cx: number }) {
+          accepted.push(payload.cx);
+        },
+      });
+      const keys = entries.map((e) => e.key);
+      const request = stage === 'hash' ? runtime.fetchHashBatch(keys) : runtime.fetchBatch(keys);
+      await nextTurn();
+      runtime.dropEntry(keys[0], entries[0]);
+      runtime.chunks.set(keys[0], { ...entries[0] });
+      assert.equal(transport!.aborted, false);
+      if (!keepSecond) runtime.dropEntry(keys[1], entries[1]);
+      assert.equal(transport!.aborted, !keepSecond, stage);
+      assert.equal(runtime.requests.signal.aborted, false);
+      gate.resolve();
+      await request;
+      assert.deepEqual(accepted, keepSecond ? [1] : []);
+      assert.equal(runtime.checking + runtime.fetching, 0);
     }
   }
 });
