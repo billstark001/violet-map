@@ -31,7 +31,7 @@ test('world names cannot collapse into the storage root or traverse directories'
     '.hidden',
     'a.b-c_1',
     'Ancient City Restoration',
-    'Surv#Vanilla',
+    'Demo#Vanilla',
     '世界',
     'a%20b',
     'a&b',

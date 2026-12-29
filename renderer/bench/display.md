@@ -2,7 +2,7 @@
 
 后续两版 WebGPU 的对照见[启动与包体积优化](startup.md)，其中增加了 GPU 队列完成时间和两版独立 Worker 的测试。
 
-对照版本为 `5ddb10b`。旧版通过 Three.js 和 WebGL2 绘制，迁移版通过 Rust、wgpu 和浏览器 WebGPU 绘制。两次测试都使用 Surv#Vanilla 主世界同一处建筑、同一客户端资源和 960 × 720 视口。[逐轮样本](display.json)包含输入摘要、适配器、分项计时和像素比较，时间单位为毫秒。存档、客户端、导出的资源和截图只保留在本地。
+对照版本为 `5ddb10b`。旧版通过 Three.js 和 WebGL2 绘制，迁移版通过 Rust、wgpu 和浏览器 WebGPU 绘制。两次测试都使用示例存档主世界同一处建筑、同一客户端资源和 960 × 720 视口。[逐轮样本](display.json)包含输入摘要、适配器、分项计时和像素比较，时间单位为毫秒。存档、客户端、导出的资源和截图只保留在本地。
 
 在这台 Windows 笔记本的 Chrome 159.0.8154.113 无头模式下，Intel UHD Graphics 和 GeForce RTX 3060 Laptop 都更早完成整个选区的绘制。独显显示第一批全精度区块的时间却增加了约 91 ms。两张卡转视角都明显加快，独显单列更新变化很小。
 
@@ -29,7 +29,7 @@
 
 ## 从创建 Worker 到读回像素
 
-受控实验让两版共用当前构建的同一个生产 Worker。区块输入和图集已在内存，计时从创建 Worker 前开始，并行准备 GPU 和网格。读入 16 列全高区块，安装 [64³ 选区](surv.json)中 Y 为 48～111 的网格。按地图默认方式放大时用最近邻，缩小时用三线性 mipmap。双方都绘制到画布，经 2D 画布的 `drawImage` 和 `getImageData` 同步读回整幅 RGBA。这里包含读回成本，不包含本地服务、输入预取、图集解码、PNG 编码和 UI。
+受控实验让两版共用当前构建的同一个生产 Worker。区块输入和图集已在内存，计时从创建 Worker 前开始，并行准备 GPU 和网格。读入 16 列全高区块，安装 [64³ 选区](sample-building.json)中 Y 为 48～111 的网格。按地图默认方式放大时用最近邻，缩小时用三线性 mipmap。双方都绘制到画布，经 2D 画布的 `drawImage` 和 `getImageData` 同步读回整幅 RGBA。这里包含读回成本，不包含本地服务、输入预取、图集解码、PNG 编码和 UI。
 
 每卡交替测七对新进程。每次旋转 31 帧，失效并重发 9 列。转视角和更新的中位数及 P95 分别汇总每版 217 帧和 63 次更新。单列更新包含重新解析、构网、替换和读回，输入为原列字节，不能代表跨列方块编辑。
 
@@ -89,7 +89,7 @@ foreach ($gpu in 'low','high') {
 }
 
 New-Item -ItemType Directory -Force renderer/results | Out-Null
-$region = Get-Content renderer/bench/surv.json -Raw | ConvertFrom-Json
+$region = Get-Content renderer/bench/sample-building.json -Raw | ConvertFrom-Json
 $region.origin[1] = -64
 $region.size[1] = 384
 $region | ConvertTo-Json -Depth 8 | Set-Content renderer/results/full.json -Encoding utf8NoBOM
@@ -98,7 +98,7 @@ cargo build --release --locked --bins
 & target/release/violet-renderer.exe --save $env:VIOLET_MCA_TEST_SAVE --jar $env:VIOLET_TEST_CLIENT_JAR --region results/full.json --prepare results/full
 Pop-Location
 
-$common = @('--dimension', "$env:VIOLET_MCA_TEST_SAVE/dimensions/minecraft/overworld", '--fixture', 'renderer/results/full', '--region', 'renderer/bench/surv.json', '--baseline', $old, '--cold', '--turns', '31')
+$common = @('--dimension', "$env:VIOLET_MCA_TEST_SAVE/dimensions/minecraft/overworld", '--fixture', 'renderer/results/full', '--region', 'renderer/bench/sample-building.json', '--baseline', $old, '--cold', '--turns', '31')
 foreach ($vendor in 'intel','nvidia') {
   $card = @('--vendor', $vendor)
   if ($vendor -eq 'nvidia') { $card += '--high' }

@@ -38,12 +38,12 @@
 
 ## 从 A 到 B 再切回
 
-环境为 Windows、i7-11800H、Intel UHD 101.7088、RTX 3060 Laptop 610.60、Vulkan Loader 1.4.341、Rust release、wgpu 31.0.1。原始 Surv#Vanilla 主世界与本地 26.1.2 客户端，保留存档光，输出 960×720 RGBA PNG。两选区均为 64³，完全不重叠。
+环境为 Windows、i7-11800H、Intel UHD 101.7088、RTX 3060 Laptop 610.60、Vulkan Loader 1.4.341、Rust release、wgpu 31.0.1。示例存档的主世界与本地 26.1.2 客户端，保留存档光，输出 960×720 RGBA PNG。两选区均为 64³，完全不重叠。
 
-| 场景                                   | 起点          | 非空气格 | 状态 |  三角形 | 独占 GPU 分配估算 |
-| -------------------------------------- | ------------- | -------: | ---: | ------: | ----------------: |
-| [A 原建筑](surv.json)                  | (-96,48,48)   |   64,455 |  313 | 175,618 |         15.66 MiB |
-| [B 尖顶石砖大厅和木楼](surv-hall.json) | (-480,48,208) |   70,292 |  223 |  97,136 |         10.27 MiB |
+| 场景                                     | 起点          | 非空气格 | 状态 |  三角形 | 独占 GPU 分配估算 |
+| ---------------------------------------- | ------------- | -------: | ---: | ------: | ----------------: |
+| [A 原建筑](sample-building.json)         | (-96,48,48)   |   64,455 |  313 | 175,618 |         15.66 MiB |
+| [B 尖顶石砖大厅和木楼](sample-hall.json) | (-480,48,208) |   70,292 |  223 |  97,136 |         10.27 MiB |
 
 每种配置每卡 7 个新进程，每进程首次读入 A，然后首次载入 B，再往返 4 对。首次从 spawn 前开始，后续从发送命令前开始，终点都为父进程收全 PNG data URL 并解析 JSON。排除编译、结果验证、退出和落盘。没有清空文件和驱动缓存。各模式分组运行，单个样本和小幅差距容易受负载影响。表中为端到端中位数，单位 ms。
 
@@ -77,7 +77,7 @@
 cargo build --release --locked --bins --examples
 $exe = '.\target\release\violet-renderer.exe'
 $driver = '.\target\release\examples\switch.exe'
-$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.json', '--other', 'bench/surv-hall.json')
+$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/sample-building.json', '--other', 'bench/sample-hall.json')
 foreach ($gpu in 'intel','nvidia') {
   & $driver --exe $exe @raw --gpu $gpu --runs 7 --out "results/switch-vendor-$gpu.json"
   & $driver --exe $exe @raw --gpu $gpu --runs 7 --system-vulkan --out "results/switch-system-$gpu.json"

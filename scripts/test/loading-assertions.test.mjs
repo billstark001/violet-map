@@ -5,7 +5,7 @@ import { assertFullDetailCoverage, sourceCoverageFromResponse } from '../bench/l
 test('quality acceptance uses the service world ID and distinguishes source holes from coarse terrain', () => {
   const chunk = { cx: -1, cz: -1, state: 'stored', displayed: 'full' };
   const manager = {
-    world: 'scope:with:colons:Surv#Vanilla',
+    world: 'scope:with:colons:Demo#Vanilla',
     dimension: 'minecraft:overworld',
     scheduling: { center: { cx: -1, cz: -1 }, fullDetailRadiusChunks: 8 },
     chunks: [chunk],
@@ -13,16 +13,16 @@ test('quality acceptance uses the service world ID and distinguishes source hole
   const mask = new Uint8Array(128);
   mask[127] = 128; // (-1,-1) is cell (31,31) of region (-1,-1).
   const coverage = new Map([
-    ['Surv#Vanilla\0minecraft:overworld', { chunks: new Set(), regions: new Map([['-1,-1', mask]]) }],
+    ['Demo#Vanilla\0minecraft:overworld', { chunks: new Set(), regions: new Map([['-1,-1', mask]]) }],
   ]);
-  assert.doesNotThrow(() => assertFullDetailCoverage(manager, 'Surv#Vanilla', coverage));
+  assert.doesNotThrow(() => assertFullDetailCoverage(manager, 'Demo#Vanilla', coverage));
   chunk.displayed = 'lod';
-  assert.throws(() => assertFullDetailCoverage(manager, 'Surv#Vanilla', coverage), /remained coarse/);
+  assert.throws(() => assertFullDetailCoverage(manager, 'Demo#Vanilla', coverage), /remained coarse/);
   chunk.state = 'absent';
-  assert.doesNotThrow(() => assertFullDetailCoverage(manager, 'Surv#Vanilla', coverage));
-  assert.throws(() => assertFullDetailCoverage(manager, 'Surv#Vanilla', new Map()), /not observed/);
+  assert.doesNotThrow(() => assertFullDetailCoverage(manager, 'Demo#Vanilla', coverage));
+  assert.throws(() => assertFullDetailCoverage(manager, 'Demo#Vanilla', new Map()), /not observed/);
   coverage.values().next().value.regions.set('-1,-1', undefined);
-  assert.throws(() => assertFullDetailCoverage(manager, 'Surv#Vanilla', coverage), /invalid source region mask/);
+  assert.throws(() => assertFullDetailCoverage(manager, 'Demo#Vanilla', coverage), /invalid source region mask/);
 });
 
 test('quality acceptance rejects malformed or partially unmasked source projections', () => {

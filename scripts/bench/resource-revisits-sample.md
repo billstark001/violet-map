@@ -1,4 +1,4 @@
-# Wupa resource revisits, 27 December 2026
+# Two-world resource revisits, 27 December 2026
 
 On Railway build `db85a51`, Chrome 159 issued **zero artifact requests** when reloading A, reopening Chrome, returning from B or reloading after a backend restart with default caching. Disabling persistent resource, mesh and HTTP caches produced **14,033,016 bytes of repeat downloads** across those four visits. API metadata still travelled separately.
 

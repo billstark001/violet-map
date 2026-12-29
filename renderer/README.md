@@ -27,13 +27,13 @@ Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直
 
 ## 从存档出图
 
-在本目录使用 PowerShell 7。`$clientJar` 指向本地客户端 JAR，`$saveDirectory` 指向存档根目录。下例的 [surv.json](bench/surv.json) 定义了 Surv#Vanilla 的测试建筑、机位和两组可逆编辑。更换存档时按实际坐标配置选区。
+在本目录使用 PowerShell 7。`$clientJar` 指向本地客户端 JAR，`$saveDirectory` 指向存档根目录。下例的 [sample-building.json](bench/sample-building.json) 定义了示例存档的测试建筑、机位和两组可逆编辑。更换存档时按实际坐标配置选区。
 
 ```powershell
 cargo build --release --locked
 cargo test --release --locked
 $exe = '.\target\release\violet-renderer.exe'
-$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.json')
+$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/sample-building.json')
 & $exe @raw --gpu intel --output building.png
 & $exe @raw --gpu nvidia --angle 0.78 --tick 13 --output rotated.png
 & $exe @raw --relight --sky-darken 0.08 --ambient 0.08 --output night.png
@@ -74,7 +74,7 @@ python -m http.server 9036 --bind 127.0.0.1 --directory viewer/site
 运行 `& $exe @raw --gpu intel` 后，读取一行包含首图的 JSON，启动场景名是 `initial`。按下列顺序每行发送一个请求并读取一行响应。`load` 新建并激活场景，`switch` 回到常驻场景，两者均绘制新帧。`list` 和 `unload` 只返回场景清单。
 
 ```jsonl
-{"mode":"load","id":"hall","region":"bench/surv-hall.json"}
+{"mode":"load","id":"hall","region":"bench/sample-hall.json"}
 {"mode":"switch","id":"initial"}
 {"mode":"switch","id":"hall","angle":0.78,"tick":13}
 {"mode":"list"}

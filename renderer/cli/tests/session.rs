@@ -20,7 +20,12 @@ impl Cli {
             .arg(env::var_os("VIOLET_MCA_TEST_SAVE").context("provide VIOLET_MCA_TEST_SAVE")?)
             .arg("--jar")
             .arg(env::var_os("VIOLET_TEST_CLIENT_JAR").context("provide VIOLET_TEST_CLIENT_JAR")?)
-            .args(["--region", "bench/surv.json", "--resident-limit", "2"]);
+            .args([
+                "--region",
+                "bench/sample-building.json",
+                "--resident-limit",
+                "2",
+            ]);
         Self::spawn(command)
     }
 
@@ -206,7 +211,7 @@ fn resident_brush_round_trip() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a GPU, VIOLET_MCA_TEST_SAVE and VIOLET_TEST_CLIENT_JAR for Surv"]
+#[ignore = "requires a GPU, VIOLET_MCA_TEST_SAVE and VIOLET_TEST_CLIENT_JAR for the sample building"]
 fn resident_session_round_trip() -> Result<()> {
     let mut cli = Cli::start()?;
     let first = cli.read()?;
@@ -244,7 +249,7 @@ fn resident_session_round_trip() -> Result<()> {
     assert_eq!(same["edit"]["changed"], 0);
     assert_eq!(same["dirty"], 0);
     assert_eq!(image(&cli.ok(json!({"mode":"undo"}))?)?, edited);
-    let load = json!({"mode":"load","id":"hall","region":"bench/surv-hall.json","encode":false});
+    let load = json!({"mode":"load","id":"hall","region":"bench/sample-hall.json","encode":false});
     let hall = cli.ok(load.clone())?;
     cli.reject(json!({"mode":"undo"}), "hall", "nothing to undo")?;
     assert_eq!(hall["stats"]["residentHit"], false);
@@ -276,7 +281,7 @@ fn resident_session_round_trip() -> Result<()> {
         "active",
     )?;
     cli.reject(
-        json!({"mode":"load","id":"third","region":"bench/surv.json"}),
+        json!({"mode":"load","id":"third","region":"bench/sample-building.json"}),
         "hall",
         "limit",
     )?;
@@ -321,7 +326,7 @@ fn resident_session_round_trip() -> Result<()> {
     assert_eq!(remaining["scenes"].as_array().unwrap().len(), 1);
     cli.reject(json!({"mode":"switch","id":"hall"}), "initial", "unknown")?;
     cli.reject(
-        json!({"mode":"load","id":"initial","region":"bench/surv.json"}),
+        json!({"mode":"load","id":"initial","region":"bench/sample-building.json"}),
         "initial",
         "already",
     )?;

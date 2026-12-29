@@ -13,7 +13,7 @@
 ```powershell
 cargo build --release --locked --bins --examples
 $exe = '.\target\release\violet-renderer.exe'
-$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.json')
+$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/sample-building.json')
 & $exe @raw --prepare results/native-real
 foreach ($gpu in 'intel','nvidia') {
   & .\target\release\examples\cold.exe --exe $exe @raw --scene results/native-real --gpu $gpu --runs 7 --out "results/cold-$gpu.json"

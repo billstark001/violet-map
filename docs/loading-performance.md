@@ -22,7 +22,7 @@ Mesh reuse also depends on the source scope, world, dimension, coordinates, rend
 
 ## Measuring repeated visits
 
-The [revisit benchmark](../scripts/bench/resource-revisits.md) compares cold loads, reloads, browser restarts, switching worlds and returning after a server restart. It can isolate raw resource reuse from mesh reuse. See the [two-world Wupa sample](../scripts/bench/resource-revisits-wupa.md) for measurements on small filtered selections. Compare encoded HTTP payloads separately from the decoded NBT and GPU memory counters.
+The [revisit benchmark](../scripts/bench/resource-revisits.md) compares cold loads, reloads, browser restarts, switching worlds and returning after a server restart. It can isolate raw resource reuse from mesh reuse. See the [two-world sample](../scripts/bench/resource-revisits-sample.md) for measurements on small filtered selections. Compare encoded HTTP payloads separately from the decoded NBT and GPU memory counters.
 
 For packed public chunks, one CDN object can contain many independent gzip members. The viewer requests only the bytes for the selected chunk and checks its decompressed size and digest. A cache hit can survive a change in the object's URL or the member's byte offset.
 

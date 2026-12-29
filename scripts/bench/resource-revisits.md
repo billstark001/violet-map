@@ -3,7 +3,7 @@
 Use an isolated server with a fixed pair of read-only worlds. The two worlds must be reachable from the same camera coordinates. Choose a view with visible full-detail terrain in the first world. Pass the expected number of ready full-detail columns for each world using `--full` and, if different, `--other-full`. The test keeps the viewer's default view distance, LOD distance and scheduling profile.
 
 ```sh
-node scripts/bench/resource-revisits.mjs --url http://127.0.0.1:3300/ --world wupa --other-world wupa-east --full 36 --x 96 --y 118 --z 50 --look-at-x 48 --look-at-y 73 --look-at-z 46 --out LOCAL_revisits/run1 --restart-signal LOCAL_revisits/run1/restarted
+node scripts/bench/resource-revisits.mjs --url http://127.0.0.1:3300/ --world west --other-world east --full 36 --x 96 --y 118 --z 50 --look-at-x 48 --look-at-y 73 --look-at-z 46 --out LOCAL_revisits/run1 --restart-signal LOCAL_revisits/run1/restarted
 ```
 
 The example assumes two filtered 6×6 terrain selections spanning chunk X 0–5 and 6–11, both at chunk Z 0–5. The benchmark does not create worlds, write server state, publish resources or restart services. Use a new output directory per run. The local diagnostic exports contain coordinates and resource identifiers.
@@ -45,4 +45,4 @@ Older builds without the resource-body cache ignore `resourceCacheEnabled`. For 
 - `duplicateBytes` counts bytes delivered again for a previously transferred artifact key in this run, even when the server view ID changes. Public objects use the representation key. Custom CDN paths without a digest use the path.
 - A CDN hit that delivers a body still counts as a browser transfer. `publicBodies.edgeResponses` groups network responses by the available `CF-Cache-Status`. Locally cached responses and revalidations are excluded from those counts. Measuring origin reads, provider billing or backend I/O requires separate instrumentation.
 
-See the [Wupa revisit measurements](resource-revisits-wupa.md) for a six-stage comparison of local and public delivery.
+See the [two-world revisit measurements](resource-revisits-sample.md) for a six-stage comparison of local and public delivery.
