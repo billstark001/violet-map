@@ -15,8 +15,10 @@ use std::{
     path::Path,
 };
 
-const SECTOR: usize = 4096;
-pub type Coord = (i32, i32);
+#[path = "../common/record.rs"]
+mod record;
+pub use record::Coord;
+use record::{SECTOR, location, slot};
 
 #[derive(Default)]
 pub struct Stats {
@@ -25,25 +27,6 @@ pub struct Stats {
     pub regions: usize,
     pub relit: usize,
     pub materials: BTreeMap<String, usize>,
-}
-
-fn slot((x, z): Coord) -> usize {
-    ((x & 31) | ((z & 31) << 5)) as usize
-}
-
-/// Validate the allocation table before copying or changing any sectors.
-fn location(bytes: &[u8], index: usize) -> Result<Option<(usize, usize)>> {
-    let loc = u32::from_be_bytes(bytes[index * 4..index * 4 + 4].try_into()?);
-    if loc == 0 {
-        return Ok(None);
-    }
-    let start = (loc >> 8) as usize;
-    let length = (loc & 255) as usize;
-    ensure!(
-        start >= 2 && length != 0 && start + length <= bytes.len() / SECTOR,
-        "bad location at slot {index}"
-    );
-    Ok(Some((start, length)))
 }
 
 struct Region {
@@ -117,21 +100,16 @@ impl Region {
             let Some((old, n)) = location(&self.bytes, i)? else {
                 continue;
             };
-            let start = out.len() / SECTOR;
             if let Some(encoded) = self.changes.get(&i) {
-                out.extend_from_slice(&(encoded.len() as u32 + 1).to_be_bytes());
-                out.push(2);
-                out.extend_from_slice(encoded);
-                out.resize(out.len().next_multiple_of(SECTOR), 0);
-                out[SECTOR + 4 * i..SECTOR + 4 * i + 4].copy_from_slice(&timestamp.to_be_bytes());
+                record::append(&mut out, i, encoded, timestamp)?;
             } else {
                 // Keep untouched records byte-for-byte, including their
                 // original compression type, padding and timestamp.
+                let start = out.len() / SECTOR;
                 out.extend_from_slice(&self.bytes[old * SECTOR..(old + n) * SECTOR]);
+                let loc = ((start << 8) | n) as u32;
+                out[i * 4..i * 4 + 4].copy_from_slice(&loc.to_be_bytes());
             }
-            let count = out.len() / SECTOR - start;
-            let loc = ((start << 8) | count) as u32;
-            out[i * 4..i * 4 + 4].copy_from_slice(&loc.to_be_bytes());
         }
         Ok(out)
     }
