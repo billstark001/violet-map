@@ -51,12 +51,56 @@ fn orchard_clones_and_nested_groups_work_without_a_world() -> Result<()> {
     Ok(())
 }
 
+// Only 15,341 non-air inputs from the original workload. The cropped scene
+// keeps section alignment and omits untouched terrain, entities and textures.
+fn fixture() -> Result<Base> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let path = env::temp_dir().join(format!("violet-district-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&path)?;
+    let scene = || -> Result<Base> {
+        std::fs::write(
+            path.join("scene.json"),
+            include_bytes!("fixtures/district/scene.json"),
+        )?;
+        let mut cells = std::fs::File::create_new(path.join("cells.bin"))?;
+        let gzip = include_bytes!("fixtures/district/cells.bin.gz");
+        std::io::copy(&mut flate2::read::GzDecoder::new(&gzip[..]), &mut cells)?;
+        drop(cells);
+        Base::read(&path)
+    };
+    let base = scene();
+    std::fs::remove_dir_all(path)?;
+    base
+}
+
+// Hash sorted (XYZ, canonical block state) pairs to make the comparison
+// independent of section order, property order, whitespace and platform.
+fn digest(mut rows: Vec<([i32; 3], &str)>) -> Result<String> {
+    rows.sort_unstable();
+    Ok(blake3::hash(&serde_json::to_vec(&rows)?)
+        .to_hex()
+        .to_string())
+}
+
 #[test]
-#[ignore = "requires VIOLET_WUPA_DIR with the original snapshot and Python plan.json"]
-fn wupa_matches_python_and_regenerates_inside_transactions() -> Result<()> {
-    let dir = PathBuf::from(env::var_os("VIOLET_WUPA_DIR").context("missing VIOLET_WUPA_DIR")?);
-    let base = Arc::new(Base::read(&dir.join("original"))?);
-    let program = example("wupa.star")?;
+fn district_plan_and_regeneration() -> Result<()> {
+    regression(fixture()?, None)
+}
+
+#[test]
+#[ignore = "requires VIOLET_DISTRICT_SCENE, optionally VIOLET_DISTRICT_PLAN"]
+fn district_on_external_snapshot() -> Result<()> {
+    let path = env::var_os("VIOLET_DISTRICT_SCENE").context("missing VIOLET_DISTRICT_SCENE")?;
+    regression(
+        Base::read(std::path::Path::new(&path))?,
+        env::var_os("VIOLET_DISTRICT_PLAN").map(PathBuf::from),
+    )
+}
+
+fn regression(base: Base, plan: Option<PathBuf>) -> Result<()> {
+    let base = Arc::new(base);
+    let program = example("district.star")?;
     let mut host = Host::new(base.clone());
     program.build(&json!({}), &mut host)?;
     assert_eq!(host.stack.reserves.len(), 4);
@@ -64,17 +108,27 @@ fn wupa_matches_python_and_regenerates_inside_transactions() -> Result<()> {
     assert_eq!(host.stack.groups.len(), 20);
     assert_eq!(host.components(), 19);
     let (original, _) = Projection::default().refresh(&base, &host.stack)?;
-    let expected = violet_core::plan::read(&dir.join("plan.json"))?;
-    assert_eq!(expected.len(), 29_790);
-    assert_eq!(original.len(), expected.len());
-    for (point, state) in expected {
-        assert_eq!(
-            original.get(&base, point)?,
-            state_text(&state)?,
-            "at {point:?}"
-        );
+    if let Some(path) = plan {
+        let expected = violet_core::plan::read(&path)?;
+        assert_eq!(expected.len(), 29_790);
+        let mut mismatch = 0;
+        for (point, state) in expected {
+            let state = state_text(&state)?;
+            let actual = original.get(&base, point)?;
+            if actual != state {
+                if mismatch < 16 {
+                    eprintln!("at {point:?}: {actual} vs {state}");
+                }
+                mismatch += 1;
+            }
+        }
+        assert_eq!(mismatch, 0, "unexpected block states");
     }
-
+    assert_eq!(original.len(), 29_790);
+    assert_eq!(
+        digest(original.rows(&base).collect())?,
+        "93a75000a0cf881a7ee4ca361a59621b437494adc93e595c7319cfc2a6b896d0"
+    );
     let cache = host.cache();
     let mut book = Book::new(&base);
     let start = book.publish(

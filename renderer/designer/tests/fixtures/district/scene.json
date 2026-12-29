@@ -1,0 +1,371 @@
+{
+  "blockEntities": [],
+  "origin": [0, 48, 320],
+  "size": [240, 64, 176],
+  "palette": [
+    {
+      "name": "minecraft:air"
+    },
+    {
+      "name": "minecraft:grass_block",
+      "properties": {
+        "snowy": "false"
+      }
+    },
+    {
+      "name": "minecraft:short_grass"
+    },
+    {
+      "name": "minecraft:dirt"
+    },
+    {
+      "name": "minecraft:stone"
+    },
+    {
+      "name": "minecraft:copper_ore"
+    },
+    {
+      "name": "minecraft:torch"
+    },
+    {
+      "name": "minecraft:polished_andesite"
+    },
+    {
+      "name": "minecraft:dirt_path"
+    },
+    {
+      "name": "minecraft:polished_blackstone"
+    },
+    {
+      "name": "minecraft:stone_bricks"
+    },
+    {
+      "name": "minecraft:waxed_copper_bulb",
+      "properties": {
+        "lit": "true",
+        "powered": "false"
+      }
+    },
+    {
+      "name": "minecraft:polished_blackstone_brick_slab",
+      "properties": {
+        "type": "top",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:granite"
+    },
+    {
+      "name": "minecraft:dandelion"
+    },
+    {
+      "name": "minecraft:tall_grass",
+      "properties": {
+        "half": "lower"
+      }
+    },
+    {
+      "name": "minecraft:tall_grass",
+      "properties": {
+        "half": "upper"
+      }
+    },
+    {
+      "name": "minecraft:poppy"
+    },
+    {
+      "name": "minecraft:coal_ore"
+    },
+    {
+      "name": "minecraft:oxeye_daisy"
+    },
+    {
+      "name": "minecraft:water",
+      "properties": {
+        "level": "0"
+      }
+    },
+    {
+      "name": "minecraft:azure_bluet"
+    },
+    {
+      "name": "minecraft:cornflower"
+    },
+    {
+      "name": "minecraft:water",
+      "properties": {
+        "level": "8"
+      }
+    },
+    {
+      "name": "minecraft:water",
+      "properties": {
+        "level": "1"
+      }
+    },
+    {
+      "name": "minecraft:oak_log",
+      "properties": {
+        "axis": "y"
+      }
+    },
+    {
+      "name": "minecraft:oak_slab",
+      "properties": {
+        "type": "top",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:oak_stairs",
+      "properties": {
+        "facing": "north",
+        "half": "bottom",
+        "shape": "straight",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:wall_torch",
+      "properties": {
+        "facing": "west"
+      }
+    },
+    {
+      "name": "minecraft:wall_torch",
+      "properties": {
+        "facing": "south"
+      }
+    },
+    {
+      "name": "minecraft:oak_planks"
+    },
+    {
+      "name": "minecraft:spruce_door",
+      "properties": {
+        "facing": "east",
+        "half": "lower",
+        "hinge": "left",
+        "open": "false",
+        "powered": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_door",
+      "properties": {
+        "facing": "east",
+        "half": "upper",
+        "hinge": "left",
+        "open": "false",
+        "powered": "false"
+      }
+    },
+    {
+      "name": "minecraft:wall_torch",
+      "properties": {
+        "facing": "north"
+      }
+    },
+    {
+      "name": "minecraft:spruce_planks"
+    },
+    {
+      "name": "minecraft:spruce_slab",
+      "properties": {
+        "type": "top",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:oak_log",
+      "properties": {
+        "axis": "x"
+      }
+    },
+    {
+      "name": "minecraft:spruce_log",
+      "properties": {
+        "axis": "y"
+      }
+    },
+    {
+      "name": "minecraft:spruce_slab",
+      "properties": {
+        "type": "bottom",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_stairs",
+      "properties": {
+        "facing": "west",
+        "half": "top",
+        "shape": "straight",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_trapdoor",
+      "properties": {
+        "facing": "west",
+        "half": "top",
+        "open": "false",
+        "powered": "false",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_stairs",
+      "properties": {
+        "facing": "east",
+        "half": "top",
+        "shape": "straight",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_slab",
+      "properties": {
+        "type": "double",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:oak_log",
+      "properties": {
+        "axis": "z"
+      }
+    },
+    {
+      "name": "minecraft:spruce_log",
+      "properties": {
+        "axis": "x"
+      }
+    },
+    {
+      "name": "minecraft:spruce_stairs",
+      "properties": {
+        "facing": "west",
+        "half": "bottom",
+        "shape": "straight",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_fence",
+      "properties": {
+        "east": "true",
+        "north": "false",
+        "south": "true",
+        "waterlogged": "false",
+        "west": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_fence",
+      "properties": {
+        "east": "false",
+        "north": "true",
+        "south": "true",
+        "waterlogged": "false",
+        "west": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_fence",
+      "properties": {
+        "east": "true",
+        "north": "true",
+        "south": "false",
+        "waterlogged": "false",
+        "west": "false"
+      }
+    },
+    {
+      "name": "minecraft:scaffolding",
+      "properties": {
+        "bottom": "false",
+        "distance": "0",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_fence",
+      "properties": {
+        "east": "false",
+        "north": "false",
+        "south": "false",
+        "waterlogged": "false",
+        "west": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_fence",
+      "properties": {
+        "east": "false",
+        "north": "false",
+        "south": "false",
+        "waterlogged": "false",
+        "west": "true"
+      }
+    },
+    {
+      "name": "minecraft:scaffolding",
+      "properties": {
+        "bottom": "true",
+        "distance": "1",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:scaffolding",
+      "properties": {
+        "bottom": "true",
+        "distance": "2",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:scaffolding",
+      "properties": {
+        "bottom": "true",
+        "distance": "3",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:scaffolding",
+      "properties": {
+        "bottom": "true",
+        "distance": "4",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:spruce_log",
+      "properties": {
+        "axis": "z"
+      }
+    },
+    {
+      "name": "minecraft:spruce_leaves",
+      "properties": {
+        "distance": "2",
+        "persistent": "false",
+        "waterlogged": "false"
+      }
+    },
+    {
+      "name": "minecraft:bamboo",
+      "properties": {
+        "age": "1",
+        "leaves": "none",
+        "stage": "0"
+      }
+    },
+    {
+      "name": "minecraft:iron_ore"
+    }
+  ]
+}

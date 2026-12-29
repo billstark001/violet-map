@@ -21,9 +21,9 @@ Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直
 
 ## 建筑设计命令
 
-[勘察地表与切片](cli/survey.md) · [设计器与事务](designer/README.md) · [画笔](design/brushes.md) · [灯港实测](bench/design.md) · [材质注册与空闲预览](bench/materials.md) · [步行检查与回读验证](cli/design/README.md) · [导出到新存档](cli/apply.md) · [从体素创建世界并检查悬空结构](cli/volume.md)
+[勘察地表与切片](cli/survey.md) · [设计器与事务](designer/README.md) · [画笔](design/brushes.md) · [街区生成实测](bench/design.md) · [材质注册与空闲预览](bench/materials.md) · [建图检查与回读验证](cli/inspect.md) · [导出到新存档](cli/apply.md) · [从体素创建世界并检查悬空结构](cli/volume.md)
 
-`violet-survey` 读取原存档，`violet-designer` 在只读快照上生成、编辑、预览和导出方案，`violet-apply` 只向全新目录导出副本。`violet-volume` 将调色板索引数组直接写入全新的 Java 世界，并逐格回读。用 `cargo build --release --locked -p violet-designer` 单独构建设计器。默认渲染器和浏览器构建无需 Starlark 依赖。
+`violet-survey` 读取原存档，`violet-designer` 在只读快照上生成、编辑、预览和导出方案，`violet-apply` 只向全新目录导出副本。`violet-inspect` 对快照或施工网格运行结构、通行、净空和回读检查。`violet-volume` 将调色板索引数组直接写入全新的 Java 世界，并逐格回读。用 `cargo build --release --locked -p violet-designer` 单独构建设计器。默认渲染器和浏览器构建无需 Starlark 依赖。
 
 ## 从存档出图
 
@@ -62,7 +62,8 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.131 --locked
 cargo build --locked --profile wasm -p violet-viewer --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir viewer/site/generated --out-name viewer target/wasm32-unknown-unknown/wasm/violet_viewer.wasm
-python -m http.server 9036 --bind 127.0.0.1 --directory viewer/site
+# 在有 JDK 18+ 的环境中可这样启动本地静态服务器，也可使用现有的 HTTP 服务器。
+jwebserver -p 9036 -b 127.0.0.1 -d "$PWD/viewer/site"
 ```
 
 打开 <http://127.0.0.1:9036/>，可直接试用内置模型，也可多选同一个 `--prepare` 快照的 `scene.json`、`cells.bin`、`atlas.png`。文件在本机读取。拖动旋转，滚轮缩放，通过[画笔命令](cli/brushes.md)填充、挖球、批量操作或撤销，PNG 可直接下载。命令只使用当前场景调色板。编辑留在内存，切换模型会清空历史。原生 CLI 能同时保留多个场景及其编辑。

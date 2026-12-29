@@ -1,20 +1,20 @@
 # Violet Designer
 
-在只读的 Violet 快照上设计建筑。Rust 负责图层合成、原生画笔、历史记录、施工文件和 wgpu 预览。Starlark 负责组合构件、声明参数和编排地块。生成、保存和导出不初始化显卡。Python 只用于对照旧版与独立复核。
+在只读的 Violet 快照上设计建筑。Rust 负责图层合成、原生画笔、历史记录、施工文件和 wgpu 预览。Starlark 负责组合构件、声明参数和编排地块。生成、保存和导出不初始化显卡。基准测试脚本负责启动原生进程并收集计时。
 
-[灯港与果园示例](examples/README.md) · [Starlark 接口](script.md) · [画笔、场与选择器](../design/brushes.md) · [实测](../bench/design.md) · [写入新存档](../cli/apply.md)
+[示例](examples/README.md) · [Starlark 接口](script.md) · [画笔、场与选择器](../design/brushes.md) · [方案检查与回读](../cli/inspect.md) · [实测](../bench/design.md) · [写入新存档](../cli/apply.md)
 
 ## 快速开始
 
-在 `renderer/` 下使用 PowerShell 7。灯港示例需要当时未改动的 Wupa 选区，已有 `results/wupa/original` 可跳过准备快照。目标文件和目录应位于存档外。请用与存档匹配的客户端 JAR。示例使用 26.3。
+在 `renderer/` 下使用 PowerShell 7。街区示例依赖匹配的原始地形和既有建筑，已有 `results/district/original` 可跳过准备快照。如果只想验证脚本，可运行 [离线回归测试](examples/README.md#验证)，无需存档或客户端。目标文件和目录应位于存档外。请用与存档匹配的客户端 JAR。示例使用 26.3。
 
 ```powershell
 cargo build --release --locked -p violet-renderer -p violet-designer
 $design = '.\target\release\violet-designer.exe'
-$scene = 'results/wupa/original'
-$script = 'designer/examples/wupa.star'
+$scene = 'results/district/original'
+$script = 'designer/examples/district.star'
 # 只在需要生成新快照时运行。$save 和 $clientJar 分别指向原存档和 Minecraft JAR
-.\target\release\violet-renderer.exe --save $save --jar $clientJar --region cli/design/wupa.json --prepare $scene
+.\target\release\violet-renderer.exe --save $save --jar $clientJar --region designer/examples/district.json --prepare $scene
 
 # 新建一个输出目录，每个方案和工程文件使用独立路径
 New-Item -ItemType Directory results/workshop -ErrorAction Stop
@@ -82,4 +82,4 @@ New-Item -ItemType Directory results/workshop -ErrorAction Stop
 
 Windows Intel 核显在回读后默认短暂保活 2.5 秒。可在启动进程前设置 `$env:VIOLET_GPU_WARM_MS = '0'` 关闭，或以毫秒调整窗口。见[双卡实测与开销](../bench/materials.md)。
 
-本阶段的方块状态与连接规则沿用本地注册表和灯港约定。没有模拟游戏全部更新顺序、掉落、红石、NBT 或材料消耗。设计完成后可用 [静态和步行检查](../cli/design/README.md) 复核。
+设计器使用本地方块注册表和连接规则。请在施工前复核支撑和通行条件。游戏内的更新顺序、掉落、红石、NBT 与材料消耗仍需另行检查。

@@ -124,7 +124,7 @@ fn script_protection_and_host_budget_are_enforced() -> Result<()> {
 
 #[test]
 fn compiles_example() -> Result<()> {
-    Program::load(Path::new("examples/wupa.star"))?;
+    Program::load(Path::new("examples/district.star"))?;
     Ok(())
 }
 

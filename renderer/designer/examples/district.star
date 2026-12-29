@@ -1,10 +1,11 @@
-"""Wupa, Chengnan station. The input is a read-only, unmodified overworld snapshot."""
+"""Station district. The input is a read-only, unmodified overworld snapshot."""
 
+load("@violet/ops.star", "state")
 load("lib/architecture.star",
      "TIMBER", "PALE", "PANE", "WOOD", "TRIM", "GLOW", "PURPLE", "STONE",
      "GREEN", "BLACK", "RED", "TILES", "beam", "border", "cottage", "finial",
      "gable", "hang", "hedge", "hip", "line", "pad", "post", "slab", "stair",
-     "stall", "state")
+     "stall")
 load("lib/streets.star", "street", "square")
 load("lib/landscape.star", "bed", "field", "lamppost", "tree")
 load("lib/cloner.star", "clone", "alternate_height")
