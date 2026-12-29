@@ -6,7 +6,7 @@ Starlark 的 `brush(command)` 与 [violet-designer](../designer/README.md) 的 J
 
 下面的 Starlark 脚本适用于以 `[0,0,0]` 为原点的 48 × 32 × 48 空场景。先铺一条有斑驳材质的步道，再沿步道复制灯柱。调节 `spacing` 后由脚本重新生成。
 
-```python
+```starlark
 def build():
     road = {"type": "box", "from": [4, 0, 8], "to": [43, 0, 12]}
     layer("paving", "garden/path")

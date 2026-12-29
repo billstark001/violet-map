@@ -47,21 +47,32 @@ pub fn parse_state(text: &str) -> Result<Value> {
     Ok(state)
 }
 
-fn resolve(plan: Plan) -> Result<Vec<([i32; 3], Value)>> {
+fn resolve(plan: Plan, overworld: bool) -> Result<Vec<([i32; 3], Value)>> {
     let mut edits = BTreeMap::new();
+    let mut rows = Vec::new();
     let mut states = HashMap::new();
     for (x, y, z, text) in plan.changes {
         ensure!(
-            (-30_000_000..30_000_000).contains(&x)
-                && (-30_000_000..30_000_000).contains(&z)
-                && (-64..320).contains(&y),
+            !overworld
+                || ((-30_000_000..30_000_000).contains(&x)
+                    && (-30_000_000..30_000_000).contains(&z)
+                    && (-64..320).contains(&y)),
             "outside vanilla overworld at {x},{y},{z}"
         );
         if !states.contains_key(&text) {
             let state = parse_state(&text).with_context(|| format!("at {x},{y},{z}: {text}"))?;
             states.insert(text.clone(), state);
         }
-        edits.insert([x, y, z], text);
+        if overworld {
+            edits.insert([x, y, z], text);
+        } else {
+            // A later restoration cannot authorize an intermediate write to
+            // a protected block entity. Let the site validate every row.
+            rows.push(([x, y, z], states[&text].clone()));
+        }
+    }
+    if !overworld {
+        return Ok(rows);
     }
     ensure!(!edits.is_empty(), "empty block plan");
     Ok(edits
@@ -72,8 +83,18 @@ fn resolve(plan: Plan) -> Result<Vec<([i32; 3], Value)>> {
 
 /// Resolve all state names and defaults. Repeated coordinates use the last edit.
 pub fn read(path: &Path) -> Result<Vec<([i32; 3], Value)>> {
+    resolve(load(path)?, true)
+}
+
+/// Read a selection-local overlay in file order, retaining repeated positions.
+/// The input grid checks bounds and protected cells. Empty overlays are valid.
+pub fn read_overlay(path: &Path) -> Result<Vec<([i32; 3], Value)>> {
+    resolve(load(path)?, false)
+}
+
+fn load(path: &Path) -> Result<Plan> {
     let bytes = std::fs::read(path).with_context(|| format!("opening {}", path.display()))?;
-    resolve(serde_json::from_slice(
+    Ok(serde_json::from_slice(
         bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
     )?)
 }
@@ -86,7 +107,7 @@ mod tests {
         let plan = serde_json::from_value(json!({"changes":[
             [-1,65,1,"stone"],[-1,65,1,"minecraft:oak_log[axis=z]"],[10,0,2,"oak_log"]
         ]}))?;
-        let edits = resolve(plan)?;
+        let edits = resolve(plan, true)?;
         assert_eq!(edits.len(), 2);
         assert_eq!(edits[0].1["properties"]["axis"], "z");
         assert_eq!(edits[1].1["properties"]["axis"], "y");

@@ -10,6 +10,8 @@ use std::{
 
 pub mod brushes;
 mod component;
+pub mod connections;
+pub mod inspect;
 pub mod materials;
 pub use component::ComponentCache;
 pub type Point = [i32; 3];
@@ -34,6 +36,46 @@ pub fn state_text(state: &Value) -> Result<String> {
     Ok(name)
 }
 
+/// Snapshots can also come from other versions and contain custom blocks.
+/// Fill known defaults without discarding unrecognized palette entries.
+fn snapshot_state(entry: &Value) -> Result<String> {
+    let mut state = entry.clone();
+    if state["properties"].is_null() {
+        state
+            .as_object_mut()
+            .context("invalid palette entry")?
+            .insert("properties".into(), Value::Object(Default::default()));
+    }
+    ensure!(
+        state["properties"].is_object(),
+        "invalid palette properties"
+    );
+    let name = state["name"].as_str().context("missing palette name")?;
+    ensure!(!name.is_empty(), "empty palette name");
+    if !name.contains(':') {
+        state["name"] = Value::String(format!("minecraft:{name}"));
+    }
+    violet_core::resources::fill_defaults(&mut state)?;
+    state_text(&state)
+}
+
+fn world_version(doc: &Value) -> Result<Option<i64>> {
+    // Some built-in scenes have no world version.
+    doc.get("worldDataVersion")
+        .map(|v| v.as_i64().context("expected integer worldDataVersion"))
+        .transpose()
+}
+
+fn snapshot_entities(doc: &Value) -> Result<HashSet<Point>> {
+    doc["blockEntities"]
+        .as_array()
+        .context("missing or invalid blockEntities")?
+        .iter()
+        .map(|e| serde_json::from_value(e["position"].clone()))
+        .collect::<Result<_, _>>()
+        .context("expected block entity positions")
+}
+
 #[derive(Debug)]
 pub struct Base {
     pub origin: Point,
@@ -47,7 +89,7 @@ pub struct Base {
 impl Base {
     pub fn read(path: &Path) -> Result<Self> {
         let raw = std::fs::read(path.join("scene.json"))?;
-        let doc: Value = serde_json::from_slice(&raw)?;
+        let doc: Value = serde_json::from_slice(raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw))?;
         let cells = std::fs::read(path.join("cells.bin"))?;
         let origin = serde_json::from_value(doc["origin"].clone())?;
         let size = serde_json::from_value(doc["size"].clone())?;
@@ -57,21 +99,17 @@ impl Base {
             .as_array()
             .context("missing palette")?
             .iter()
-            .map(state_text)
+            .map(snapshot_state)
             .collect::<Result<Vec<_>>>()?;
-        let protected = doc["blockEntities"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|e| serde_json::from_value(e["position"].clone()))
-            .collect::<Result<_, _>>()?;
+        ensure!(!palette.is_empty(), "empty palette");
+        let protected = snapshot_entities(&doc)?;
         let mut hash = blake3::Hasher::new();
         hash.update(&raw);
         hash.update(&cells);
         Ok(Self {
             origin,
             size,
-            data_version: doc["worldDataVersion"].as_i64(),
+            data_version: world_version(&doc)?,
             fingerprint: hash.finalize().to_hex().to_string(),
             cells,
             palette,
@@ -401,9 +439,22 @@ impl Host {
         self.grid.insert(p, value);
         Ok(())
     }
+    // Keep the author's spelling available through get(), but don't count a
+    // missing default or reordered property as an edit. The base is canonical.
+    fn differs(original: &str, staged: &str) -> bool {
+        original != staged
+            && (connections::Block::new(original).kind != connections::Block::new(staged).kind
+                || Self::normalize(staged).as_deref().ok() != Some(original))
+    }
+    pub fn changed(&self, p: Point) -> Result<bool> {
+        Ok(Self::differs(self.original(p)?, self.get(p)?))
+    }
     pub fn changes(&self) -> impl Iterator<Item = (Point, &str)> {
         self.grid.iter().filter_map(|(&p, v)| {
-            (self.base.original(p).ok() != Some(&**v)).then_some((p, v.as_ref()))
+            self.base
+                .original(p)
+                .map_or(true, |before| Self::differs(before, v))
+                .then_some((p, v.as_ref()))
         })
     }
     pub fn normalize(block: &str) -> Result<String> {

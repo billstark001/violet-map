@@ -1,4 +1,5 @@
 use super::*;
+use crate::connections::{Block, Face, Family};
 use serde::ser::{SerializeSeq, Serializer};
 use std::io::Write;
 
@@ -8,33 +9,6 @@ use std::io::Write;
 pub struct Projection {
     tiles: Tiles,
     sources: BTreeMap<u32, Vec<Arc<Section>>>,
-}
-const DIR: [(&str, &str, Point); 4] = [
-    ("east", "west", [1, 0, 0]),
-    ("north", "south", [0, 0, -1]),
-    ("south", "north", [0, 0, 1]),
-    ("west", "east", [-1, 0, 0]),
-];
-fn adjacent(p: Point, d: Point) -> Point {
-    std::array::from_fn(|i| p[i].saturating_add(d[i]))
-}
-fn connects(name: &str, other: &str, back: &str) -> bool {
-    let key = other.split('[').next().unwrap();
-    if key == name {
-        return true;
-    }
-    if key.ends_with("_stairs") {
-        return other.contains(&format!("facing={back}")) && !other.contains("shape=outer");
-    }
-    !materials::AIR.contains(&key)
-        && !materials::PLANTS.contains(&key)
-        && !matches!(
-            key,
-            "lantern" | "water" | "iron_chain" | "soul_lantern" | "melon" | "pumpkin"
-        )
-        && !["_slab", "_leaves", "_door", "_trapdoor", "_fence", "_torch"]
-            .iter()
-            .any(|s| key.ends_with(s))
 }
 fn same(a: &[Arc<Section>], b: &[Arc<Section>]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b))
@@ -94,10 +68,11 @@ impl Projection {
                 dirty.insert(t);
             }
         }
-        // Fences and panes look across horizontal section boundaries.
+        // Connection states look across horizontal section boundaries.
         for t in dirty.clone() {
-            for (_, _, d) in DIR {
-                let q = adjacent(base.point(t, 0), d.map(|v| 16 * v));
+            for side in Face::SIDES {
+                let p = base.point(t, 0);
+                let q = std::array::from_fn(|i| p[i].saturating_add(16 * side.offset()[i]));
                 if let Ok((next, _)) = base.address(q)
                     && out.sources.contains_key(&next)
                 {
@@ -116,17 +91,30 @@ impl Projection {
             let mut cells = Section::new();
             for (idx, mut state) in merged {
                 let p = base.point(t, idx);
-                let kind = state.split('[').next().unwrap();
-                if kind.ends_with("_fence") || kind.ends_with("glass_pane") || kind == "iron_bars" {
-                    let mut text = format!("{kind}[");
-                    for (face, back, d) in DIR {
-                        let q = adjacent(p, d);
-                        let other = out.raw(base, q).with_context(|| {
-                            format!("connection at {p:?} requires a one-block halo")
-                        })?;
-                        text.push_str(&format!("{face}={},", connects(kind, other, back)));
+                let block = Block::new(&state);
+                if let Some(group) = Family::of(block.kind) {
+                    let mut text = format!("{}[", block.kind);
+                    for side in Face::SIDES {
+                        let face = side.name();
+                        // The area beyond the snapshot is unknown. Keep an authored
+                        // edge there, or leave it to the registry default.
+                        let neighbor = side.step(p).filter(|&q| base.local(q).is_ok());
+                        let value = if let Some(q) = neighbor {
+                            let linked = group.connects(side, Block::new(out.raw(base, q)?));
+                            Some(group.edge(linked, block.property(face)))
+                        } else {
+                            block.property(face)
+                        };
+                        if let Some(value) = value {
+                            text.push_str(&format!("{face}={value},"));
+                        }
                     }
-                    text.push_str(if state.contains("waterlogged=true") {
+                    if group == Family::Wall
+                        && let Some(up) = block.property("up")
+                    {
+                        text.push_str(&format!("up={up},"));
+                    }
+                    text.push_str(if block.waterlogged() {
                         "waterlogged=true]"
                     } else {
                         "waterlogged=false]"

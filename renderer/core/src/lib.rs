@@ -2,6 +2,7 @@ pub mod analysis;
 pub mod atlas;
 pub mod brushes;
 pub mod camera;
+pub mod grid;
 pub mod instances;
 pub mod light;
 pub mod lod;

@@ -46,6 +46,31 @@ fn group_tag_lock_order_clear_and_inherit() -> Result<()> {
 }
 
 #[test]
+fn default_properties_and_boundary_connections_are_stable() -> Result<()> {
+    let mut base = Base::blank([0; 3], [3, 1, 1])?;
+    base.palette
+        .push(snapshot_state(&json!({"name":"oak_log"}))?);
+    base.cells = vec![0; 12];
+    base.cells[4] = 1;
+    let mut host = Host::new(Arc::new(base));
+    host.put([1, 0, 0], "minecraft:oak_log")?;
+    assert!(!host.changed([1, 0, 0])?);
+    assert_eq!(host.changes().count(), 0);
+    host.put([0, 0, 0], "brick_wall[west=tall]")?;
+    host.put([2, 0, 0], "copper_bars[east=true]")?;
+    let (view, _) = Projection::default().refresh(&host.base, &host.stack)?;
+    assert_eq!(view.len(), 2);
+    let wall = view.get(&host.base, [0, 0, 0])?;
+    assert!(wall.contains("west=tall") && wall.contains("east=low"));
+    let bars = view.get(&host.base, [2, 0, 0])?;
+    assert!(bars.contains("west=true") && bars.contains("east=true"));
+    host.put([1, 0, 0], "oak_log[axis=z]")?;
+    assert!(host.changed([1, 0, 0])?);
+    assert_eq!(host.changes().count(), 3);
+    Ok(())
+}
+
+#[test]
 fn a_boundary_change_reconnects_both_sides_and_reverts_to_the_snapshot() -> Result<()> {
     let b = scene()?;
     let mut book = Book::new(&b);

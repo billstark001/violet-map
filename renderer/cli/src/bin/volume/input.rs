@@ -8,20 +8,12 @@ use std::{
     path::Path,
 };
 use valence_nbt::{Compound, List, compound};
-use violet_core::plan;
+use violet_core::{grid::IndexFormat as Format, plan};
 
 #[derive(Deserialize)]
 pub struct Sign {
     pos: [i32; 3],
     text: Vec<String>,
-}
-
-#[derive(Deserialize, Default, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-enum Format {
-    #[default]
-    U16le,
-    U8,
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
@@ -53,7 +45,7 @@ impl Grid {
                 && (-29_900_000..29_900_000).contains(&oz),
             "invalid volume bounds"
         );
-        let stride = self.stride();
+        let stride = self.format.stride();
         ensure!(
             (1..=1 << (8 * stride)).contains(&self.palette.len()),
             "invalid palette length for format"
@@ -65,15 +57,8 @@ impl Grid {
         Ok(())
     }
 
-    fn stride(&self) -> usize {
-        match self.format {
-            Format::U16le => 2,
-            Format::U8 => 1,
-        }
-    }
-
     pub fn read_cells(&self, path: &Path) -> Result<Vec<u8>> {
-        let stride = self.stride();
+        let stride = self.format.stride();
         let path = path.join("blocks.bin");
         let n = self
             .size
@@ -104,10 +89,7 @@ impl Grid {
 
     #[inline]
     pub fn index(&self, bytes: &[u8], i: usize) -> usize {
-        match self.format {
-            Format::U16le => u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]) as usize,
-            Format::U8 => bytes[i] as usize,
-        }
+        self.format.index(bytes, i)
     }
 }
 

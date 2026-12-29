@@ -91,6 +91,14 @@ pub(crate) fn block_defaults(name: &str) -> Option<&'static str> {
     crate::vanilla::BLOCKS.get(name).map(|b| b.defaults)
 }
 
+/// Resolve an omitted property with the same versioned registry as plan parsing.
+pub fn default_property(block: &str, property: &str) -> Option<&'static str> {
+    block_defaults(block.strip_prefix("minecraft:").unwrap_or(block))?
+        .split(',')
+        .filter_map(|pair| pair.split_once('='))
+        .find_map(|(key, value)| (key == property).then_some(value))
+}
+
 pub fn fill_defaults(state: &mut Value) -> Result<()> {
     if let Some(props) = state["name"]
         .as_str()

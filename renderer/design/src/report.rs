@@ -31,7 +31,7 @@ fn materials<'a>(states: impl Iterator<Item = &'a str>) -> Map<String, Value> {
         .collect()
 }
 
-// Excel and Python's csv module both understand doubled quotes and CRLF.
+// Use doubled quotes and CRLF for spreadsheet readers.
 fn field(writer: &mut impl Write, text: &str) -> std::io::Result<()> {
     // Spreadsheet applications evaluate even quoted formula cells. Preserve
     // the exact layer name in JSON and mark such CSV labels as literal text.
@@ -96,18 +96,28 @@ fn write_bundle(
         .filter(|(_, n)| *n > 0)
         .map(|(layer, n)| (layer.name.clone(), n.into()))
         .collect();
-    serde_json::to_writer_pretty(
-        &mut *report,
-        &json!({
-            "dataVersion":base.data_version,
-            "changed": steps.len(),
-            "columns":columns.len(),
-            "phases":phases,
-            "placed":materials(steps.iter().map(|s|s.after)),
-            "removed":materials(steps.iter().map(|s|s.before)),
-            "bounds":(!steps.is_empty()).then_some([lo,hi]),
-        }),
-    )?;
+    let mut summary = json!({
+        "dataVersion":base.data_version,
+        "changed": steps.len(),
+        "columns":columns.len(),
+        "phases":phases,
+        "placed":materials(steps.iter().map(|s|s.after)),
+        "removed":materials(steps.iter().map(|s|s.before)),
+        "bounds":(!steps.is_empty()).then_some([lo,hi]),
+    });
+    // Preserve unknown source states verbatim in the reverse plan, and flag
+    // any states that this installation cannot replay.
+    let unavailable: std::collections::BTreeSet<_> = steps
+        .iter()
+        .map(|s| s.before)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .filter(|text| violet_core::plan::parse_state(text).is_err())
+        .collect();
+    if !unavailable.is_empty() {
+        summary["unsupportedReverseStates"] = json!(unavailable);
+    }
+    serde_json::to_writer_pretty(&mut *report, &summary)?;
     report.write_all(b"\n")?;
 
     steps.sort_unstable_by_key(|s| s.point);
@@ -175,6 +185,34 @@ mod tests {
     use super::*;
     use crate::Host;
     use std::{env, sync::Arc, time::SystemTime};
+
+    #[test]
+    fn reverse_preserves_but_flags_unknown_states() -> Result<()> {
+        let mut base = Base::blank([0; 3], [1; 3])?;
+        base.palette[0] = "custom:light[mode=high]".to_owned();
+        base.cells = vec![0; 4];
+        let mut host = Host::new(Arc::new(base));
+        host.put([0; 3], "stone")?;
+        let (view, _) = Projection::default().refresh(&host.base, &host.stack)?;
+        let (mut reverse, mut report) = (vec![], vec![]);
+        write_bundle(
+            &host.base,
+            &host.stack,
+            &view,
+            &mut reverse,
+            &mut report,
+            &mut vec![],
+        )?;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&report)?["unsupportedReverseStates"],
+            json!(["custom:light[mode=high]"])
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reverse)?["changes"][0][3],
+            "custom:light[mode=high]"
+        );
+        Ok(())
+    }
 
     #[test]
     fn spreadsheet_labels_are_text_even_after_leading_space() -> Result<()> {
