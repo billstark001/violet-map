@@ -13,6 +13,40 @@ import { resourceClient } from '../src/resources/client.js';
 import { DownloadBudgetBusyError, ResourceDownloader } from '../src/resources/download.js';
 import { testView } from './helpers/scheduling.js';
 
+test('a rejected resident update falls back to chunks without stopping other tiles or retrying every draw', (t) => {
+  const gpu = new RecordingDisplay();
+  const display = new TopMapScene(gpu);
+  const manager = new TopMapRuntime(display, 96);
+  t.after(() => manager.dispose());
+  const state = manager as any;
+  state.world = 'tile-update';
+  state.topMapEnabled = state.manifestLoaded = true;
+  for (const rx of [0, 1]) {
+    const key = `${rx},0`;
+    const tile = topTile(rx * 512, 0);
+    state.regions.set(key, { key, rx, rz: 0, artifact: {} });
+    state.tiles.set(key, tile);
+    state.scheduler.loaded(key, 0);
+    display.add(key, tile);
+    display.update(key, 1, '', undefined);
+  }
+  t.mock.method(
+    gpu,
+    'upload',
+    () => {
+      throw new Error('rejected');
+    },
+    { times: 1 },
+  );
+  manager.update(testView, 1000, new Set());
+  const snapshot = manager.diagnosticSnapshot();
+  assert.equal(snapshot.residentTiles.length, 1);
+  assert.equal(snapshot.residentTiles[0].visible, true);
+  assert.equal(gpu.textures.size, 1);
+  manager.update(testView, 1200, new Set());
+  assert.equal(manager.loading, false);
+});
+
 test('only temporary local download pressure gets a short tile retry', async (t) => {
   const manager = new TopMapRuntime(new TopMapScene(new RecordingDisplay()), 96);
   t.after(() => manager.dispose());

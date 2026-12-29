@@ -127,8 +127,18 @@ export class TopMapRuntime {
       this.tileRequests.get(key)!.abort();
       this.tileRequests.delete(key);
     }
-    for (const demand of plan.wanted.values())
-      if (this.tiles.has(demand.key)) this.display.update(demand.key, demand.step, demand.coverageKey, demand.mask);
+    for (const demand of plan.wanted.values()) {
+      if (!this.tiles.has(demand.key)) continue;
+      try {
+        this.display.update(demand.key, demand.step, demand.coverageKey, demand.mask);
+      } catch (error) {
+        // A rolled-back mask may no longer cover the current view. Fall
+        // back to chunk geometry and let this tile retry like a new upload.
+        this.removeTile(demand.key);
+        this.failedTiles.set(demand.key, now);
+        debugLog('top-map', 'tile-error', { key: demand.key, error });
+      }
+    }
     this.display.setWanted(new Set(plan.wanted.keys()));
     for (const key of plan.evict) this.removeTile(key);
     for (const demand of plan.load) void this.loadTile(demand.rx, demand.rz, demand.key);

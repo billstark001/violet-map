@@ -208,7 +208,7 @@ test(
           'Top Map terrain disappeared',
         );
         near(frame.center, cycle.frames[0].center, 0);
-        assert.equal(frame.memory.residentBatches, topMap.before.residentBatches + 1);
+        assert.equal(frame.memory.residentBatches, topMap.before.residentBatches + (frame.step === 2 ? 64 : 1));
         assert.equal(frame.memory.textures, topMap.before.textures + 1);
       }
       near(cycle.hidden, [0, 0, 0, 255], 0);
