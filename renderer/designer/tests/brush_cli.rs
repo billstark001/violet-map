@@ -77,6 +77,21 @@ fn named_selection_cloning_and_rollback_over_jsonl() -> Result<()> {
     )?;
     assert_eq!(source["state"]["changes"], 3);
     assert_eq!(source["state"]["groups"], 2);
+    let route = json!({"op":"validate","query":{"op":"batch","queries":{
+        "route":{"op":"walk","points":[[0,66,0],[2,66,0]]},
+        "width":{"op":"corridor","points":[[0,66,0],[2,66,0]],"height":2,"tolerance":0.65},
+        "placements":{"op":"check"}
+    }}});
+    let checked = send(route.clone(), true)?;
+    assert_eq!(checked["state"], source["state"]);
+    assert_eq!(checked["result"]["route"]["reachable"], true);
+    assert_eq!(checked["result"]["width"]["failures"], 0);
+    assert_eq!(checked["result"]["placements"]["changed"], 3);
+    let bad = send(
+        json!({"op":"validate","query":{"op":"walk","points":[]}}),
+        false,
+    )?;
+    assert_eq!(bad["state"], source["state"]);
     let selection = send(
         json!({"op":"brush","command":{
             "op":"select","name":"run","region":{"type":"group","name":"port"},

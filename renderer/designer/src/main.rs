@@ -142,6 +142,9 @@ enum Command {
     Inspect {
         at: [i32; 3],
     },
+    Validate {
+        query: violet_design::inspect::Inspection,
+    },
     Params {
         values: BTreeMap<String, Value>,
     },
@@ -352,6 +355,9 @@ impl Editor {
                 return Ok(json!({"groups":current.stack.groups,
                 "layers":current.stack.layers.iter().map(|l|json!({"name":l.name,"group":l.group,"flags":l.flags,
                 "visible":!current.stack.hidden(l),"locked":current.stack.locked(l),"writes":l.count(),"generated":l.generated})).collect::<Vec<_>>()}));
+            }
+            Validate { query } => {
+                return query.on_projection(&self.base, &self.projection);
             }
             Inspect { at } => {
                 return Ok(
@@ -601,7 +607,10 @@ fn main() -> Result<()> {
         for line in io::stdin().lock().lines() {
             let line = line?;
             let start = Instant::now();
-            let result = serde_json::from_str::<Command>(&line)
+            // Resolve arbitrary-precision JSON numbers before decoding tagged
+            // commands, including fractional waypoints and tolerances.
+            let result = serde_json::from_str::<Value>(&line)
+                .and_then(serde_json::from_value::<Command>)
                 .map_err(anyhow::Error::from)
                 .and_then(|cmd| editor.apply(cmd));
             let reply = match result {

@@ -52,7 +52,7 @@ def build():
 
 `component(name, function, args)` 执行命名组件，供常驻设计器在调整参数时复用其输出。给每个组件一个稳定、唯一的名称。组件函数需要是公开的模块级函数，按堆叠顺序创建独立图层。组件切换到新图层后，不能再回到之前的图层写入。脚本指纹、函数所属模块、导出名和参数都参与缓存键。组件读取的场景坐标由宿主跟踪，上游写入改变这些输入时，下游组件也要重新生成。
 
-参数是位置参数列表或元组。组件收到 JSON 往返复制后的参数，嵌套元组会变成列表，字典键请使用字符串。组件只能通过图层写入输出，宿主忽略函数返回值。需要在组件外读取 `param`，声明 `protect`，执行 `brush` 或全局校验 `changed_positions`、`validate_site`。组件不能彼此嵌套，可在内部调用普通辅助函数和下表中的基础画笔。
+参数是位置参数列表或元组。组件收到 JSON 往返复制后的参数，嵌套元组会变成列表，字典键请使用字符串。组件只能通过图层写入输出，宿主忽略函数返回值。需要在组件外读取 `param`，声明 `protect`，执行 `brush` 或全局校验 `changed_positions`、`validate_site`、`inspect`。组件不能彼此嵌套，可在内部调用普通辅助函数和下表中的基础画笔。
 
 ## 基础画笔和读取
 
@@ -64,13 +64,55 @@ def build():
 | `box(a,b,material,only=None)` | 在 Rust 中遍历闭合盒子，筛选规则同 `put`。 |
 | `at(x,y,z)`、`get(x,y,z)` | 读取本次生成中最新写入的方块名、状态字符串。状态尚未经过最终连接修正。 |
 | `original(x,y,z)` | 读取基础场景的状态字符串。读取结果省略 `minecraft:` 前缀。 |
-| `changed(x,y,z)`、`changed_positions()` | 比较暂存状态字符串与原状态。后者返回按 XYZ 排序的坐标列表。 |
-| `surface(x,z,start)` | 从 start 的 Y 高度向下找到首个不在 AIR 或 PLANTS 中的方块，返回 Y。 |
+| `normalize_state(block)` | 补全注册表默认属性，去掉原版命名空间并按属性名排序。如 `normalize_state("minecraft:oak_log")` 返回 `"oak_log[axis=y]"`。 |
+| `changed(x,y,z)`、`changed_positions()` | 比较连接修正前的暂存状态与原状态。忽略属性顺序和省略的默认值。后者返回按 XYZ 排序的坐标列表。 |
+| `surface(x,z,start,ignore=None)` | 从 start 的 Y 高度向下寻找第一个未被忽略的方块，返回 Y。默认跳过 AIR 和 PLANTS，传入列表或元组可替换忽略范围。 |
 | `footing(x,y,z,material="cobblestone",limit=16)` | 从指定位置向下填补空气、植物和水，直至遇到支撑面。超过允许深度时失败。 |
 | `grade(x,y,z,material,headroom=3,foundation="cobblestone")` | 在下方补地基，清除净空范围内的植物、地表方块和水，再铺路面。 |
 | `validate_site((x,z),radius,allowed,exceptions)` | 检查所有改动是否在圆形地块内、原方块是否在白名单内。例外列表形如 `[(a,b)]`，只放宽材质检查。 |
 
 `AIR`、`PLANTS`、`GROUND` 和 `SOFT` 是冻结的方块名列表。`SOFT` 合并前三者及水。这些列表服务于地形筛选，不负责验证生存物理规则。
+
+内置 `@violet/ops.star` 提供 `state("oak_log", axis="x")`、`door(x,y,z,facing,wood="spruce",hinge="left")` 和 `overlay(rows)`。`door` 放置门的上下半部。`overlay` 逐行写入 `[x,y,z,block]`，可从 `param` 接收外部生成的列表。每次写入都经过当前图层、状态校验和保护区检查。
+
+## 检查合成结果
+
+在 `build()` 中调用 `inspect(query)` 可以检查当前设计并根据报告继续修改。检查时只合成可见图层，按导出规则补全默认值和水平连接，不写文件。栅栏、墙、玻璃板和铁栏杆等使用同一套连接和支撑判定。选区外的面保留显式值或使用默认值。需要更新原场景中的邻居时，也应把这些位置写入图层。可为选区多留一格以观察边缘外侧。
+
+```starlark
+load("@violet/ops.star", "assert_clearance", "assert_supported", "assert_walkable")
+
+def build():
+    layer("deck")
+    box((0, 64, 0), (8, 64, 2), "stone", only=AIR)
+    route = [(0, 65, 1), (8, 65, 1)]
+    report = inspect({"op": "batch", "queries": {
+        "path": {"op": "walk", "points": route, "path": True},
+        "deck": {"op": "corridor", "points": route, "width": 3, "height": 3,
+                 "flatEnds": True, "errorsOnly": True},
+    }})
+    if not report["path"]["reachable"] or report["deck"]["failures"]:
+        fail("inaccessible deck", report)
+    assert_supported(strict=True)
+```
+
+| 查询 | 输入和结果 |
+| --- | --- |
+| `check` | 可选 `connected`、`limit` 和 `strict`。返回 `errors`、`warnings`、`issues` 及统计。`strict` 只影响命令行退出条件，脚本可自行判断警告。 |
+| `walk` | `points` 为有序的脚部坐标。可选 `minY`、`maxY`、`radius` 和 `path`。检查 `reachable` 和各段 `segments`。 |
+| `corridor` | `points` 为带状区域的轴线。可选 `width`、`height`、`tolerance`、`layers`、`flatEnds`、`errorsOnly`。检查 `failures` 和 `samples`。 |
+| `batch` | `queries` 为名称到查询的字典。只需合成一次，返回同名报告字典。 |
+
+`inspect` 返回检查结果，输入无效才抛出错误。若希望检查失败时直接中止生成，可用 `assert_walkable(start,end,via=[],radius=0,min_y=None,max_y=None,path=False)`、`assert_clearance(points,width=1,height=2,tolerance=0.5,flat_ends=False)` 或 `assert_supported(connected=False,strict=False,limit=40)`。这些函数成功时也会返回报告。参见[带横梁的通道](examples/crossing.star)。把检查放在缓存组件外，避免复用过时结果。
+
+常驻设计器在事务中可直接运行同一查询。`validate` 返回 `result`，不会发布修订。`ok` 表示命令执行成功，是否通行仍需读取 `result.reachable`。`inspect` 命令继续用于追溯单个坐标的图层。
+
+```jsonl
+{"op":"validate","query":{"op":"walk","points":[[0,65,1],[8,65,1]],"path":true}}
+{"op":"inspect","at":[4,64,1]}
+```
+
+脚本不访问外部文件。导出后用 [violet-inspect verify](../cli/inspect.md) 比较原始快照、方案和回读快照。
 
 ## 组合原生笔刷
 
@@ -85,7 +127,7 @@ def build():
         fail("insufficient space")
 ```
 
-内置 [ops.star](src/script/ops.star) 提供布尔几何 `solid`、命名选区 `pick`、线性材质场 `gradient` 和带旋转的复制阵列 `repeat`。`pick` 保存选中的坐标，之后重涂材质不会改变该选区。更多示例见 [果园](examples/orchard.star)、[可组合生成器](examples/lib/cloner.star) 和 [灯港街区](examples/wupa.star)。
+内置 [ops.star](src/script/ops.star) 提供布尔几何 `solid`、命名选区 `pick`、线性材质场 `gradient` 和带旋转的复制阵列 `repeat`。`pick` 保存选中的坐标，之后重涂材质不会改变该选区。更多示例见 [果园](examples/orchard.star)、[可组合生成器](examples/lib/cloner.star) 和 [街区](examples/district.star)。
 
 ## 运行预算
 
