@@ -1,5 +1,6 @@
 import type { ViewState } from '../view/state';
 import { ChunkPrediction } from './chunkPrediction';
+import { ViewportDetail } from './viewportDetail';
 import { CameraGridTracker, type Pose, type RankedCell, type RankingResult } from './cameraGridTracker';
 import {
   type SchedulerCellInfo,
@@ -59,6 +60,7 @@ function trackerConfigKey(cfg: ResolvedChunkScheduling): string {
 
 export class ChunkViewPlanner {
   readonly prediction = new ChunkPrediction();
+  private readonly viewport = new ViewportDetail();
   private readonly returnUntil = new Map<string, number>();
   private tracker: CameraGridTracker | null = null;
   private trackerKey = '';
@@ -81,6 +83,7 @@ export class ChunkViewPlanner {
   }
   clear() {
     this.prediction.clear();
+    this.viewport.clear();
     this.returnUntil.clear();
     this.tracker = null;
     this.trackerKey = '';
@@ -156,7 +159,8 @@ export class ChunkViewPlanner {
     const reranking = tracker.query(cfg.maxCandidates, nowSeconds, { importance: 'top', gap: 'top' });
     const criticalRankedCells = this.snapshotCriticalCells(tracker, criticalCells, nowSeconds);
     const nearPresenceRankedCells = this.snapshotCriticalCells(tracker, nearPresenceCells, nowSeconds);
-    const keepKeys = this.activeDiskKeys(pose, cfg, input.keyFor);
+    const project = this.viewport.begin(input, centerCx, centerCz, criticalKeys, jumped);
+    const keepKeys = this.activeDiskKeys(pose, cfg, input.keyFor, project);
     // Completed full meshes have negative gaps and normally disappear from the
     // gap ranking, which used to leave them at full detail indefinitely. Add
     // explicit downgrade candidates so they can transition to LOD as attention
@@ -174,6 +178,7 @@ export class ChunkViewPlanner {
       criticalRankedCells,
       nearPresenceRankedCells,
       fullDowngradeCells,
+      ...(project ? [this.snapshotCriticalCells(tracker, [...this.viewport.visible.values()], nowSeconds)] : []),
       reranking.gap.top,
       reranking.importance.top,
     );
@@ -202,7 +207,9 @@ export class ChunkViewPlanner {
           if (entry.displayed !== 'none') reuse = this.returnUntil.has(key) ? 0.12 : 0.04;
           else if (entry.state === 'fetching' || entry.state === 'decoding' || entry.state === 'stored') reuse = 0.02;
         }
-        return { cell, key, demand: cell.importance + reuse + (forecast.has(key) ? 1 : 0) };
+        const visible = project && this.viewport.visible.get(key);
+        const demand = visible ? 1 + visible.presence + reuse : cell.importance + reuse;
+        return { cell, key, demand: demand + (forecast.has(key) ? (project ? 3 : 1) : 0) };
       })
       .sort((a, b) => b.demand - a.demand || a.cell.i - b.cell.i || a.cell.j - b.cell.j);
     for (const { cell, key } of admissionOrder) {
@@ -210,6 +217,7 @@ export class ChunkViewPlanner {
       if (input.cellInfoFor?.(cell.i, cell.j)?.hasChunkSource === false) continue;
       admitted.add(key);
     }
+    this.viewport.allocate(input, admitted, forecast);
     const protectedKeys = new Set<string>(admitted);
     const demands: ChunkCandidate[] = [];
     const candidates: ChunkCandidate[] = [];
@@ -230,12 +238,6 @@ export class ChunkViewPlanner {
         critical || predicted || returning
           ? 1
           : targetLodStep(cell.importance, input.demands.get(key)?.targetStep ?? 8, disableLod);
-      const shouldSchedule =
-        critical || predicted
-          ? this.shouldScheduleCriticalCell(entry, info, targetStep)
-          : nearPresence
-            ? this.shouldScheduleNearPresenceCell(entry, info, targetStep, disableLod)
-            : this.shouldScheduleCell(cell, entry, info, targetStep, cfg, disableLod);
       const candidate: ChunkCandidate = {
         key,
         cx: cell.i,
@@ -266,6 +268,18 @@ export class ChunkViewPlanner {
         candidate.score -= 600;
         candidate.predicted = true;
       }
+      const visible = project && this.viewport.visible.get(key);
+      this.viewport.apply(input, candidate, entry);
+      if (visible && !predicted) {
+        if (!entry || entry.displayed === 'none') candidate.tier = Math.min(candidate.tier, 0);
+        candidate.score -= visible.score * 900;
+      }
+      const shouldSchedule =
+        critical || predicted
+          ? this.shouldScheduleCriticalCell(entry, info, candidate.targetStep)
+          : nearPresence || visible
+            ? this.shouldScheduleNearPresenceCell(entry, info, candidate.targetStep, disableLod)
+            : this.shouldScheduleCell(cell, entry, info, candidate.targetStep, cfg, disableLod);
       demands.push(candidate);
       if (shouldSchedule) candidates.push(candidate);
     }
@@ -448,6 +462,7 @@ export class ChunkViewPlanner {
     pose: Pose,
     cfg: ResolvedChunkScheduling,
     keyFor: (cx: number, cz: number) => string,
+    project?: (i: number, j: number, key: string) => void,
   ): Set<string> {
     const out = new Set<string>();
     const radius = cfg.activeRadiusBlocks;
@@ -468,7 +483,11 @@ export class ChunkViewPlanner {
       const j0 = Math.ceil((pz - zLimit) / CHUNK_SIZE_BLOCKS - 0.5 - ACTIVE_KEEP_EPSILON);
       const j1 = Math.floor((pz + zLimit) / CHUNK_SIZE_BLOCKS - 0.5 + ACTIVE_KEEP_EPSILON);
 
-      for (let j = j0; j <= j1; j++) out.add(keyFor(i, j));
+      for (let j = j0; j <= j1; j++) {
+        const key = keyFor(i, j);
+        out.add(key);
+        project?.(i, j, key);
+      }
     }
 
     return out;

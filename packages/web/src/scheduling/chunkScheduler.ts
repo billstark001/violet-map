@@ -48,17 +48,37 @@ interface Workload {
   readyShare: number;
 }
 
+function optionalMesh(demand: Readonly<ChunkDemand>) {
+  return demand.refinement === true && !demand.boost;
+}
+
+function orderTasks(a: MeshTask, b: MeshTask) {
+  return compareMeshTaskPriority(a, b) || a.key.localeCompare(b.key);
+}
+
 /** Owns demand and every priority decision, including the final Worker dispatch. */
 export class ChunkScheduler {
   private readonly viewPlanner = new ChunkViewPlanner();
   private readonly demands = new Map<string, ChunkDemand>();
   private readonly hashQueue = new Set<string>();
   private readonly fetchQueue = new Set<string>();
+  private protectedKeys: ReadonlySet<string> = new Set();
 
   private lodDisabled = false;
 
   demandFor(key: string): Readonly<ChunkDemand> | undefined {
     return this.demands.get(key);
+  }
+
+  isRefinement(key: string): boolean {
+    const demand = this.demands.get(key);
+    return !!demand && optionalMesh(demand);
+  }
+
+  // Keep the record of a withdrawn refinement: another mesh may still
+  // need its decoded column and must be able to boost a fresh body read.
+  private withdrawn(demand: Readonly<ChunkDemand>): boolean {
+    return demand.refinement === true && !this.protectedKeys.has(demand.key) && demand.boost?.reason !== 'repair';
   }
 
   cellDiagnostic(cx: number, cz: number): SchedulerCellDiagnostic | null {
@@ -98,6 +118,7 @@ export class ChunkScheduler {
     this.demands.clear();
     this.hashQueue.clear();
     this.fetchQueue.clear();
+    this.protectedKeys = new Set();
     this.viewPlanner.clear();
   }
 
@@ -109,6 +130,7 @@ export class ChunkScheduler {
     this.lodDisabled = options.disableLod;
     const previousCenter = this.viewPlanner.center;
     const frame = this.viewPlanner.plan({ ...input, options, demands: this.demands });
+    this.protectedKeys = frame.protectedKeys;
     const jumped =
       Math.hypot(frame.centerCx - previousCenter.cx, frame.centerCz - previousCenter.cz) >
       this.viewPlanner.config.activeRadiusChunks;
@@ -167,11 +189,12 @@ export class ChunkScheduler {
     const takeFetch =
       input.includeFetch !== false && input.activeFetchBatches < MAX_FETCH_BATCHES && this.fetchQueue.size > 0;
     const meshSlots = input.includeMesh !== false ? Math.max(0, input.maxMeshTasks - input.activeMeshTasks) : 0;
-    const candidates = meshSlots > 0 ? this.meshTasks(input.entries, input.now) : [];
+    const refinementSlots = Math.max(0, Math.floor(input.refinementSlots ?? Infinity) || 0);
+    const candidates = meshSlots > 0 ? this.meshTasks(input.entries, input.now, refinementSlots) : [];
     let hash: string[] = [],
       fetch: string[] = [];
     if (takeHash || takeFetch) {
-      const backlog = meshSlots > 0 ? candidates.length : this.meshTaskCount(input.entries, input.now);
+      const backlog = meshSlots > 0 ? candidates.length : this.meshTaskCount(input.entries, input.now, refinementSlots);
       const workload = this.workload(input.entries, backlog);
       const loadMore =
         !(workload.backlog > RENDER_BACKLOG_IO_PAUSE && input.activeMeshTasks < input.maxMeshTasks) &&
@@ -229,9 +252,14 @@ export class ChunkScheduler {
       return task.entry.state === 'stored';
     });
     ready.sort((a, b) => {
-      const ap = this.priorityFor(this.demands.get(a.entry.key)!);
-      const bp = this.priorityFor(this.demands.get(b.entry.key)!);
-      return comparePriority(ap, bp) || a.step - b.step || a.version - b.version;
+      const ad = this.demands.get(a.entry.key)!;
+      const bd = this.demands.get(b.entry.key)!;
+      return (
+        Number(optionalMesh(ad)) - Number(optionalMesh(bd)) ||
+        comparePriority(this.priorityFor(ad), this.priorityFor(bd)) ||
+        a.step - b.step ||
+        a.version - b.version
+      );
     });
     const loads = [...input.workerLoads];
     const activeTasks = loads.reduce((sum, load) => sum + load, 0);
@@ -311,17 +339,32 @@ export class ChunkScheduler {
 
   shouldAcceptMeshResult(result: SchedulerMeshResult): boolean {
     const demand = this.demands.get(result.entry.key);
+    // A minimum-quality target can accept a finer result, but once an
+    // explicit downgrade is withdrawn, its late reply must not replace a
+    // still-valid finer mesh that already covers the new target.
+    if (
+      !demand?.exactLod &&
+      !result.entry.dirty &&
+      result.entry.displayed === 'lod' &&
+      result.entry.displayedLodStep > 0 &&
+      result.step > result.entry.displayedLodStep
+    )
+      return false;
     return (
       !!demand &&
+      !this.withdrawn(demand) &&
       isDemandFresh(demand, result.now) &&
       result.version >= result.entry.displayedVersion &&
-      meshMatchesTarget(result.kind, result.step, demand.targetStep, this.lodDisabled)
+      meshMatchesTarget(result.kind, result.step, demand.targetStep, this.lodDisabled, demand.exactLod)
     );
   }
 
   entrySatisfied(entry: ChunkSchedulerEntry): boolean {
     const demand = this.demands.get(entry.key);
-    return !!demand && meshSatisfiesTarget(entry, demand.targetStep, this.lodDisabled);
+    return (
+      !!demand &&
+      (this.withdrawn(demand) || meshSatisfiesTarget(entry, demand.targetStep, this.lodDisabled, demand.exactLod))
+    );
   }
 
   private rememberDemand(candidate: ChunkCandidate, entry: ChunkSchedulerEntry | undefined) {
@@ -329,6 +372,8 @@ export class ChunkScheduler {
     this.demands.set(candidate.key, {
       key: candidate.key,
       predicted: candidate.predicted,
+      refinement: candidate.refinement,
+      exactLod: candidate.exactLod,
       cx: candidate.cx,
       cz: candidate.cz,
       wantedAt: candidate.updatedAt,
@@ -343,7 +388,8 @@ export class ChunkScheduler {
         candidate.updatedAt - previous.boost.updatedAt <= IO_QUEUE_RETENTION_MS
           ? previous.boost
           : null,
-      meshRetryAt: previous ? previous.meshRetryAt : 0,
+      meshRetryAt:
+        previous?.refinement && previous.targetStep !== candidate.targetStep ? 0 : (previous?.meshRetryAt ?? 0),
     });
   }
 
@@ -404,37 +450,58 @@ export class ChunkScheduler {
     const demand = this.demands.get(entry.key);
     if (
       !demand ||
+      this.withdrawn(demand) ||
       !isDemandFresh(demand, now) ||
       demand.meshRetryAt > now ||
       entry.pendingFull ||
       entry.pendingLod ||
       (entry.retryAt ?? 0) > now ||
       (entry.state !== 'stored' && entry.state !== 'hashed') ||
-      meshSatisfiesTarget(entry, demand.targetStep, this.lodDisabled)
+      (this.lodDisabled && demand.targetStep > 1) ||
+      meshSatisfiesTarget(entry, demand.targetStep, this.lodDisabled, demand.exactLod)
     )
       return undefined;
     return demand;
   }
 
-  private meshTaskCount(entries: ReadonlyMap<string, ChunkSchedulerEntry>, now: number): number {
-    let count = 0;
-    for (const entry of entries.values()) if (this.runnableMeshDemand(entry, now)) count++;
-    return count;
-  }
-
-  private meshTasks(entries: ReadonlyMap<string, ChunkSchedulerEntry>, now: number): MeshTask[] {
-    const out: MeshTask[] = [];
+  private meshTaskCount(
+    entries: ReadonlyMap<string, ChunkSchedulerEntry>,
+    now: number,
+    refinementSlots = Infinity,
+  ): number {
+    let count = 0,
+      refinements = 0;
     for (const entry of entries.values()) {
       const demand = this.runnableMeshDemand(entry, now);
       if (!demand) continue;
-      out.push({
+      if (optionalMesh(demand)) refinements++;
+      else count++;
+    }
+    return count + Math.min(refinements, refinementSlots);
+  }
+
+  private meshTasks(
+    entries: ReadonlyMap<string, ChunkSchedulerEntry>,
+    now: number,
+    refinementSlots = Infinity,
+  ): MeshTask[] {
+    const out: MeshTask[] = [];
+    const refinements: MeshTask[] = [];
+    for (const entry of entries.values()) {
+      const demand = this.runnableMeshDemand(entry, now);
+      if (!demand) continue;
+      const tasks = optionalMesh(demand) ? refinements : out;
+      if (tasks === refinements && !refinementSlots) continue;
+      tasks.push({
         key: entry.key,
         kind: demand.targetStep === 1 ? 'full' : 'lod',
         step: demand.targetStep,
         ...this.priorityFor(demand),
       });
     }
-    return out.sort((a, b) => compareMeshTaskPriority(a, b) || a.key.localeCompare(b.key));
+    out.sort(orderTasks);
+    if (refinements.length) out.push(...refinements.sort(orderTasks).slice(0, refinementSlots));
+    return out;
   }
 
   private workload(entries: ReadonlyMap<string, ChunkSchedulerEntry>, backlog: number): Workload {
@@ -456,7 +523,8 @@ export class ChunkScheduler {
       const demand = this.demands.get(key);
       return (
         !!demand &&
-        (isDemandFresh(demand, now) || (!!demand.boost && now - demand.boost.updatedAt <= IO_QUEUE_RETENTION_MS))
+        ((isDemandFresh(demand, now) && !this.withdrawn(demand)) ||
+          (!!demand.boost && now - demand.boost.updatedAt <= IO_QUEUE_RETENTION_MS))
       );
     };
     for (const key of this.hashQueue) {

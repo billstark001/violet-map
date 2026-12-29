@@ -174,6 +174,7 @@ function simulate(mobile: boolean) {
       x += (dx * tickMs) / 1000;
       z += (dz * tickMs) / 1000;
       const frame = scheduler.tick({
+        viewport: { mobile, pixelHeight: mobile ? 844 : 800, fogFar: (mobile ? 12 : 20) * CHUNK_SIZE_BLOCKS },
         view: {
           mode: 'perspective',
           clip: UNCLIPPED_VIEW,

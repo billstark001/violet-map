@@ -1,5 +1,6 @@
 import { TOP_MAP_MISSING_HEIGHT, TOP_MAP_TILE_BLOCKS, type PreparedTopMapTile } from '@violet-map/core/formats/top-map';
 import type { ViewState } from '../view/state';
+import { sampleSurfaceDetail, type SurfaceDetail } from '../view/topMapSurface';
 import { CHUNK_SIZE_BLOCKS } from '../view/worldGeometry';
 import { TOP_MAP_MANIFEST_RETRY_MS } from '../scheduling/topMapPolicy';
 import { fetchTopMapManifest, fetchTopMapTile } from '../api';
@@ -34,6 +35,7 @@ export interface TopMapDiagnosticSnapshot {
 
 export class TopMapRuntime {
   private readonly tiles = new Map<string, PreparedTopMapTile>();
+  private readonly surfaceDetails = new WeakMap<PreparedTopMapTile, (SurfaceDetail | null | undefined)[]>();
   private readonly tileRequests = new Map<string, AbortController>();
   private readonly unsubscribe: () => void;
   private world = '';
@@ -159,6 +161,30 @@ export class TopMapRuntime {
     this.clearTiles();
     this.scheduler.clear();
     this.display.dispose();
+  }
+
+  /** Only sample verified residents. Replacing or evicting a tile retires
+   * its hints automatically, including cached misses. */
+  surfaceDetailAtChunk(cx: number, cz: number): SurfaceDetail | null {
+    if (!this.manifestLoaded) return null;
+    const side = TOP_MAP_TILE_BLOCKS / CHUNK_SIZE_BLOCKS;
+    const rx = Math.floor(cx / side);
+    const rz = Math.floor(cz / side);
+    const tile = this.tiles.get(`${rx},${rz}`);
+    if (!tile) return null;
+    const x = cx - rx * side;
+    const z = cz - rz * side;
+    const index = z * side + x;
+    let hints = this.surfaceDetails.get(tile);
+    if (!hints) {
+      hints = new Array(side * side);
+      this.surfaceDetails.set(tile, hints);
+    }
+    const cached = hints[index];
+    if (cached !== undefined) return cached;
+    const detail = sampleSurfaceDetail(tile, x * CHUNK_SIZE_BLOCKS, z * CHUNK_SIZE_BLOCKS);
+    hints[index] = detail;
+    return detail;
   }
 
   surfaceYAtChunk(cx: number, cz: number, requireDetailed = false): number | null {

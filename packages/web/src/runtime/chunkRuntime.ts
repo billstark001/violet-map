@@ -33,6 +33,7 @@ import {
   type ChunkSchedulingTuning,
   type ChunkState,
   type SchedulerAction,
+  type SchedulerTickInput,
 } from '../scheduling/contracts';
 import { LOD_STEPS, type LodStep, type MeshTaskKind } from '../view/terrain';
 import {
@@ -165,6 +166,7 @@ export interface ChunkRuntimeOptions {
   /** When true, chunk scheduling never requests LOD meshes; only full meshes are generated/displayed. */
   disableLod?: boolean;
   topMapSurfaceYAt?: (cx: number, cz: number) => number | null;
+  surfaceDetailAt?: SchedulerTickInput['surfaceDetailAt'];
   /** Optional camera-grid tracker tuning. */
   scheduling?: ChunkSchedulingTuning;
 }
@@ -185,6 +187,8 @@ export class ChunkRuntime {
   private meshFlushing = false;
   private frameMeshBytes = 0;
   private frameMeshCount = 0;
+  private frameRefinements = 0;
+  private viewport?: SchedulerTickInput['viewport'];
   private resumeMeshes = false;
   private preloadTimer?: ReturnType<typeof setInterval>;
   private healthTimer?: ReturnType<typeof setInterval>;
@@ -541,11 +545,12 @@ export class ChunkRuntime {
   }
 
   /** 每帧调用（内部节流）。 */
-  update(view: ViewState, now: number, force = false) {
+  update(view: ViewState, now: number, force = false, viewport?: SchedulerTickInput['viewport']) {
     this.endPreload();
+    if (viewport) this.viewport = viewport;
     this.terrain.setView(view);
     const resume = this.resumeMeshes;
-    this.frameMeshBytes = this.frameMeshCount = 0;
+    this.frameRefinements = this.frameMeshBytes = this.frameMeshCount = 0;
     this.resumeMeshes = false;
     if (!force && now - this.lastUpdate < UPDATE_INTERVAL_MS) {
       if (resume) this.flushMeshQueue();
@@ -561,6 +566,8 @@ export class ChunkRuntime {
     const frame = this.scheduler.tick({
       view,
       now,
+      viewport: this.viewport,
+      surfaceDetailAt: this.opts.surfaceDetailAt,
       options: this.schedulerOptions(),
       keyFor: (cx, cz) => this.key(cx, cz),
 
@@ -693,6 +700,9 @@ export class ChunkRuntime {
       }
       for (const { task, workerIndex } of dispatch.start)
         if (!this.dispatchWorkerMesh(task.entry as ChunkEntry, task.kind, task.step, task.version, workerIndex)) return;
+      // Budget optional replacements across cache hits and Worker completions
+      // between draws. Never hold a missing chunk for this limit.
+      const limit = this.viewport?.mobile ? 2 : 4;
       while (this.meshJobs.size < this.workers.length * MESH_PREPARATIONS_PER_WORKER) {
         const work = this.scheduler.nextWork({
           now: performance.now(),
@@ -704,12 +714,15 @@ export class ChunkRuntime {
           includeHash: false,
           includeFetch: false,
           includeMesh: true,
+          refinementSlots: Math.max(0, limit - this.frameRefinements),
         });
         if (!work.meshTasks.length) break;
         let started = false;
         for (const task of work.meshTasks) {
           const entry = this.chunks.get(task.key);
-          if (entry) started = this.requestMesh(entry, task.kind, task.step) || started;
+          if (!entry || !this.requestMesh(entry, task.kind, task.step)) continue;
+          started = true;
+          if (this.scheduler.isRefinement(task.key) && ++this.frameRefinements >= limit) this.resumeMeshes = true;
         }
         if (!started) break;
       }
@@ -956,6 +969,9 @@ export class ChunkRuntime {
         const n = this.chunks.get(this.key(e.cx + dx, e.cz + dz));
         if (!n || n.state === 'absent' || n.state === 'error') continue;
         if (!this.neighborNeedsWorkerData(e, n)) continue;
+        // Residency can change between planning and a cache miss. Let
+        // the next tick withdraw the downgrade instead of reloading its halo.
+        if (n.state !== 'stored' && !e.dirty && this.scheduler.demandFor(e.key)?.exactLod) return false;
         this.keepWorkerData(n, now);
         if (n.state === 'stored') continue;
         ready = false;
@@ -1058,6 +1074,7 @@ export class ChunkRuntime {
         includeHash: kind === 'hash',
         includeFetch: kind === 'fetch',
         includeMesh: false,
+        refinementSlots: 0,
       });
       const keys = (kind === 'hash' ? work.hashBatches[0] : work.fetchBatches[0]) ?? [];
       if (!keys.length) {

@@ -466,8 +466,12 @@ function updateTerrain(
 
   engine.topMap.configure(props.world, props.dimension, offlineTopMap);
   const view = captureView(engine.activeCamera, topView, props.topClipRange);
-  chunks?.update(view, now);
   applyLightingAndFog(engine, chunks, props, dimDef, topView);
+  chunks?.update(view, now, false, {
+    pixelHeight: engine.display.canvas.height,
+    fogFar: engine.display.frame.fogFar,
+    mobile: mobileViewer,
+  });
   engine.topMap.update(
     view,
     now,
@@ -585,6 +589,7 @@ function createChunkRuntime(
       dimension: props.dimension,
       dimensionDef: dimDef,
       topMapSurfaceYAt: (cx, cz) => topMap()?.surfaceYAtChunk(cx, cz) ?? null,
+      surfaceDetailAt: (cx, cz) => topMap()?.surfaceDetailAtChunk(cx, cz) ?? null,
       disableLod: false,
       scheduling: schedulerTuningForPreset(props.schedulerPreset, props.viewDistance, props.lodDistance),
     },

@@ -126,6 +126,45 @@ test('only wanted, verified per-block Top Map samples can cover orthographic LOD
   assert.equal(manager.surfaceYAtChunk(-32, 0, true), null);
 });
 
+test('surface hints use both sample grids and distinguish flat ground, roads and buildings', (t) => {
+  const manager = new TopMapRuntime(new TopMapScene(new RecordingDisplay()), 96);
+  t.after(() => manager.dispose());
+  const state = manager as any;
+  const tile = topTile(-512, -512);
+  tile.payload.size = { blocks: 512, samples: 128, colorSamples: 512, lightSamples: 4 };
+  tile.payload.sampleStride = 4;
+  tile.heights = new Int16Array(128 * 128).fill(-12);
+  tile.colors = new Uint8Array(512 * 512 * 4).fill(255);
+  // A one-block road in the last chunk of a negative region, a transparent
+  // gap in the next, and a high roof in the first sample of the third.
+  for (let z = 496; z < 512; z++) {
+    tile.colors.set([60, 60, 60, 255], (z * 512 + 501) * 4);
+    tile.colors.set([0, 0, 0, 0], (z * 512 + 484) * 4);
+  }
+  tile.heights[124 * 128 + 116] = 8;
+  tile.heights[124 * 128 + 117] = TOP_MAP_MISSING_HEIGHT;
+  state.tiles.set('-1,-1', tile);
+  assert.equal(manager.surfaceDetailAtChunk(-1, -1), null, 'unverified region');
+  state.manifestLoaded = true;
+  const flat = manager.surfaceDetailAtChunk(-32, -32)!;
+  const road = manager.surfaceDetailAtChunk(-1, -1)!;
+  const roof = manager.surfaceDetailAtChunk(-3, -1)!;
+  assert.deepEqual(flat, { minY: -12, maxY: -12, complexity: 0 });
+  assert.equal(manager.surfaceDetailAtChunk(-2, -1)?.complexity, 0);
+  assert.equal(road.minY, flat.minY);
+  assert.equal(road.maxY, flat.maxY);
+  assert.ok(road.complexity > flat.complexity && road.complexity < roof.complexity);
+  assert.deepEqual(roof, { minY: -12, maxY: 8, complexity: 1 });
+  assert.equal(manager.surfaceDetailAtChunk(-1, -1), road, 'same verified tile reuses its hint');
+  assert.equal(manager.surfaceDetailAtChunk(0, -1), null, 'outside this tile');
+  assert.equal(manager.surfaceDetailAtChunk(-33, -1), null);
+  const empty = { ...tile, heights: new Int16Array(tile.heights.length).fill(TOP_MAP_MISSING_HEIGHT) };
+  state.tiles.set('-1,-1', empty);
+  assert.equal(manager.surfaceDetailAtChunk(-1, -1), null, 'replacement with no valid height');
+  state.tiles.set('-1,-1', { ...tile, heights: new Int16Array(tile.heights.length).fill(45) });
+  assert.equal(manager.surfaceDetailAtChunk(-1, -1)?.minY, 45, 'miss does not survive a replacement');
+});
+
 test('a transient manifest failure is retried on a later update', async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
@@ -221,6 +260,7 @@ test('digest and archive scope switches abort pending tiles and dispose prior GP
     return abort;
   };
   const oldDownload = resident();
+  assert.equal(manager.surfaceDetailAtChunk(0, 0)?.maxY, 10);
   digest = 'd'.repeat(64);
   generation++;
   await resourceClient.refresh();
@@ -229,19 +269,23 @@ test('digest and archive scope switches abort pending tiles and dispose prior GP
   assert.equal(manager.diagnosticSnapshot().residentTiles[0].visible, false);
   assert.equal(gpu.meshes.get(0)?.visible, false);
   assert.equal(manager.surfaceYAtChunk(0, 0), null);
+  assert.equal(manager.surfaceDetailAtChunk(0, 0), null);
   assert.ok(releaseManifest);
   releaseManifest();
   await setImmediate();
   assert.equal(oldDownload.signal.aborted, true);
   assert.equal(state.tiles.has('0,0'), false);
+  assert.equal(manager.surfaceDetailAtChunk(0, 0), null);
   assert.deepEqual(gpu.removed, [0]);
   assert.deepEqual(gpu.removedTextures, [0]);
   const priorArchive = resident();
+  assert.equal(manager.surfaceDetailAtChunk(0, 0)?.maxY, 10);
   scope = 'archive-B';
   generation++;
   await resourceClient.refresh();
   await setImmediate();
   assert.equal(priorArchive.signal.aborted, true);
+  assert.equal(manager.surfaceDetailAtChunk(0, 0), null);
   assert.equal(state.tiles.has('0,0'), false);
   assert.deepEqual(gpu.removed, [0, 1]);
   assert.deepEqual(gpu.removedTextures, [0, 1]);

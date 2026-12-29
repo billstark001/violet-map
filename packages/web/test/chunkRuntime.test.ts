@@ -915,6 +915,7 @@ test('known neighbors are restored before first display and cancelled read admis
     workerKeepUntil: 0,
   };
   const queued: string[] = [];
+  let exactLod = false;
   const manager = Object.assign(Object.create(ChunkRuntime.prototype), {
     budget: { workerNeighborHoldMs: 650 },
     metrics: new LoadingMetrics(),
@@ -924,6 +925,7 @@ test('known neighbors are restored before first display and cancelled read admis
       [neighbor.key, neighbor],
     ]),
     scheduler: {
+      demandFor: () => ({ exactLod }),
       notify(event: { type: string; key: string }) {
         if (event.type === 'fetchNeeded') queued.push(event.key);
       },
@@ -939,6 +941,14 @@ test('known neighbors are restored before first display and cancelled read admis
   assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now()), false);
   assert.deepEqual(queued, [neighbor.key]);
   assert.equal(neighbor.state, 'hashed');
+  // A Worker eviction between scheduling and cache lookup must not turn a
+  // discretionary downgrade into a new network dependency.
+  queued.length = 0;
+  exactLod = true;
+  assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now()), false);
+  assert.deepEqual(queued, []);
+  assert.equal(manager.ensureNeighborhoodWorkerData({ ...center, dirty: true }, performance.now()), false);
+  assert.deepEqual(queued, [neighbor.key]);
 });
 
 test('a body arriving during a Worker restart stays queued for an actual decode', () => {
