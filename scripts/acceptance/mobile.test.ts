@@ -146,7 +146,17 @@ async function mobile(page: Page) {
   const close = await pan(zoomed.x);
   assert.ok(zoomed.x - close.x < (map.x - moved.x) * 0.75);
   assert.equal(await page.evaluate(() => window.visualViewport?.scale), 1);
-  await mode.selectOption('perspective');
+  // Input can arrive in the gap before the next capped frame. Space is
+  // consumed only by the flight camera, never by the two map cameras.
+  const flying = await mode.evaluate((select: HTMLSelectElement) => {
+    select.value = 'perspective';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const key = { code: 'Space', bubbles: true, cancelable: true };
+    const consumed = !document.body.dispatchEvent(new KeyboardEvent('keydown', key));
+    document.body.dispatchEvent(new KeyboardEvent('keyup', key));
+    return consumed;
+  });
+  assert.ok(flying, 'flight controls must take ownership before the next draw');
   await button(page, 'KeyW');
 
   // URL overrides win for one session without overwriting the phone profile.

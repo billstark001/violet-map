@@ -1,5 +1,5 @@
 import { captureView } from '../src/render/viewSnapshot.js';
-import { PerspectiveCamera } from '../src/render/camera.js';
+import { OrthographicCamera, PerspectiveCamera } from '../src/render/camera.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ChunkScene } from '../src/render/chunkScene.js';
@@ -15,6 +15,35 @@ const mesh = {
   lights: new Uint8Array(6),
 };
 const entry = { key: 'chunk', cx: -2, cz: 3, surfaceY: 64 };
+
+test('an orthographic map uses per-block surface color only where a tile is available', () => {
+  const gpu = new RecordingDisplay();
+  let available = false;
+  const scene = new ChunkScene(gpu, (cx, cz) => available && cx === entry.cx && cz === entry.cz);
+  const map = captureView(new OrthographicCamera(), true, UNCLIPPED_VIEW);
+  scene.setView(map);
+  scene.replace(entry, { mode: 'lod', mesh }, 1, 8);
+  assert.ok(scene.displayedChunkKeys().has('-2,3'));
+  available = true;
+  scene.updateVisibility(new Set());
+  assert.equal(gpu.meshes.get(0)?.visible, false);
+  assert.equal(scene.displayedChunkKeys().size, 0);
+  scene.setView(captureView(new PerspectiveCamera(), true, UNCLIPPED_VIEW));
+  assert.ok(scene.displayedChunkKeys().has('-2,3'));
+  scene.setView(map);
+  assert.equal(gpu.meshes.get(0)?.visible, false);
+  available = false;
+  scene.updateVisibility(new Set());
+  assert.equal(gpu.meshes.get(0)?.visible, true);
+  scene.setView({ ...map, clip: { minY: 0, maxY: 64 } });
+  assert.equal(gpu.meshes.get(0)?.visible, false);
+  scene.setView(map);
+  available = true;
+  scene.replace(entry, { mode: 'full', sections: [{ sy: 0, layers: { opaque: mesh }, visibility: 0 }] }, 2, 1);
+  scene.updateVisibility(new Set([entry.key]));
+  assert.ok(scene.displayedChunkKeys().has('-2,3'));
+  scene.dispose();
+});
 
 test('device startup only uploads surviving layers with their latest visibility and stable handles', () => {
   const buffers = new TerrainBuffers();

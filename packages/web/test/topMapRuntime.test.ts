@@ -7,6 +7,36 @@ import { OrthographicCamera } from '../src/render/camera.js';
 import { RecordingDisplay, topTile } from './helpers/terrainDisplay.js';
 import { TopMapScene } from '../src/render/topMapScene.js';
 import { TopMapRuntime } from '../src/runtime/topMapRuntime.js';
+import { TOP_MAP_MISSING_HEIGHT } from '@violet-map/core/formats/top-map';
+
+test('only wanted, verified per-block Top Map samples can cover orthographic LOD', (t) => {
+  const manager = new TopMapRuntime(new TopMapScene(new RecordingDisplay()), 96);
+  t.after(() => manager.dispose());
+  const state = manager as any;
+  const tile = topTile(-512, 0);
+  tile.payload.colorStride = 1;
+  state.tiles.set('-1,0', tile);
+  state.manifestLoaded = true;
+  assert.equal(manager.surfaceYAtChunk(-32, 0), 10);
+  assert.equal(manager.surfaceYAtChunk(-32, 0, true), null, 'retained outside the current map');
+  state.scheduler.plan({
+    view: captureView(new OrthographicCamera(), true, UNCLIPPED_VIEW),
+    now: 0,
+    regions: new Map([['-1,0', { key: '-1,0', rx: -1, rz: 0 }]]),
+    pending: new Set(),
+    failed: new Map(),
+    onlineChunks: new Set(),
+  });
+  assert.equal(manager.surfaceYAtChunk(-32, 0, true), 10);
+  tile.payload.colorStride = 4;
+  assert.equal(manager.surfaceYAtChunk(-32, 0, true), null);
+  tile.payload.colorStride = 1;
+  tile.heights.fill(TOP_MAP_MISSING_HEIGHT);
+  assert.equal(manager.surfaceYAtChunk(-32, 0, true), null);
+  tile.heights.fill(10);
+  state.manifestLoaded = false;
+  assert.equal(manager.surfaceYAtChunk(-32, 0, true), null);
+});
 
 test('a transient manifest failure is retried on a later update', async () => {
   const originalFetch = globalThis.fetch;

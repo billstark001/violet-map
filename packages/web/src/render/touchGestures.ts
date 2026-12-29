@@ -9,6 +9,8 @@ export interface Pinch {
   x: number;
   y: number;
   factor: number;
+  /** First movement of this pair, including handoff to a third finger. */
+  first: boolean;
 }
 
 // Keep a crossed pair of fingers from producing a singular zoom.
@@ -18,6 +20,7 @@ const MIN_SPAN = 24;
  * button must not turn a simultaneous one-finger look into a pinch. */
 export class TouchGestures {
   private readonly contacts: Contact[] = [];
+  private pinching = false;
   private lastDownWasTouch = false;
   constructor(
     private readonly canvas: HTMLElement,
@@ -72,17 +75,21 @@ export class TouchGestures {
       x: (p.x + other.x) / 2,
       y: (p.y + other.y) / 2,
       factor: Math.max(MIN_SPAN, Math.hypot(x, y)) / previous,
+      first: !this.pinching,
     });
+    this.pinching = true;
   };
 
   private up = (e: PointerEvent) => {
     const i = this.contacts.findIndex((p) => p.id === e.pointerId);
     if (i < 0) return;
     this.contacts.splice(i, 1);
+    if (i < 2) this.pinching = false;
     if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
   };
 
   reset = () => {
+    this.pinching = false;
     for (const { id } of this.contacts.splice(0)) {
       if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
     }

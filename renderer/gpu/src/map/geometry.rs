@@ -1,5 +1,6 @@
 //! A slot is owned by its caller-provided mesh ID. Toggling visibility or
 //! changing the camera never replaces vertex, index or texture resources.
+use super::textures::MapImage;
 use crate::culling::{Bounds, Frustum};
 use anyhow::{Result, ensure};
 use glam::Vec3;
@@ -101,11 +102,12 @@ fn upload(
     bytes: &[u8],
     usage: BufferUsages,
 ) -> Buffer {
-    if let Some(buffer) = old
-        && buffer.size() >= bytes.len() as u64
-    {
-        queue.write_buffer(&buffer, 0, bytes);
-        return buffer;
+    if let Some(buffer) = old {
+        if buffer.size() >= bytes.len() as u64 {
+            queue.write_buffer(&buffer, 0, bytes);
+            return buffer;
+        }
+        buffer.destroy();
     }
     device.create_buffer_init(&util::BufferInitDescriptor {
         label: Some("map geometry"),
@@ -129,7 +131,14 @@ impl Geometry {
         }
     }
     pub fn remove(&mut self, id: u32) {
-        self.buffers.remove(&id);
+        // Dropping a WebGPU handle alone leaves reclamation to JS garbage
+        // collection. The shared quad index buffer belongs to Geometry.
+        if let Some(batch) = self.buffers.remove(&id) {
+            batch.vertices.destroy();
+            if let Some(indices) = batch.indices {
+                indices.destroy();
+            }
+        }
     }
     #[allow(clippy::too_many_arguments)]
     pub fn put(
@@ -194,6 +203,9 @@ impl Geometry {
             BufferUsages::VERTEX,
         );
         let custom = if standard {
+            if let Some(indices) = prev_indices {
+                indices.destroy();
+            }
             if self
                 .indices
                 .as_ref()
@@ -206,7 +218,7 @@ impl Geometry {
                 self.indices = Some(upload(
                     device,
                     queue,
-                    None,
+                    self.indices.take(),
                     bytemuck::cast_slice(&shared),
                     BufferUsages::INDEX,
                 ));
@@ -243,7 +255,7 @@ impl Geometry {
         queue: &Queue,
         eye: Vec3,
         frustum: Frustum,
-        tiles: &BTreeMap<u32, BindGroup>,
+        tiles: &BTreeMap<u32, MapImage>,
     ) {
         for draws in &mut self.draws {
             draws.clear();
@@ -278,6 +290,9 @@ impl Geometry {
                 .as_ref()
                 .is_none_or(|buf| buf.size() < bytes.len() as u64)
             {
+                if let Some(old) = self.origins.take() {
+                    old.destroy();
+                }
                 self.origins = Some(device.create_buffer(&BufferDescriptor {
                     label: Some("visible origins"),
                     size: bytes.len().next_power_of_two() as u64,
@@ -300,7 +315,7 @@ impl Geometry {
         pass: &mut RenderPass<'_>,
         layer: usize,
         atlas: &BindGroup,
-        tiles: &BTreeMap<u32, BindGroup>,
+        tiles: &BTreeMap<u32, MapImage>,
         pipeline: &RenderPipeline,
     ) {
         let draws = &self.draws[layer];
@@ -315,7 +330,7 @@ impl Geometry {
         for (offset, &id) in draws.iter().enumerate() {
             let b = &self.buffers[&id];
             if bound != Some(b.texture) {
-                pass.set_bind_group(1, b.texture.map_or(atlas, |key| &tiles[&key]), &[]);
+                pass.set_bind_group(1, b.texture.map_or(atlas, |key| &tiles[&key].group), &[]);
                 bound = Some(b.texture);
             }
             if !shared || b.indices.is_some() {

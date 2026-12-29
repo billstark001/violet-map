@@ -24,6 +24,7 @@ use std::{
     },
     task::{Poll, Waker},
 };
+use textures::MapImage;
 pub(crate) use textures::Textures;
 use violet_core::atlas::Atlas;
 use web_sys::HtmlCanvasElement;
@@ -92,8 +93,8 @@ pub struct MapGpu {
     sprites: Buffer,
     mask: TextureView,
     textures: Rc<Textures>,
-    atlas: BindGroup,
-    tiles: BTreeMap<u32, BindGroup>,
+    atlas: MapImage,
+    tiles: BTreeMap<u32, MapImage>,
     geometry: Geometry,
 }
 
@@ -256,15 +257,18 @@ impl MapGpu {
     }
 
     pub fn atlas(&mut self, atlas: &Atlas) -> Result<()> {
-        (self.atlas, self.sprites) = self.textures.atlas(&self.device, &self.queue, atlas)?;
+        let (image, sprites) = self.textures.atlas(&self.device, &self.queue, atlas)?;
+        self.atlas = image;
+        self.sprites.destroy();
+        self.sprites = sprites;
         self.rebind();
         Ok(())
     }
     pub fn texture(&mut self, id: u32, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
-        let group = self
+        let image = self
             .textures
             .upload(&self.device, &self.queue, width, height, rgba, false)?;
-        self.tiles.insert(id, group);
+        self.tiles.insert(id, image);
         Ok(())
     }
     pub fn remove_texture(&mut self, id: u32) {
@@ -400,11 +404,11 @@ impl MapGpu {
             match stage {
                 Phase::Opaque => {
                     self.geometry
-                        .draw(&mut pass, 0, &self.atlas, &self.tiles, pipeline);
+                        .draw(&mut pass, 0, &self.atlas.group, &self.tiles, pipeline);
                     self.geometry.draw(
                         &mut pass,
                         1,
-                        &self.atlas,
+                        &self.atlas.group,
                         &self.tiles,
                         self.pipelines.top.as_ref().unwrap(),
                     );
@@ -415,7 +419,7 @@ impl MapGpu {
                 }
                 _ => self
                     .geometry
-                    .draw(&mut pass, 2, &self.atlas, &self.tiles, pipeline),
+                    .draw(&mut pass, 2, &self.atlas.group, &self.tiles, pipeline),
             }
             self.overlays.draw(
                 &mut pass,

@@ -22,6 +22,16 @@ All notable changes to Violet Map are documented in this file. Entries follow th
 
 ## [Unreleased]
 
+### Added
+
+- The web viewer supports touch flight, anchored pinch zoom and one-handed view switching. Phones and desktops keep separate graphics preferences. Frame diagnostics report active and idle intervals separately.
+
+### Fixed
+
+- Camera controls switch with the selected view, including input between draws. Leaving the page stops inertial flight. Two-finger panning at a zoom limit keeps the map scale stable.
+- Moving to a distant location releases old chunks without rebuilding them at lower detail. The viewer skips unchanged LOD calculations, shares its column budget across Workers and releases evicted WebGPU buffers and textures explicitly.
+- Mobile flight limits distant Top Map downloads to the render distance plus a coarse margin. Top Map prioritizes visible tiles, skips fully covered tiles before applying its limit and hides the surface immediately when entering a height slice. Orthographic maps preserve per-block colors outside the full-detail disk when detailed tiles are available.
+
 ## [0.5.1] - 2026-12-27
 
 ### Upgrade notes

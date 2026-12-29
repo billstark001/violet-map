@@ -5,6 +5,19 @@ use std::cell::OnceCell;
 use violet_core::atlas::Atlas;
 use wgpu::{util::DeviceExt, *};
 
+/// A tile keeps its image across mesh changes. Release the backing texture
+/// when its owner is evicted or replaced, even if the browser has not run GC.
+pub(super) struct MapImage {
+    pub group: BindGroup,
+    texture: Texture,
+}
+
+impl Drop for MapImage {
+    fn drop(&mut self) {
+        self.texture.destroy();
+    }
+}
+
 pub(crate) struct Textures {
     pub layout: BindGroupLayout,
     pub linear: Sampler,
@@ -104,7 +117,7 @@ impl Textures {
         })
     }
 
-    pub fn upload(
+    pub(super) fn upload(
         &self,
         device: &Device,
         queue: &Queue,
@@ -112,10 +125,13 @@ impl Textures {
         height: u32,
         rgba: &[u8],
         atlas: bool,
-    ) -> Result<BindGroup> {
+    ) -> Result<MapImage> {
         let view = self.upload_view(device, queue, width, height, rgba, atlas && self.mipmaps)?;
         // Top-map tiles use textureLoad and ignore the terrain sampler.
-        Ok(self.bind(device, &view, &self.terrain))
+        Ok(MapImage {
+            group: self.bind(device, &view, &self.terrain),
+            texture: view.texture().clone(),
+        })
     }
 
     pub fn upload_view(
@@ -208,12 +224,12 @@ impl Textures {
         Ok(texture.create_view(&Default::default()))
     }
 
-    pub fn atlas(
+    pub(super) fn atlas(
         &self,
         device: &Device,
         queue: &Queue,
         atlas: &Atlas,
-    ) -> Result<(BindGroup, Buffer)> {
+    ) -> Result<(MapImage, Buffer)> {
         let contents = if atlas.table.is_empty() {
             &[0u8; 16][..]
         } else {
@@ -223,7 +239,7 @@ impl Textures {
             contents.len() as u64 <= device.limits().max_storage_buffer_binding_size,
             "atlas animation table exceeds device limits"
         );
-        let group = self.upload(
+        let image = self.upload(
             device,
             queue,
             atlas.width,
@@ -236,6 +252,6 @@ impl Textures {
             contents,
             usage: BufferUsages::STORAGE,
         });
-        Ok((group, sprites))
+        Ok((image, sprites))
     }
 }

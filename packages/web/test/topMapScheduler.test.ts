@@ -75,20 +75,106 @@ test('full online coverage avoids downloads and failure deadlines do not change 
   assert.equal(scheduler.plan({ ...input, now: 12000 })!.load.length, 1);
   const online = new Set<string>();
   for (let x = 0; x < 32; x++) for (let z = 0; z < 32; z++) online.add(x + ',' + z);
-  assert.deepEqual(scheduler.plan({ ...input, now: 12100, onlineChunks: online })!.load, []);
+  const covered = scheduler.plan({ ...input, now: 12100, onlineChunks: online })!;
+  assert.equal(covered.wanted.has('0,0'), false);
+  assert.deepEqual(
+    covered.load.map((tile) => tile.key),
+    ['1,0'],
+    'the covered region must not consume a slot',
+  );
 });
 
-test('height slices do not request surface-only Top Map representations', () => {
-  const scheduler = new TopMapScheduler(1);
+test('a tall phone viewport admits both visible ends before the nearer offscreen margin', () => {
+  const scheduler = new TopMapScheduler(5);
+  const grid = new Map<string, RegionCoordinate>();
+  for (let rz = -3; rz <= 3; rz++)
+    for (let rx = -1; rx <= 1; rx++) {
+      const key = rx + ',' + rz;
+      grid.set(key, { key, rx, rz });
+    }
   const plan = scheduler.plan({
-    view: { ...topView, clip: { minY: 16, maxY: 64 } },
+    view: {
+      ...topView,
+      projection: { kind: 'orthographic', left: -240, right: 240, top: 1200, bottom: -1200, near: 0.1, zoom: 1 },
+    },
     now: 0,
-    regions,
-    pending: new Set(['0,0']),
+    regions: grid,
+    pending: new Set(),
     failed: new Map(),
     onlineChunks: new Set(),
+  })!;
+  assert.deepEqual([...plan.wanted.keys()], ['0,0', '0,-1', '0,1', '0,-2', '0,2']);
+});
+
+test('height slices immediately cancel surface tiles even between scheduled updates', () => {
+  const scheduler = new TopMapScheduler(1);
+  const input = {
+    view: topView,
+    now: 0,
+    regions,
+    pending: new Set<string>(),
+    failed: new Map<string, number>(),
+    onlineChunks: new Set<string>(),
+  };
+  assert.equal(scheduler.plan(input)!.load.length, 1);
+  const plan = scheduler.plan({
+    ...input,
+    view: { ...topView, clip: { minY: 16, maxY: 64 } },
+    now: 16,
+    pending: new Set(['0,0']),
   })!;
   assert.equal(plan.wanted.size, 0);
   assert.deepEqual(plan.load, []);
   assert.deepEqual(plan.cancel, ['0,0']);
+  assert.equal(scheduler.plan({ ...input, now: 32 })!.load.length, 1);
+});
+
+test('an orthographic tile can fill a hidden LOD column in the same frame', () => {
+  const scheduler = new TopMapScheduler(1);
+  const input = {
+    view: topView,
+    now: 0,
+    regions,
+    pending: new Set<string>(),
+    failed: new Map<string, number>(),
+    onlineChunks: new Set(['0,0']),
+  };
+  assert.equal(scheduler.plan(input)!.wanted.get('0,0')?.mask?.[0], 1);
+  scheduler.loaded('0,0', 1);
+  assert.equal(scheduler.plan({ ...input, now: 16, onlineChunks: new Set() })!.wanted.get('0,0')?.mask, undefined);
+});
+
+test('mobile flight keeps detailed fog-edge tiles, a coarse margin and a bounded return cache', () => {
+  const scheduler = new TopMapScheduler(96);
+  const grid = new Map<string, RegionCoordinate>();
+  for (let rz = -4; rz < 4; rz++)
+    for (let rx = -4; rx < 4; rx++) {
+      const key = rx + ',' + rz;
+      grid.set(key, { key, rx, rz });
+    }
+  const position = { x: 49, y: 104, z: 59 };
+  const input = {
+    view: { ...testView, position },
+    now: 0,
+    regions: grid,
+    pending: new Set<string>(),
+    failed: new Map<string, number>(),
+    onlineChunks: new Set<string>(),
+  };
+  assert.equal(scheduler.plan(input)!.wanted.size, 64, 'desktop keeps its long range');
+  for (const key of grid.keys()) scheduler.loaded(key, 1);
+  const phone = { ...input, perspectiveRadiusBlocks: 192 };
+  const plan = scheduler.plan({ ...phone, now: 16 })!;
+  assert.equal(plan.wanted.size, 16);
+  for (const key of ['-1,-1', '-1,0', '0,-1', '0,0']) assert.equal(plan.wanted.get(key)?.step, 2);
+  assert.equal(plan.wanted.get('1,0')?.step, 8);
+  assert.equal(plan.wanted.has('2,0'), false);
+  assert.equal(plan.evict.length, 42);
+  assert.ok(plan.evict.every((key) => !plan.wanted.has(key)));
+  const map = scheduler.plan({
+    ...phone,
+    now: 32,
+    view: { ...topView, position, projection: { ...topView.projection, zoom: 0.1 } },
+  })!;
+  assert.equal(map.wanted.size, 64, 'a zoomed-out map uses the full viewport immediately');
 });

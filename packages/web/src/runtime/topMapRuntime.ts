@@ -1,5 +1,6 @@
 import { TOP_MAP_MISSING_HEIGHT, TOP_MAP_TILE_BLOCKS, type PreparedTopMapTile } from '@violet-map/core/formats/top-map';
 import type { ViewState } from '../view/state';
+import { CHUNK_SIZE_BLOCKS } from '../view/worldGeometry';
 import { TOP_MAP_MANIFEST_RETRY_MS } from '../scheduling/topMapPolicy';
 import { fetchTopMapManifest, fetchTopMapTile } from '../api';
 import { debugLog } from '../logger';
@@ -97,7 +98,7 @@ export class TopMapRuntime {
     if (topMapEnabled) void this.loadManifest(world, dimension, this.manifestSeq);
   }
 
-  update(viewState: ViewState, now: number, onlineChunks: ReadonlySet<string>) {
+  update(viewState: ViewState, now: number, onlineChunks: ReadonlySet<string>, perspectiveRadiusBlocks?: number) {
     if (this.disposed) return;
     const topMapAllowed = this.topMapEnabled && (!this.manifestLoaded || this.regions.size > 0);
     if (!topMapAllowed || !this.world) {
@@ -112,6 +113,7 @@ export class TopMapRuntime {
     }
     const plan = this.scheduler.plan({
       view: viewState,
+      perspectiveRadiusBlocks,
       now,
       regions: this.regions,
       pending: new Set(this.tileRequests.keys()),
@@ -148,15 +150,22 @@ export class TopMapRuntime {
     this.display.dispose();
   }
 
-  surfaceYAtChunk(cx: number, cz: number): number | null {
+  surfaceYAtChunk(cx: number, cz: number, requireDetailed = false): number | null {
     if (!this.manifestLoaded) return null;
-    const blocksPerChunk = 16;
-    const worldX = cx * blocksPerChunk + blocksPerChunk / 2;
-    const worldZ = cz * blocksPerChunk + blocksPerChunk / 2;
+    const worldX = (cx + 0.5) * CHUNK_SIZE_BLOCKS;
+    const worldZ = (cz + 0.5) * CHUNK_SIZE_BLOCKS;
     const rx = Math.floor(worldX / TOP_MAP_TILE_BLOCKS);
     const rz = Math.floor(worldZ / TOP_MAP_TILE_BLOCKS);
-    const tile = this.tiles.get(`${rx},${rz}`);
+    const key = `${rx},${rz}`;
+    const tile = this.tiles.get(key);
     if (!tile) return null;
+    // Height hints may use retained tiles. Only a current per-block
+    // surface can replace coarse colors in an orthographic view.
+    if (
+      requireDetailed &&
+      (tile.payload.approach !== 'top' || tile.payload.colorStride !== 1 || !this.scheduler.demandFor(key))
+    )
+      return null;
 
     const localX = worldX - tile.payload.origin.x;
     const localZ = worldZ - tile.payload.origin.z;

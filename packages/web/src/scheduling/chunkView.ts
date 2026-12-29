@@ -135,6 +135,7 @@ export class ChunkViewPlanner {
     const reranking = tracker.query(cfg.maxCandidates, nowSeconds, { importance: 'top', gap: 'top' });
     const criticalRankedCells = this.snapshotCriticalCells(tracker, criticalCells, nowSeconds);
     const nearPresenceRankedCells = this.snapshotCriticalCells(tracker, nearPresenceCells, nowSeconds);
+    const keepKeys = this.activeDiskKeys(pose, cfg, input.keyFor);
     // Completed full meshes have negative gaps and normally disappear from the
     // gap ranking, which used to leave them at full detail indefinitely. Add
     // explicit downgrade candidates so they can transition to LOD as attention
@@ -145,6 +146,7 @@ export class ChunkViewPlanner {
       input.demands,
       nowSeconds,
       criticalKeys,
+      keepKeys,
       disableLod,
     );
     const rankedCells = this.mergeRankedCells(
@@ -172,7 +174,6 @@ export class ChunkViewPlanner {
       if (input.cellInfoFor?.(cell.i, cell.j)?.hasChunkSource === false) continue;
       admitted.add(key);
     }
-    const keepKeys = this.activeDiskKeys(pose, cfg, input.keyFor);
     const protectedKeys = new Set<string>(admitted);
     const demands: ChunkCandidate[] = [];
     const candidates: ChunkCandidate[] = [];
@@ -325,13 +326,16 @@ export class ChunkViewPlanner {
     demands: ReadonlyMap<string, Readonly<import('./contracts').ChunkDemand>>,
     nowSeconds: number,
     forcedFull: ReadonlySet<string>,
+    activeDisk: ReadonlySet<string>,
     disableLod: boolean,
   ): RankedCell[] {
     if (disableLod) return [];
 
     const out: RankedCell[] = [];
     for (const entry of entries) {
-      if (!demands.has(entry.key)) continue;
+      // After a jump, downgrading distant meshes would renew their demand
+      // and spend the new view's capacity on terrain due for eviction.
+      if (!activeDisk.has(entry.key) || !demands.has(entry.key)) continue;
       if (forcedFull.has(entry.key) || entry.displayed !== 'full' || entry.dirty || entry.pendingFull) continue;
       const snapshot = tracker.getCellSnapshot(entry.cx, entry.cz, nowSeconds);
       const gap = snapshot.importance - snapshot.satisfaction;

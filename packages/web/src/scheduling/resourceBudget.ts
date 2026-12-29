@@ -62,5 +62,6 @@ export function resolveViewerResourceBudget(capabilities: ViewerCapabilities): V
 
 export function workerResidentColumnLimit(budget: ViewerResourceBudget, workers: number): number {
   if (!Number.isSafeInteger(workers) || workers < 1) throw new RangeError('resident budgeting requires live workers');
-  return Math.max(192, Math.min(1400, Math.floor(budget.workerCopies / workers)));
+  // Each resident column is decoded by every Worker, including user overrides.
+  return Math.max(1, Math.min(1400, Math.floor(budget.workerCopies / workers)));
 }

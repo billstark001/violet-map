@@ -62,14 +62,16 @@ test('unchanged precision does not recompute satisfaction or add another oversho
     neighborSatisfactionPenaltyByCount: [0, 0, 0, 0, 0, 0, 0, 0, 0],
   });
   tracker.updateCamera(0, origin);
-  tracker.setPrecision(0, 0, 0.5);
-  const before = tracker.getCellSnapshot(0, 0);
-  evaluations = 0;
-  for (let i = 0; i < 100; i++) tracker.setPrecision(0, 0, 0.5);
-  assert.equal(evaluations, 0);
-  const after = tracker.getCellSnapshot(0, 0);
-  assert.equal(after.bump, before.bump);
-  assert.equal(after.satisfaction, before.satisfaction);
+  for (const precision of [0.5, 0.14, 0.2, 0.34, 0.58]) {
+    tracker.setPrecision(0, 0, precision);
+    const before = tracker.getCellSnapshot(0, 0);
+    evaluations = 0;
+    for (let i = 0; i < 100; i++) tracker.setPrecision(0, 0, precision);
+    assert.equal(evaluations, 0, `recomputed precision ${precision}`);
+    const after = tracker.getCellSnapshot(0, 0);
+    assert.equal(after.bump, before.bump);
+    assert.equal(after.satisfaction, before.satisfaction);
+  }
 });
 
 test('future ranking and cell observations cannot alter subsequent camera integration', () => {

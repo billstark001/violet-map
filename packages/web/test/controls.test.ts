@@ -189,6 +189,22 @@ test('held touch directions and physical keys release independently, including b
   }
 });
 
+test('switching away during inertial flight stops motion before the viewer resumes', (t) => {
+  const { fly, camera, document, window, dispose } = lockedFlight(true);
+  t.after(dispose);
+  fly.setInertiaEnabled(true);
+  for (const leave of [() => window.emit('blur'), () => document.emit('visibilitychange')]) {
+    fly.setTouchKey('KeyW', true);
+    fly.update(0.1);
+    assert.ok(fly.velocity.lengthSq() > 0);
+    const position = camera.position.clone();
+    leave();
+    assert.equal(fly.isInteracting(), false);
+    fly.update(0.1);
+    assert.deepEqual(camera.position, position);
+  }
+});
+
 test('both top views anchor the moving pinch midpoint and resume drag without a jump', (t) => {
   const { fly, canvas, window, dispose } = lockedFlight(true);
   t.after(dispose);
@@ -249,6 +265,32 @@ test('pinch anchoring survives zoom limits, coincident fingers and loss of visib
   document.emit('visibilitychange');
   assert.equal(top.isInteracting(), false);
   assert.equal(canvas.hasPointerCapture(1) || canvas.hasPointerCapture(2), false);
+});
+
+test('a two-finger pan at a zoom limit preserves scale and a replacement finger starts a fresh pinch', (t) => {
+  const { fly, canvas, dispose } = lockedFlight(true);
+  t.after(dispose);
+  fly.setEnabled(false);
+  for (const camera of [new OrthographicCamera(-200, 200, 100, -100), new PerspectiveCamera(90, 2)]) {
+    camera.zoom = camera instanceof OrthographicCamera ? 32 : 1;
+    camera.position.y = 32;
+    const top = new TopDownControls(canvas as unknown as HTMLElement, camera);
+    const start = top.getView();
+    // The browser delivers the left finger first, briefly widening the pair.
+    touch(canvas, 'pointerdown', 1, 100, 50);
+    touch(canvas, 'pointerdown', 2, 180, 50);
+    touch(canvas, 'pointermove', 1, 80, 50);
+    touch(canvas, 'pointermove', 2, 160, 50);
+    assert.equal(top.getView().zoom, start.zoom);
+    assert.ok(Math.abs(camera.position.x - 20 * (camera instanceof OrthographicCamera ? 2 / 32 : 32 / 50)) < 1e-10);
+    // A third finger takes over after the current pair has hit the zoom limit.
+    touch(canvas, 'pointermove', 1, 40, 50);
+    touch(canvas, 'pointerdown', 3, 100, 50);
+    touch(canvas, 'pointerup', 1);
+    touch(canvas, 'pointermove', 3, 130, 50);
+    assert.equal(top.getView().zoom, start.zoom / 2);
+    top.dispose();
+  }
 });
 
 test('flight at either pitch limit resists spin and reverses without drift or stored overshoot', (t) => {

@@ -269,7 +269,7 @@ export class FlyControls {
     this.keys.clear();
     this.touchKeys.clear();
     this.touch.reset();
-    if (!this.inertiaEnabled) this.velocity.set(0, 0, 0);
+    this.velocity.set(0, 0, 0);
   };
   private onTouchMove = (dx: number, dy: number, pinch?: Pinch) => {
     // Screen-relative travel uses CSS coordinates, independently of render
@@ -438,6 +438,7 @@ export class TopDownControls {
   private fastMultiplier = 4;
   private dragging = false;
   private capturedPointerId: number | null = null;
+  private pinchTarget?: number;
   private readonly move = new Vector3();
   private readonly onKey = (e: KeyboardEvent) => {
     if (!this.enabled) return;
@@ -446,25 +447,32 @@ export class TopDownControls {
   private readonly onWheel = (e: WheelEvent) => {
     if (!this.enabled) return;
     e.preventDefault();
+    this.pinchTarget = undefined;
     this.zoom(Math.exp(-e.deltaY * 0.0015));
   };
-  private zoom(factor: number) {
+  private zoom(factor: number, previous?: number) {
     if (this.camera instanceof OrthographicCamera) {
-      this.camera.zoom = Math.max(0.05, Math.min(32, this.camera.zoom * factor));
-    } else {
-      this.camera.position.y = Math.max(32, Math.min(4096, this.camera.position.y / factor));
+      const zoom = (previous ?? this.camera.zoom) * factor;
+      this.camera.zoom = Math.max(0.05, Math.min(32, zoom));
+      return zoom;
     }
+    const height = (previous ?? this.camera.position.y) / factor;
+    this.camera.position.y = Math.max(32, Math.min(4096, height));
+    return height;
   }
   private onTouchMove = (dx: number, dy: number, pinch?: Pinch) => {
     const before = this.worldPerPixel();
     const { position } = this.camera;
     position.x -= dx * before;
     position.z -= dy * before;
-    if (!pinch || pinch.factor === 1) return;
+    if (!pinch) return;
+    // A pan arrives one finger at a time. Preserve the unclamped span change
+    // until the second finger catches up, or a pan at the limit becomes a zoom.
+    this.pinchTarget = this.zoom(pinch.factor, pinch.first ? undefined : this.pinchTarget);
     // Match the map point under the moving midpoint, using the actual
     // clamped zoom change rather than the requested scale.
-    this.zoom(pinch.factor);
     const change = before - this.worldPerPixel();
+    if (!change) return;
     const rect = this.dom.getBoundingClientRect();
     position.x += (pinch.x - rect.left - rect.width / 2) * change;
     position.z += (pinch.y - rect.top - rect.height / 2) * change;
@@ -547,6 +555,7 @@ export class TopDownControls {
   }
 
   setPosition(x: number, y: number, z: number) {
+    this.pinchTarget = undefined;
     this.camera.position.set(x, y, z);
     this.lockTopDown();
   }

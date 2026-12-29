@@ -146,7 +146,6 @@ interface ViewerControls {
 
 interface FrameState {
   previousTime: number;
-  activeViewMode: ViewMode;
   lastStatsReport: number;
   lastPersist: number;
   lastUrlPersist: number;
@@ -425,18 +424,16 @@ function disposeEngine(engine: Engine) {
   engine.display.canvas.remove();
 }
 
-function createFrameState(initialViewMode: ViewMode): FrameState {
+function createFrameState(): FrameState {
   return {
     previousTime: performance.now(),
-    activeViewMode: initialViewMode,
     lastStatsReport: 0,
     lastPersist: 0,
     lastUrlPersist: 0,
   };
 }
 
-function syncViewMode(engine: Engine, currentMode: ViewMode, nextMode: ViewMode): ViewMode {
-  if (currentMode === nextMode) return currentMode;
+function syncViewMode(engine: Engine, nextMode: ViewMode) {
   const source = engine.activeCamera;
   if (isTopViewMode(nextMode)) {
     const targetControls =
@@ -448,7 +445,6 @@ function syncViewMode(engine: Engine, currentMode: ViewMode, nextMode: ViewMode)
     engine.activeCamera = engine.perspectiveCamera;
   }
   setControlsEnabled(engine, nextMode);
-  return nextMode;
 }
 
 function updateActiveControls(engine: Engine, viewMode: ViewMode, dt: number) {
@@ -457,13 +453,13 @@ function updateActiveControls(engine: Engine, viewMode: ViewMode, dt: number) {
   else engine.flyControls.update(dt);
 }
 
-function updateChunksAndTopMap(
+function updateTerrain(
   engine: Engine,
   chunks: ChunkRuntime | null,
   props: ViewerOptions,
   capabilities: WorldCapabilities | null,
   now: number,
-): ViewerDimensionDef {
+) {
   const topView = isTopViewMode(props.viewMode);
   const dimDef = dimensionDefinition(engine.dimensions, props.dimension);
   const offlineTopMap = topMapAvailable(capabilities, props.dimension);
@@ -471,8 +467,13 @@ function updateChunksAndTopMap(
   engine.topMap.configure(props.world, props.dimension, offlineTopMap);
   const view = captureView(engine.activeCamera, topView, props.topClipRange);
   chunks?.update(view, now);
-  engine.topMap.update(view, now, chunks ? chunks.displayedChunkKeys() : new Set());
-
+  applyLightingAndFog(engine, chunks, props, dimDef, topView);
+  engine.topMap.update(
+    view,
+    now,
+    chunks ? chunks.displayedChunkKeys() : new Set(),
+    mobileViewer && !topView ? engine.display.frame.fogFar : undefined,
+  );
   return dimDef;
 }
 
@@ -536,12 +537,10 @@ function renderFrame({ engine, chunks, latestStats, props, capabilities, state }
   const dt = engine.pacing.motionSeconds(now, state.previousTime);
   state.previousTime = now;
   engine.display.frame.ticks = Math.floor(now / 50);
-  state.activeViewMode = syncViewMode(engine, state.activeViewMode, props.viewMode);
   updateActiveControls(engine, props.viewMode, dt);
 
   const topView = isTopViewMode(props.viewMode);
-  const dimDef = updateChunksAndTopMap(engine, chunks, props, capabilities, now);
-  applyLightingAndFog(engine, chunks, props, dimDef, topView);
+  const dimDef = updateTerrain(engine, chunks, props, capabilities, now);
 
   const camera = engine.activeCamera;
   engine.overlays.configure(
@@ -577,7 +576,7 @@ function createChunkRuntime(
 ): ChunkRuntime {
   const dimDef = dimensionDefinition(engine.dimensions, props.dimension);
   return new ChunkRuntime(
-    new ChunkScene(engine.buffers),
+    new ChunkScene(engine.buffers, (cx, cz) => topMap()?.surfaceYAtChunk(cx, cz, true) != null),
     engine.initPayload,
     {
       renderRoot: engine.renderRoot,
@@ -775,7 +774,7 @@ export class ViewerController {
       const resize = createResizeHandler(engine, this.container, () => this.props.renderScale);
       this.resizeObserver = new ResizeObserver(resize);
       this.resizeObserver.observe(this.container);
-      const state = createFrameState(props.viewMode);
+      const state = createFrameState();
       resize();
       this.syncEngine(null, !!previous);
       const recover = () => {
@@ -887,6 +886,8 @@ export class ViewerController {
     const previous = this.props;
     this.props = props;
     if (this.engine) {
+      // The new controls can receive input before the next capped frame.
+      if (previous.viewMode !== props.viewMode) syncViewMode(this.engine, props.viewMode);
       if (previous.idleThrottle !== props.idleThrottle || previous.frameRate !== props.frameRate)
         this.engine.pacing.reset(performance.now());
       else this.engine.pacing.wake(performance.now());

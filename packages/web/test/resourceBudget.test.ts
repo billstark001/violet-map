@@ -85,6 +85,33 @@ test('residency pressure releases satisfied inputs while protecting in-flight de
   assert.equal(pinned.displayed, 'full');
 });
 
+test('a Worker override shares the mobile copy budget across the entire pool', () => {
+  const phone = resolveViewerResourceBudget({
+    mobile: true,
+    deviceMemoryGiB: 4,
+    hardwareConcurrency: 8,
+    requestedMeshWorkers: 4,
+  });
+  assert.equal(phone.meshWorkers, 4);
+  const limit = phone.workerCopies / phone.meshWorkers;
+  assert.equal(workerResidentColumnLimit(phone, phone.meshWorkers), limit);
+  const entries = Array.from({ length: limit + 1 }, (_, i) => ({
+    ...resident(String(i)),
+    workerCopies: phone.meshWorkers,
+  }));
+  const plan = selectResidencyReleases({
+    entries,
+    keepKeys: new Set(entries.map((entry) => entry.key)),
+    workers: phone.meshWorkers,
+    now: 100,
+    budget: phone,
+    demandFor: () => undefined,
+    isSatisfied: () => true,
+  });
+  assert.equal(plan.workerKeys.length, 1);
+  assert.deepEqual(plan.meshKeys, []);
+});
+
 test('presentation quality and repair validity are explicit independent measurements', () => {
   const stale = { ...resident('stale'), dirty: true };
   assert.equal(displayedGeometryPrecision(stale), 1);
