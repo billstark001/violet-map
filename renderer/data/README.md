@@ -4,12 +4,12 @@
 
 资源发布器直接读取 TSV。Rust [构建脚本](../core/build.rs)把名称之外各列完全相同的方块分组，并将光照规则编译为有序的条件表。生成文件位于 Cargo 构建目录。修改 TSV 后，运行 `cargo test -p violet-core compiled_registry_matches_every_source_record` 核对每个方块的标志、默认状态、规则顺序和光照值。
 
-从仓库根目录使用 JDK 25 和独立临时目录重新生成，使用校验过的官方客户端和运行库。
+从仓库根目录使用 Node.js、curl、JDK 25 和独立临时目录重新生成，使用校验过的官方客户端和运行库。
 
 ```sh
 root="$PWD"
 out="$(mktemp -d)"
-python3 renderer/tools/client-libs.py 26.4.1 "$out"
+node renderer/tools/client-libs.mjs 26.4.1 "$out"
 (cd "$out" && java -cp '26.4.1.jar:libs26.4.1/*' "$root/renderer/tools/BlockRegistry.java" "$root/renderer/data/blocks.tsv")
 ```
 
@@ -40,7 +40,7 @@ pnpm exec oxfmt renderer/data/{environment,biomes,dimensions}.json
 ```sh
 root="$PWD"
 out="$(mktemp -d)"
-python3 renderer/tools/client-libs.py 26.1.2 "$out"
+node renderer/tools/client-libs.mjs 26.1.2 "$out"
 (cd "$out" && java -cp '26.1.2.jar:libs26.1.2/*' "$root/renderer/tools/StaticModels.java" "$root/renderer/data/assets/minecraft")
 pnpm exec oxfmt renderer/data/assets/minecraft
 ```
@@ -52,7 +52,7 @@ pnpm exec oxfmt renderer/data/assets/minecraft
 ## 检查未覆盖的模型
 
 ```sh
-python3 renderer/tools/check-models.py /path/to/26.1.2.jar /path/to/26.4.1.jar
+cargo run --release --locked --manifest-path renderer/Cargo.toml -p violet-core --bin violet-check-models -- /path/to/26.1.2.jar /path/to/26.4.1.jar
 ```
 
-检查脚本遍历每个方块的 variants、multipart 和模型继承链，检查是否有普通几何、流体或静态部件，并检查实际需要的部件模板与客户端贴图。空气、屏障、光源方块、结构空位及依赖方块实体记录的移动活塞归入预期的例外。按方块统计的覆盖率不能证明每种状态、姿势和 UV 都正确。
+检查工具遍历每个方块的 variants、multipart 和模型继承链，检查是否有普通几何、流体或静态部件，并检查实际需要的部件模板与客户端贴图。空气、屏障、光源方块、结构空位及依赖方块实体记录的移动活塞归入预期的例外。按方块统计的覆盖率不能证明每种状态、姿势和 UV 都正确。
