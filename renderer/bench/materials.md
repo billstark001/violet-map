@@ -1,6 +1,6 @@
-# 灯港街区的增量材质和空闲预览
+# 街区的增量材质和空闲预览
 
-比较 `7e40073` 的设计器与增量注册、Intel 短时保活同时开启的版本。Windows，i7-11800H，Vulkan，Intel UHD 101.7088 和 RTX 3060 Laptop 610.60。两张卡顺序测试。用 26.3 客户端 JAR 和现有只读快照 `results/wupa/original`，不读写正在游玩的存档。选区 416 × 160 × 416，6,760 个 16³ 分区，Starlark 生成 29,790 处改动。分辨率 960 × 720，主机位与[迁移基线](design.md)相同。进程之间保留文件和驱动缓存。
+比较 `7e40073` 的设计器与增量注册、Intel 短时保活同时开启的版本。Windows，i7-11800H，Vulkan，Intel UHD 101.7088 和 RTX 3060 Laptop 610.60。两张卡顺序测试。用 26.3 客户端 JAR 和现有只读快照 `results/district/original`，不读写正在游玩的存档。选区 416 × 160 × 416，6,760 个 16³ 分区，Starlark 生成 29,790 处改动。分辨率 960 × 720，主机位与[迁移基线](design.md)相同。进程之间保留文件和驱动缓存。
 
 ## 新材质第一次出现
 
@@ -24,7 +24,7 @@
 
 只在 Windows Intel 集成显卡上，每次原生 GPU 回读成功后唤醒一条与设备共享生命周期的线程。每隔约 12 ms 提交一次独立 4 字节缓冲区清零，绘制期间暂停，最后一帧后 2.5 秒停止。独显和浏览器不启动这条线程。进程环境变量 `VIOLET_GPU_WARM_MS` 可以调整窗口，设为 `0` 可关闭。超过窗口后首帧仍可能遇到长停顿。
 
-**同一可执行文件开关对照**使用灯港建成快照和预先算好的 181 格换顶差异。每轮预热 2 帧后测 18 帧，固定间隔 310 ms，从原生应用差异计到回读结束，计时帧不编码 PNG。
+**同一可执行文件开关对照**使用街区建成快照和预先算好的 181 格换顶差异。每轮预热 2 帧后测 18 帧，固定间隔 310 ms，从原生应用差异计到回读结束，计时帧不编码 PNG。
 
 | 核显设置 |    P50 | 最慢帧 | 超过 100 ms | 20 帧进程 CPU 时间 |
 | -------- | -----: | -----: | ----------: | -----------------: |
@@ -56,7 +56,7 @@
 
 ## 复现
 
-在 `renderer/` 下用 PowerShell。准备 [Wupa 快照](../designer/README.md) 与匹配的 `$clientJar`，输出目录必须尚不存在。下面从本地提交提取基线，不切换当前分支。两次构建使用相同 release 选项。
+在 `renderer/` 下用 PowerShell 和 Node.js。脚本只使用 Node.js 内置模块。准备 [街区快照](../designer/README.md) 与匹配的 `$clientJar`，输出目录必须尚不存在。下面从本地提交提取基线，不切换当前分支。两次构建使用相同 release 选项。
 
 ```powershell
 New-Item -ItemType Directory results/baseline -ErrorAction Stop
@@ -66,10 +66,16 @@ cargo build --manifest-path results/baseline/Cargo.toml --release --locked -p vi
 cargo build --release --locked -p violet-designer -p violet-renderer
 $old = 'results/baseline/target/release/violet-designer.exe'
 $new = 'target/release/violet-designer.exe'
+# 历史设计器只支持当时内置的 Starlark 函数。两端使用同一份历史脚本和模块。
+$script = Get-ChildItem results/baseline/designer/examples -File -Filter '*.star' |
+    Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch 'hall_roof' -Quiet }
+if ($script.Count -ne 1) { throw '请指定一份带有屋面参数的街区脚本' }
 foreach ($gpu in 'intel','nvidia') {
-    python -B designer/compare.py --before $old --after $new --gpu $gpu --jar $clientJar --out "results/materials-$gpu"
-    python -B designer/compare.py --before $old --after $new --gpu $gpu --jar $clientJar --pairs 6 --runs 12 --idle-runs 4 --out "results/pairs-$gpu"
+    node designer/compare.mjs --before $old --after $new --script $script.FullName --gpu $gpu --jar $clientJar --out "results/materials-$gpu"
+    node designer/compare.mjs --before $old --after $new --script $script.FullName --gpu $gpu --jar $clientJar --pairs 6 --runs 12 --idle-runs 4 --out "results/pairs-$gpu"
 }
 ```
 
-[脚本](../designer/compare.py) 输出 `samples.json`、逐帧 JSONL 和按哈希命名的 PNG。可传 `--quick` 做小样本检查。只比较短时保活时可用同一个新程序分别在关闭与默认窗口下运行 `--after`。设计器包含脚本执行，不能直接与上面的原生预计算差异对照混合统计。
+上述命令跨渲染版本逐字节比较。Windows Intel 集显的[透明混合修正](design.md#半透明表面的重复性)会改变部分像素，跨越这次修正的旧版对照会按设计报告差异。复测当前版本的稳定性时，可给 `--before` 和 `--after` 传入相同的当前程序，省略 `--script` 使用当前街区脚本。
+
+[脚本](../designer/compare.mjs) 输出 `samples.json`、逐帧 JSONL 和按哈希命名的 PNG。可传 `--quick` 做小样本检查。按默认目录布局，`--site results/district` 从 `original` 子目录加载快照。两次构建若不能同时运行，先单独运行 `--before`，再用 `--after` 配合 `--reference` 读取上次的输出目录。两次均使用同一张显卡，并各自指定新的 `--out` 目录。只比较短时保活时可用同一个新程序分别在关闭与默认窗口下运行 `--after`。设计器包含脚本执行，不能直接与上面的原生预计算差异对照混合统计。
