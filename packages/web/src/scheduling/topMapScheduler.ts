@@ -3,7 +3,9 @@ import { TOP_MAP_TILE_BLOCKS } from '@violet-map/core/formats/top-map';
 import type { ViewState } from '../view/state';
 import { buildTileCoverage, type TileCoverage, type RegionCoordinate } from '../view/topMapCoverage';
 import { planTopMapTiles, topMapViewMetrics } from './topMapPlanner';
+import { resourceLoadRetryDelayMs } from './resourcePolicy';
 import {
+  TOP_MAP_MAX_BUSY_RETRY_MS,
   TOP_MAP_MAX_RADIUS_BLOCKS,
   TOP_MAP_MAX_WANTED_TILES,
   TOP_MAP_MAX_PENDING_TILES,
@@ -30,6 +32,8 @@ export class TopMapScheduler {
   private coverageSource: ReadonlySet<string> | null = null;
   private coverage = new Map<string, TileCoverage>();
   private lastUpdate = -Infinity;
+  private busyRetryAt = 0;
+  private busyAttempts = 0;
   private surfaceAllowed = false;
   private perspectiveRadius?: number;
 
@@ -54,6 +58,14 @@ export class TopMapScheduler {
 
   loaded(key: string, now: number) {
     this.resident.set(key, now);
+    this.busyAttempts = 0;
+  }
+
+  // All tiles share one download budget. Count a burst of rejections only
+  // once and probe with the most important current tile after the cooldown.
+  downloadBusy(now: number) {
+    if (now < this.busyRetryAt) return;
+    this.busyRetryAt = now + Math.min(TOP_MAP_MAX_BUSY_RETRY_MS, resourceLoadRetryDelayMs(this.busyAttempts++));
   }
 
   removed(key: string) {
@@ -66,6 +78,7 @@ export class TopMapScheduler {
     this.coverage.clear();
     this.coverageSource = null;
     this.lastUpdate = -Infinity;
+    this.busyRetryAt = this.busyAttempts = 0;
   }
 
   plan(input: {
@@ -123,7 +136,8 @@ export class TopMapScheduler {
       if (this.resident.has(candidate.key)) this.resident.set(candidate.key, input.now);
     }
     const cancel = [...input.pending].filter((key) => !this.wanted.has(key));
-    let capacity = TOP_MAP_MAX_PENDING_TILES - input.pending.size + cancel.length;
+    const limit = input.now < this.busyRetryAt ? 0 : this.busyAttempts ? 1 : TOP_MAP_MAX_PENDING_TILES;
+    let capacity = limit - input.pending.size + cancel.length;
     const load: TopMapDemand[] = [];
     for (const demand of this.wanted.values()) {
       if (capacity <= 0) break;

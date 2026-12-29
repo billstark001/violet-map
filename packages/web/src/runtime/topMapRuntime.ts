@@ -5,6 +5,7 @@ import { TOP_MAP_MANIFEST_RETRY_MS } from '../scheduling/topMapPolicy';
 import { fetchTopMapManifest, fetchTopMapTile } from '../api';
 import { debugLog } from '../logger';
 import { resourceClient } from '../resources/client';
+import { DownloadBudgetBusyError } from '../resources/download';
 import type { TopMapDisplay } from './topMapDisplay';
 import type { TopMapSourceRegion } from '../resources/topMapManifest';
 import { TopMapScheduler } from '../scheduling/topMapScheduler';
@@ -276,6 +277,11 @@ export class TopMapRuntime {
     } catch (error) {
       if (isAbortError(error) || abort.signal.aborted || this.tileRequests.get(key) !== abort) return;
       if (this.disposed || world !== this.world || dimension !== this.dimension) return;
+      if (error instanceof DownloadBudgetBusyError) {
+        this.scheduler.downloadBusy(performance.now());
+        debugLog('top-map', 'tile-deferred', { key, rx, rz });
+        return;
+      }
       this.failedTiles.set(key, performance.now());
       debugLog('top-map', 'tile-error', { key, rx, rz, error: error instanceof Error ? error.message : String(error) });
     } finally {

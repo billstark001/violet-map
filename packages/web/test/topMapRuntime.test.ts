@@ -8,6 +8,60 @@ import { RecordingDisplay, topTile } from './helpers/terrainDisplay.js';
 import { TopMapScene } from '../src/render/topMapScene.js';
 import { TopMapRuntime } from '../src/runtime/topMapRuntime.js';
 import { TOP_MAP_MISSING_HEIGHT } from '@violet-map/core/formats/top-map';
+import { ResourceError } from '@violet-map/core/resources';
+import { resourceClient } from '../src/resources/client.js';
+import { DownloadBudgetBusyError, ResourceDownloader } from '../src/resources/download.js';
+import { testView } from './helpers/scheduling.js';
+
+test('only temporary local download pressure gets a short tile retry', async (t) => {
+  const manager = new TopMapRuntime(new TopMapScene(new RecordingDisplay()), 96);
+  t.after(() => manager.dispose());
+  const state = manager as any;
+  state.world = 'tile-retry';
+  state.dimension = 'minecraft:overworld';
+  state.topMapEnabled = state.manifestLoaded = true;
+  state.regions.set('0,0', { key: '0,0', rx: 0, rz: 0, artifact: {} });
+  let calls = 0;
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(resourceClient, 'resolve', async () => {
+    calls++;
+    if (calls === 1) throw new DownloadBudgetBusyError();
+    // Even when the server uses identical text and code it keeps its normal retry deadline.
+    throw new ResourceError('RESOURCE_BUSY', 'resource download budget exhausted', true);
+  });
+  const update = async (time: number) => {
+    now = time;
+    manager.update(testView, now, new Set());
+    await setImmediate();
+    assert.equal(manager.loading, false);
+    return calls;
+  };
+  assert.equal(await update(0), 1);
+  assert.equal(await update(150), 1);
+  assert.equal(await update(250), 2);
+  assert.equal(await update(12150), 2);
+  assert.equal(await update(12250), 3);
+});
+
+test('a download too large to fit cannot masquerade as temporary contention', async (t) => {
+  const downloader = new ResourceDownloader(0, 1, 1);
+  const tile = (hex: string, bytes: number) => ({
+    schemaVersion: 1 as const,
+    kind: 'top-map-tile' as const,
+    url: 'https://tiles.example/tile',
+    artifact: { digest: hex.repeat(64), bytes, mediaType: 'application/msgpack', format: 'topmap-msgpack-v6' },
+  });
+  await assert.rejects(
+    downloader.download(tile('a', 2)),
+    (error) =>
+      error instanceof ResourceError && error.code === 'RESOURCE_BUSY' && !(error instanceof DownloadBudgetBusyError),
+  );
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 500 }));
+  const inFlight = downloader.download(tile('b', 1));
+  await assert.rejects(downloader.download(tile('c', 1)), DownloadBudgetBusyError);
+  await assert.rejects(inFlight, { code: 'RESOURCE_BACKEND_UNAVAILABLE' });
+});
 
 test('only wanted, verified per-block Top Map samples can cover orthographic LOD', (t) => {
   const manager = new TopMapRuntime(new TopMapScene(new RecordingDisplay()), 96);

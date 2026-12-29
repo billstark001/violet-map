@@ -84,6 +84,38 @@ test('full online coverage avoids downloads and failure deadlines do not change 
   );
 });
 
+test('local download contention backs off once per burst and probes the current viewport', () => {
+  const scheduler = new TopMapScheduler(3);
+  const input = {
+    view: testView,
+    regions,
+    pending: new Set<string>(),
+    failed: new Map<string, number>(),
+    onlineChunks: new Set<string>(),
+  };
+  const load = (now: number) => scheduler.plan({ ...input, now })!.load.map((tile) => tile.key);
+  assert.equal(load(0).length, 3);
+  scheduler.downloadBusy(10);
+  scheduler.downloadBusy(12);
+  scheduler.downloadBusy(14);
+  assert.deepEqual(load(150), []);
+  input.view = { ...testView, position: { x: 5376, y: 100, z: 256 } };
+  assert.deepEqual(load(260), ['10,0']);
+  scheduler.downloadBusy(300);
+  assert.deepEqual(load(650), []);
+  assert.deepEqual(load(800), ['10,0']);
+  scheduler.downloadBusy(810);
+  assert.deepEqual(load(1660), []);
+  assert.deepEqual(load(1810), ['10,0']);
+  scheduler.downloadBusy(1820);
+  assert.deepEqual(load(2820), ['10,0'], 'admission delay is capped');
+  scheduler.loaded('10,0', 2825);
+  assert.equal(load(2920).length, 2, 'success restores normal concurrency');
+  scheduler.downloadBusy(2930);
+  scheduler.clear();
+  assert.equal(load(2940).length, 3, 'a replacement map starts with a clean budget');
+});
+
 test('a tall phone viewport admits both visible ends before the nearer offscreen margin', () => {
   const scheduler = new TopMapScheduler(5);
   const grid = new Map<string, RegionCoordinate>();

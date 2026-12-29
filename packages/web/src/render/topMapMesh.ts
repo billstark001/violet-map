@@ -7,6 +7,8 @@ export const TOP_MAP_POSITION_OFFSET = [0, -2048, 0] as const;
 
 export interface BuildTopMapMeshOptions {
   step: number;
+  /** Step-aligned square in tile-local blocks. UVs and positions stay tile-local. */
+  patch?: { x: number; z: number; size: number };
   onlineChunks?: ReadonlySet<string>;
   /** 32x32 local chunk occupancy bitmap (128 bytes), used to avoid allocating
    * thousands of coordinate strings while rebuilding an offline tile. */
@@ -23,7 +25,7 @@ interface TopMapMeshBuilder {
 }
 
 interface CellBuildResult {
-  cellCount: number;
+  stride: number;
   cellHeights: Int16Array;
   cellStatus: Uint8Array;
   cellLights: Float32Array;
@@ -66,13 +68,14 @@ function normalized<T extends Uint8Array | Uint16Array>(values: Float32Array, ou
   return out;
 }
 
-function createBuilder(): TopMapMeshBuilder {
+function createBuilder(cells: number): TopMapMeshBuilder {
+  const capacity = Math.min(cells, 1024);
   return {
-    positions: new Float32Writer(4096 * 3),
-    uvs: new Float32Writer(4096 * 2),
-    colors: new Float32Writer(4096 * 3),
-    lights: new Float32Writer(4096 * 2),
-    indices: new Uint32Writer(4096 * 6),
+    positions: new Float32Writer(capacity * 4 * 3),
+    uvs: new Float32Writer(capacity * 4 * 2),
+    colors: new Float32Writer(capacity * 4 * 3),
+    lights: new Float32Writer(capacity * 4 * 2),
+    indices: new Uint32Writer(capacity * 6),
     verts: 0,
   };
 }
@@ -179,22 +182,6 @@ function sampleLight(data: PreparedTopMapTile, x: number, z: number): [number, n
   return [data.lights[offset] / 15, data.lights[offset + 1] / 15];
 }
 
-function cellIndex(cellCount: number, x: number, z: number): number {
-  return z * cellCount + x;
-}
-
-function cellHeight(
-  cellHeights: Int16Array,
-  cellStatus: Uint8Array,
-  cellCount: number,
-  x: number,
-  z: number,
-): number | null {
-  if (x < 0 || z < 0 || x >= cellCount || z >= cellCount) return null;
-  const i = cellIndex(cellCount, x, z);
-  return cellStatus[i] !== CELL_STATUS_ABSENT ? cellHeights[i] : null;
-}
-
 function chunkKeyForLocal(data: PreparedTopMapTile, x: number, z: number): string {
   const wx = data.payload.origin.x + x;
   const wz = data.payload.origin.z + z;
@@ -204,16 +191,21 @@ function chunkKeyForLocal(data: PreparedTopMapTile, x: number, z: number): strin
 function buildCells(
   data: PreparedTopMapTile,
   step: number,
+  startX: number,
+  startZ: number,
+  width: number,
   onlineChunks: ReadonlySet<string> | undefined,
   onlineChunkMask: Uint8Array | undefined,
 ): CellBuildResult {
   const size = data.payload.size.blocks;
   const cellCount = Math.ceil(size / step);
-  const cellHeights = new Int16Array(cellCount * cellCount);
-  const cellStatus = new Uint8Array(cellCount * cellCount);
-  const cellLights = new Float32Array(cellCount * cellCount * 2);
+  // Walls and shading sample the next cell outside the patch. Leave the
+  // halo absent only at the outer tile edge, never at internal seams.
+  const stride = width + 2;
+  const cellHeights = new Int16Array(stride * stride);
+  const cellStatus = new Uint8Array(stride * stride);
+  const cellLights = new Float32Array(stride * stride * 2);
   const bottomApproach = data.payload.approach === 'bottom';
-  cellHeights.fill(TOP_MAP_MISSING_HEIGHT);
 
   const isOnlineCell = (cx: number, cz: number): boolean => {
     if (cx < 0 || cz < 0 || cx >= cellCount || cz >= cellCount) return false;
@@ -230,9 +222,11 @@ function buildCells(
   const hasOfflineNeighbor = (cx: number, cz: number): boolean =>
     !isOnlineCell(cx - 1, cz) || !isOnlineCell(cx + 1, cz) || !isOnlineCell(cx, cz - 1) || !isOnlineCell(cx, cz + 1);
 
-  for (let cz = 0; cz < cellCount; cz++) {
-    for (let cx = 0; cx < cellCount; cx++) {
-      const index = cellIndex(cellCount, cx, cz);
+  const endX = Math.min(startX + width + 1, cellCount);
+  const endZ = Math.min(startZ + width + 1, cellCount);
+  for (let cz = Math.max(startZ - 1, 0); cz < endZ; cz++) {
+    for (let cx = Math.max(startX - 1, 0); cx < endX; cx++) {
+      const index = (cz - startZ + 1) * stride + (cx - startX + 1);
       const x0 = cx * step;
       const z0 = cz * step;
       const currentOnline = isOnlineCell(cx, cz);
@@ -274,27 +268,11 @@ function buildCells(
     }
   }
 
-  return { cellCount, cellHeights, cellStatus, cellLights };
+  return { stride, cellHeights, cellStatus, cellLights };
 }
 
-function topShade(
-  cellHeights: Int16Array,
-  cellStatus: Uint8Array,
-  cellCount: number,
-  cx: number,
-  cz: number,
-  h: number,
-): number {
-  const north = cellHeight(cellHeights, cellStatus, cellCount, cx, cz - 1) ?? h;
-  const south = cellHeight(cellHeights, cellStatus, cellCount, cx, cz + 1) ?? h;
-  const west = cellHeight(cellHeights, cellStatus, cellCount, cx - 1, cz) ?? h;
-  const east = cellHeight(cellHeights, cellStatus, cellCount, cx + 1, cz) ?? h;
+function topShade(north: number, south: number, west: number, east: number): number {
   return clamp(0.94 + (south - north) * 0.004 + (west - east) * 0.0025, 0.72, 1.08);
-}
-
-function cellLight(cellLights: Float32Array, cellCount: number, cx: number, cz: number): [number, number] {
-  const i = cellIndex(cellCount, cx, cz) * 2;
-  return [cellLights[i], cellLights[i + 1]];
 }
 
 /**
@@ -305,26 +283,51 @@ export function buildTopMapMesh(data: PreparedTopMapTile, opts: BuildTopMapMeshO
   const step = Math.max(1, Math.floor(opts.step));
   if (!Number.isFinite(step)) return null;
   const size = data.payload.size.blocks;
-  const { cellCount, cellHeights, cellStatus, cellLights } = buildCells(
+  const { patch } = opts;
+  if (
+    patch &&
+    (patch.x < 0 ||
+      patch.z < 0 ||
+      patch.size <= 0 ||
+      patch.x + patch.size > size ||
+      patch.z + patch.size > size ||
+      patch.x % step !== 0 ||
+      patch.z % step !== 0 ||
+      patch.size % step !== 0)
+  )
+    throw new RangeError('Top Map patch must be inside the tile and aligned to the mesh step');
+  const cellCount = Math.ceil(size / step);
+  const startX = patch ? patch.x / step : 0;
+  const startZ = patch ? patch.z / step : 0;
+  const width = patch ? patch.size / step : cellCount;
+  const { stride, cellHeights, cellStatus, cellLights } = buildCells(
     data,
     step,
+    startX,
+    startZ,
+    width,
     opts.onlineChunks,
     opts.onlineChunkMask,
   );
+  const heightAt = (i: number) => (cellStatus[i] === CELL_STATUS_ABSENT ? null : cellHeights[i]);
   const skirtBaseY = data.payload.minY - 16;
-  const builder = createBuilder();
+  const builder = createBuilder(width * width);
   const flipTop = data.payload.approach === 'bottom';
 
-  for (let cz = 0; cz < cellCount; cz++) {
-    for (let cx = 0; cx < cellCount; cx++) {
-      const index = cellIndex(cellCount, cx, cz);
+  for (let cz = startZ; cz < startZ + width; cz++) {
+    for (let cx = startX; cx < startX + width; cx++) {
+      const index = (cz - startZ + 1) * stride + (cx - startX + 1);
       if (cellStatus[index] !== CELL_STATUS_PRESENT) continue;
       const h = cellHeights[index];
       const x0 = cx * step;
       const z0 = cz * step;
       const x1 = Math.min(size, x0 + step);
       const z1 = Math.min(size, z0 + step);
-      const light = cellLight(cellLights, cellCount, cx, cz);
+      const light = [cellLights[index * 2], cellLights[index * 2 + 1]] as const;
+      const north = heightAt(index - stride);
+      const south = heightAt(index + stride);
+      const west = heightAt(index - 1);
+      const east = heightAt(index + 1);
 
       addQuad(
         builder,
@@ -335,15 +338,11 @@ export function buildTopMapMesh(data: PreparedTopMapTile, opts: BuildTopMapMeshO
           [x1, h, z1],
           [x0, h, z1],
         ],
-        topShade(cellHeights, cellStatus, cellCount, cx, cz, h),
+        topShade(north ?? h, south ?? h, west ?? h, east ?? h),
         light,
         flipTop,
       );
 
-      const north = cellHeight(cellHeights, cellStatus, cellCount, cx, cz - 1);
-      const south = cellHeight(cellHeights, cellStatus, cellCount, cx, cz + 1);
-      const west = cellHeight(cellHeights, cellStatus, cellCount, cx - 1, cz);
-      const east = cellHeight(cellHeights, cellStatus, cellCount, cx + 1, cz);
       if (north !== null) addWall(builder, size, x1, z0, x0, z0, h, north, 0.62, light);
       if (south !== null) addWall(builder, size, x0, z1, x1, z1, h, south, 0.76, light);
       if (west !== null) addWall(builder, size, x0, z0, x0, z1, h, west, 0.55, light);
