@@ -37,12 +37,15 @@ $raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.
 & $exe @raw --gpu intel --output building.png
 & $exe @raw --gpu nvidia --angle 0.78 --tick 13 --output rotated.png
 & $exe @raw --relight --sky-darken 0.08 --ambient 0.08 --output night.png
+& $exe @raw --relight --sun 98,66 --shader shaders/aerial.wgsl --output afternoon.png
 & $exe --tower --jar $clientJar --output tower.png
 
 # 可选。仅用 CPU 把原始场景和选用的资源包写到新目录，后续直接使用该快照。
 & $exe @raw --prepare results/my-scene
 & $exe --scene results/my-scene --output cached.png
 ```
+
+原生渲染器和设计器预览支持[太阳方位、投影和外部 WGSL](shaders/README.md)。只传 `--sun 98,66` 即可启用方向光和 2048 PCF 阴影。也可单独使用 `--shader`。不带这两个参数时沿用原来的光照和透明合成。
 
 `--region` 接受 JSON 文件。最低配置为 `{"origin":[-96,48,48],"size":[64,64,64]}`。坐标顺序是 XYZ，起点包含在内，终点不含，各分量须对齐 16。可选 camera、patch、brush 和 cardinalLight。下界选区指定 `"cardinalLight":"nether"`，使用下界方向光与默认环境光。选区最多 128 Mi 格，所需内存和 GPU 资源仍取决于实际场景。`--prepare` 不使用 GPU，保留原始光照，不覆盖已有同名文件。直接出图只读输入，缓存仅在进程内生效。
 

@@ -111,6 +111,55 @@ fn scene<'a>(list: &'a Value, id: &str) -> Result<&'a Value> {
 
 #[test]
 #[ignore = "requires a GPU, no save or client assets"]
+fn custom_sunlight_reuses_camera_frames_and_refreshes_after_edits() -> Result<()> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_violet-renderer"));
+    command.args([
+        "--synthetic",
+        "--sun",
+        "98,66",
+        "--shadow-size",
+        "512",
+        "--shadow-filter",
+        "soft",
+        "--shader",
+        "shaders/aerial.wgsl",
+    ]);
+    let mut cli = Cli::spawn(command)?;
+    let startup = cli.read()?;
+    let first = &startup["first"];
+    let shadow = &first["draws"]["shadow"];
+    assert_eq!(shadow["size"], 512);
+    assert_eq!(shadow["cached"], false);
+    assert!(shadow["triangles"].as_u64().unwrap() > 0);
+    let rotated = cli.ok(json!({"mode":"view", "angle":0.2,"encode":false}))?;
+    assert_eq!(
+        rotated["draws"]["shadow"],
+        json!({"size":512,"cached":true,"triangles":0})
+    );
+    let edit =
+        cli.ok(json!({"mode":"fill","from":[28,14,60],"to":[35,17,60],"state":"minecraft:air"}))?;
+    assert_eq!(edit["draws"]["shadow"]["cached"], false);
+    ensure!(
+        image(&edit)? != image(first)?,
+        "edit did not affect the visible image"
+    );
+    let rebuilt = cli.ok(json!({"mode":"full"}))?;
+    assert_eq!(rebuilt["draws"]["shadow"]["cached"], false);
+    ensure!(
+        image(&edit)? == image(&rebuilt)?,
+        "rebuild changed the image"
+    );
+    let undo = cli.ok(json!({"mode":"undo"}))?;
+    ensure!(
+        image(&undo)? == image(first)?,
+        "undo did not restore the image"
+    );
+    ensure!(cli.process.wait()?.success(), "renderer failed on shutdown");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a GPU, no save or client assets"]
 fn resident_brush_round_trip() -> Result<()> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_violet-renderer"));
     command.arg("--synthetic");

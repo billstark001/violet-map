@@ -167,7 +167,7 @@ impl MapGpu {
             config.format,
             atomic,
             &module,
-            Some(&textures.layout),
+            crate::pipeline::Extra::Map(&textures.layout),
             &vertices,
         );
         let targets = Targets::new(&device, crate::targets::bounded_size(width, height), atomic);

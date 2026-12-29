@@ -9,6 +9,7 @@ use std::{
 };
 use violet_core::{light::Lighting, ms, sample, scene::Scene, source};
 use violet_gpu::{culling::Cull, gpu::Gpu};
+use violet_renderer::style::StyleOptions;
 use violet_renderer::{Frame, Plan, Request, discovery, output, prepare, render, validate_frame};
 
 fn send(out: &mut impl Write, reply: &impl Serialize) -> Result<()> {
@@ -33,6 +34,7 @@ fn main() -> Result<()> {
     let mut path = None;
     let mut scene_path = None;
     let mut relight = Lighting::Stored;
+    let mut style = StyleOptions::default();
     let mut audit = None;
     let mut input = source::Input::default();
     let mut packs = Vec::new();
@@ -42,11 +44,16 @@ fn main() -> Result<()> {
         ..Default::default()
     };
     while let Some(arg) = args.next() {
+        if style.consume(&arg, &mut args)? {
+            continue;
+        }
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
                     "violet-renderer (--save DIR --jar CLIENT.jar --region JSON_FILE [--plan EDITS.json] | --tower --jar CLIENT.jar | --scene DIR | --synthetic) [--prepare NEW_DIR] [--pack DIR_OR_ZIP]... [--relight | --column-light] [--cull none|frustum] [--audit N] [--resident-limit N] [--no-resource-cache] [--system-vulkan] [--tick N] [--sky-darken VALUE] [--ambient VALUE] [--gpu auto|intel|nvidia|NAME] [--backend vulkan|dx12|metal] [--angle RADIANS | --camera JSON] [--output FILE.png]\nWithout --output, emit the first frame and then accept JSON lines on stdin."
                 );
+                println!("{}", StyleOptions::HELP);
+                println!("These options cannot be combined with --prepare or --audit.");
                 println!(
                     "Edit in memory with palette, fill, sphere, batch, set, undo and redo. See cli/brushes.md."
                 );
@@ -127,6 +134,13 @@ fn main() -> Result<()> {
             _ => bail!("Unrecognized option {arg}"),
         }
     }
+    // A shadow caster outside the frustum can still affect visible pixels.
+    let restricted_by = input
+        .prepare
+        .as_ref()
+        .map(|_| "--prepare")
+        .or(audit.map(|_| "--audit"));
+    let style = style.finish(restricted_by)?;
     ensure!(
         !synthetic || scene_path.is_none(),
         "--scene and --synthetic are mutually exclusive"
@@ -196,7 +210,7 @@ fn main() -> Result<()> {
         load_ms,
     } = loaded?;
     let (context, discovery, context_ms) = context?;
-    let mut gpu = Gpu::new(context, &world)?;
+    let mut gpu = Gpu::with_style(context, &world, style)?;
     let init = ms(start, Instant::now());
     let first_request_camera = first_request.camera.clone();
     let plan = prepare(&mut world, first_request)?;

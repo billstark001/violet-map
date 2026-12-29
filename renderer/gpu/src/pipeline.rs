@@ -1,5 +1,5 @@
-//! Shared phase layout. A scene binds a single group per phase. The map
-//! additionally supplies a material group (atlas, top tile, or overlay).
+//! Group zero contains the per-phase targets. Geometry can bind a second
+//! group for the map's materials or for a standalone scene's illumination.
 use crate::targets::Targets;
 use wgpu::*;
 
@@ -68,6 +68,12 @@ impl Phase {
         ]
     }
 }
+
+pub(crate) const VANILLA: &str = concat!(
+    include_str!("scene.wgsl"),
+    "\n",
+    include_str!("vanilla.wgsl")
+);
 
 fn oit_source(source: &str, atomic: bool) -> String {
     let bounds = if atomic {
@@ -176,16 +182,31 @@ pub(crate) struct Pipelines {
     pub top: Option<RenderPipeline>,
 }
 
+pub(crate) enum Extra<'a> {
+    None,
+    #[cfg(target_arch = "wasm32")]
+    Map(&'a BindGroupLayout),
+    #[cfg(not(target_arch = "wasm32"))]
+    Daylight(&'a BindGroupLayout),
+}
+
 impl Pipelines {
     pub fn new(
         device: &Device,
         format: TextureFormat,
         atomic: bool,
         shader: &ShaderModule,
-        material: Option<&BindGroupLayout>,
+        extra: Extra<'_>,
         vertex_layout: &[Option<VertexBufferLayout<'_>>],
     ) -> Self {
-        let layout = shared_layout(device, material.is_some(), atomic);
+        let (map, material) = match extra {
+            Extra::None => (false, None),
+            #[cfg(target_arch = "wasm32")]
+            Extra::Map(group) => (true, Some(group)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Extra::Daylight(group) => (false, Some(group)),
+        };
+        let layout = shared_layout(device, map, atomic);
         let layouts = [Some(&layout), material];
         let make_layout = |n| {
             device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -351,7 +372,7 @@ mod tests {
     #[test]
     fn validate_materials_with_both_depth_paths() {
         for atomic in [false, true] {
-            validate("native", &oit_source(include_str!("scene.wgsl"), atomic));
+            validate("native", &oit_source(VANILLA, atomic));
             for (name, material) in [
                 ("map", include_str!("map/terrain.wgsl")),
                 ("overlay", include_str!("overlay.wgsl")),
@@ -366,6 +387,23 @@ mod tests {
     fn validate_sky_and_atlas() {
         validate("sky", include_str!("sky.wgsl"));
         validate("atlas", include_str!("map/mipmap.wgsl"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn validate_daylight_and_external_examples() {
+        for hook in [
+            None,
+            Some(include_str!("../../shaders/normals.wgsl")),
+            Some(include_str!("../../shaders/aerial.wgsl")),
+        ] {
+            for shadows in [false, true] {
+                let scene = crate::gpu::sun::source(hook, shadows);
+                for atomic in [false, true] {
+                    validate("daylight", &oit_source(&scene, atomic));
+                }
+            }
+        }
     }
 
     #[test]

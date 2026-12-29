@@ -15,7 +15,8 @@ use std::{
 };
 use violet_design::{Base, Book, ComponentCache, Design, Host, Projection, brushes::Tools};
 use violet_designer::script::Program;
-use violet_renderer::output::outside;
+use violet_gpu::gpu::Style;
+use violet_renderer::{output::outside, style::StyleOptions};
 
 const USAGE:&str="violet-designer --scene SNAPSHOT [--script FILE.star] [--params JSON] [--project FILE] [--out PLAN.json [--bundle]] [--save-project FILE] [--serve] [--gpu NAME] [--jar CLIENT.jar] [--pack PATH] [--palette PLAN.json]
 Use --serve for one JSON command per line. Projects reference the immutable snapshot and pin script contents. See designer/README.md.";
@@ -34,18 +35,22 @@ struct Args {
     serve: bool,
     bundle: bool,
     gpu: String,
+    style: Style,
     jar: Option<PathBuf>,
     packs: Vec<PathBuf>,
     palettes: Vec<PathBuf>,
 }
 impl Args {
-    fn parse() -> Result<Self> {
+    fn parse(mut it: impl Iterator<Item = String>) -> Result<Self> {
         let mut a = Self {
             gpu: "auto".into(),
             ..Self::default()
         };
-        let mut it = std::env::args().skip(1);
+        let mut style = StyleOptions::default();
         while let Some(k) = it.next() {
+            if style.consume(&k, &mut it)? {
+                continue;
+            }
             let mut next = || it.next().with_context(|| format!("missing {k} value"));
             match &*k {
                 "--scene" => a.scene = next()?.into(),
@@ -62,6 +67,10 @@ impl Args {
                 "--palette" => a.palettes.push(next()?.into()),
                 "--help" | "-h" => {
                     println!("{USAGE}");
+                    println!("{}", StyleOptions::HELP);
+                    println!(
+                        "Designer lighting and shading options require --serve and apply to preview commands."
+                    );
                     std::process::exit(0)
                 }
                 _ => bail!("unrecognized argument {k}"),
@@ -77,6 +86,7 @@ impl Args {
             a.params.is_none() || a.script.is_some(),
             "--params requires --script"
         );
+        a.style = style.finish((!a.serve).then_some("Designer mode without --serve"))?;
         Ok(a)
     }
 }
@@ -525,7 +535,7 @@ impl Editor {
 
 fn main() -> Result<()> {
     let start = Instant::now();
-    let args = Args::parse()?;
+    let args = Args::parse(std::env::args().skip(1))?;
     let base = Arc::new(Base::read(&args.scene)?);
     let loaded = ms(start);
     let book = if let Some(p) = &args.project {
@@ -543,7 +553,7 @@ fn main() -> Result<()> {
         }
     }
     let packs = args.jar.into_iter().chain(args.packs).collect();
-    let preview = Preview::new(args.scene.clone(), packs, args.gpu, extra);
+    let preview = Preview::new(args.scene.clone(), packs, args.gpu, args.style, extra);
     let compile = Instant::now();
     let program = args.script.as_deref().map(Program::load).transpose()?;
     let compile_ms = ms(compile);
@@ -605,4 +615,56 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use violet_gpu::gpu::Filter;
+
+    fn parse(args: &[&str]) -> Result<Args> {
+        Args::parse(
+            ["--scene", "."]
+                .into_iter()
+                .chain(args.iter().copied())
+                .map(str::to_owned),
+        )
+    }
+
+    #[test]
+    fn preview_style_is_session_wide_and_keeps_gpu_setup_lazy() -> Result<()> {
+        let args = parse(&[
+            "--shadow-filter",
+            "soft",
+            "--serve",
+            "--gpu",
+            "intel",
+            "--sun",
+            "98,66",
+            "--shadow-size",
+            "1024",
+        ])?;
+        let sun = args.style.sun.unwrap();
+        assert_eq!(
+            (sun.azimuth, sun.elevation, sun.size, sun.filter),
+            (98., 66., 1024, Filter::Soft)
+        );
+        assert_eq!(args.gpu, "intel");
+        let shader = concat!(env!("CARGO_MANIFEST_DIR"), "/../gpu/src/lightmap.wgsl");
+        let args = parse(&["--shader", shader, "--serve"])?;
+        assert!(args.style.sun.is_none() && args.style.shader.is_some());
+        assert!(parse(&["--serve", "--shadow-size", "0"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn export_only_mode_preserves_defaults_and_rejects_preview_options() -> Result<()> {
+        let args = parse(&["--out", "plan.json"])?;
+        assert!(args.style.sun.is_none() && args.style.shader.is_none());
+        for opt in [["--sun", "98,66"], ["--shader", "missing.wgsl"]] {
+            let err = parse(&opt).err().unwrap();
+            assert!(err.to_string().contains("--serve"), "{err}");
+        }
+        Ok(())
+    }
 }

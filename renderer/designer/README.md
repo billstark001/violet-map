@@ -74,6 +74,8 @@ New-Item -ItemType Directory results/workshop -ErrorAction Stop
 
 `preview` 共用原生渲染器的设备发现、区块光照、网格、wgpu 绘制和 PNG 编码。默认返回 PNG 数据 URL，传 `path` 则写入文件，传 `frame.encode:false` 可跳过编码，仍包含 GPU 回读。`full:true` 强制重建所有网格。差异基于最后一张成功绘制的图，途中可以跨多次编辑和分支切换。返回 `changed` 是发生变化的格数，`dirty` 是重做网格的分区数，可能因相邻面和光照传播增多。
 
+可在 `--serve` 启动参数加上 `--sun 98,66 --shader shaders/aerial.wgsl`。同一进程的预览共用[日照和材质设置](../shaders/README.md)。第一次预览才创建设备并编译程序，设计、事务和导出仍可离线执行。
+
 首次预览初始化场景。配合 `--jar` 可在后续预览中按需注册缺少的状态。`registered` 是这次追加的状态数，`materialMs` 包含解析和安排上传的 CPU 耗时，`atlasChanged` 表示替换或恢复了图集。复用已有纹理的状态无需上传新图集。资源包有改动时需重启设计会话。可重复传 `--palette 方案.json` 在首帧预载备选状态。
 
 对已打开的预览，事务内第一次换图集时保留原绑定。`rollback` 恢复旧材质和受影响的方块，下一次预览才更新网格。若首次预览就在草稿内，回滚会丢弃该场景。普通撤销、重做和切换分支保留已注册材质。精确比较像素时应使用相同的材质集合、显卡和动画时刻。
