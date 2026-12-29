@@ -27,6 +27,12 @@ class PlanTests(unittest.TestCase):
         (self.root / "cells.bin").write_bytes(bytes(4 * 4 * 2 * 3))
         self.site = Site(self.root)
 
+    def test_defaults_are_independent_of_render_columns(self):
+        self.assertEqual(self.site.defaults["stone"], {})
+        self.assertEqual(self.site.defaults["crimson_stairs"], {
+            "facing": "north", "half": "bottom", "shape": "straight", "waterlogged": "false",
+        })
+
     def test_reserves_entities_and_out_of_grid(self):
         self.site.protect("station", (-2, 64, 3), (-1, 65, 4))
         for x in (-3, -2, -1, 0, 2):

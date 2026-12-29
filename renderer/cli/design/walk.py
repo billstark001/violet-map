@@ -1,4 +1,4 @@
-"""Check consecutive walking routes in a --prepare snapshot, optionally with a plan.
+"""Check consecutive walking routes in a --prepare snapshot or violet-volume grid, optionally with a plan.
 
 python walk.py SNAPSHOT --point 126,64,359 --point 184,71,349 --radius 2
 
@@ -18,8 +18,10 @@ from pathlib import Path
 import sys
 
 if __package__:
+    from .inspect_site import inspection
     from .siteplan import AIR, DIRECTIONS, Site, name
 else:
+    from inspect_site import inspection
     from siteplan import AIR, DIRECTIONS, Site, name
 
 
@@ -240,10 +242,9 @@ def main(argv=None):
     if len(options.point) < 2:
         parser.error("supply at least two points")
     try:
-        site = Site(options.snapshot)
-        if options.plan:
-            site.overlay(json.loads(options.plan.read_bytes())["changes"])
-        report = Walk(site, options.min_y, options.max_y).check(options.point, options.radius, options.path)
+        with inspection(options.snapshot, options.plan) as site:
+            report = Walk(site, options.min_y, options.max_y).check(
+                options.point, options.radius, options.path)
     except (OSError, EOFError, KeyError, ValueError, TypeError) as error:
         parser.error(str(error))
     print(json.dumps(report, ensure_ascii=False))

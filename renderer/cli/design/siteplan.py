@@ -44,16 +44,23 @@ class Site:
         self.palette = [state(p["name"].removeprefix("minecraft:"), **p.get("properties", {}))
                         for p in doc["palette"]]
         self.entities = {tuple(e["position"]) for e in doc["blockEntities"]}
+        self._init_brushes()
+
+    def _init_brushes(self):
         self.reserves = []
         self.changes = {}
         self.owner = {}
         self.phase = "main"
         self.defaults = {}
         table = Path(__file__).resolve().parents[2] / "data" / "blocks.tsv"
-        for line in table.read_text(encoding="utf8").splitlines():
+        lines = iter(table.read_text(encoding="utf8").splitlines())
+        columns = next(lines).removeprefix("# ").split("\t")
+        name_idx, defaults_idx = columns.index("name"), columns.index("defaults")
+        for line in lines:
             if not line or line.startswith("#"):
                 continue
-            key, *_, props = line.split("\t")
+            fields = line.split("\t")
+            key, props = fields[name_idx], fields[defaults_idx]
             self.defaults[key] = {} if props == "-" else dict(a.split("=") for a in props.split(","))
 
     def original(self, x, y, z):
