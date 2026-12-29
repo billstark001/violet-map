@@ -301,7 +301,7 @@ impl ContextGpu {
         adapter: &Adapter,
         info: &AdapterInfo,
     ) -> Result<DeviceDescriptor<'static>> {
-        // The four bin targets use 4 * 8 bytes/sample. A compatibility
+        // The four bin targets need at least 4 * 8 bytes/sample. A compatibility
         // adapter can also lack vertex-stage storage for the animation table.
         let limits = adapter.limits();
         ensure!(
@@ -328,11 +328,20 @@ impl ContextGpu {
         } else {
             Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
         };
+        // Repeated RGBA16F blends on Intel UHD can produce different optical
+        // thicknesses for identical draws. The depth pass already requires
+        // 32-bit float blending. Request room for four such targets together.
+        let wide = crate::targets::wide_bins(info, limits.max_color_attachment_bytes_per_sample);
         Ok(DeviceDescriptor {
             label: Some("Violet renderer"),
             required_features,
             required_limits: Limits {
                 max_color_attachments: 4,
+                max_color_attachment_bytes_per_sample: if wide {
+                    crate::targets::WIDE_BIN_BYTES
+                } else {
+                    32
+                },
                 max_storage_buffers_in_vertex_stage: 1,
                 max_sampled_textures_per_shader_stage: limits
                     .max_sampled_textures_per_shader_stage

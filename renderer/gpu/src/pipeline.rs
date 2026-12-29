@@ -33,7 +33,12 @@ impl Phase {
         }
     }
 
-    pub fn targets(self, format: TextureFormat, atomic: bool) -> Vec<Option<ColorTargetState>> {
+    pub fn targets(
+        self,
+        format: TextureFormat,
+        atomic: bool,
+        accumulation: TextureFormat,
+    ) -> Vec<Option<ColorTargetState>> {
         let op = |operation| {
             let component = BlendComponent {
                 src_factor: BlendFactor::One,
@@ -49,7 +54,7 @@ impl Phase {
             Self::Opaque => (TextureFormat::Rgba8Unorm, None),
             Self::Bounds if atomic => (TextureFormat::Rgba16Float, None),
             Self::Bounds => (TextureFormat::Rgba32Float, op(BlendOperation::Max)),
-            Self::Bins | Self::Color => (TextureFormat::Rgba16Float, op(BlendOperation::Add)),
+            Self::Bins | Self::Color => (accumulation, op(BlendOperation::Add)),
             Self::Composite => (format, None),
             Self::Foreground => (format, Some(BlendState::ALPHA_BLENDING)),
         };
@@ -217,6 +222,7 @@ impl Pipelines {
         };
         let frame = make_layout(1);
         let terrain = material.map(|_| make_layout(2));
+        let accumulation = crate::targets::blend_format(device);
         let create = |stage: Phase, bias: DepthBiasState| {
             let fullscreen = stage == Phase::Composite;
             let label = Some(stage.entry());
@@ -253,7 +259,7 @@ impl Pipelines {
                 fragment: Some(FragmentState {
                     module: shader,
                     entry_point: Some(stage.entry()),
-                    targets: &stage.targets(format, atomic),
+                    targets: &stage.targets(format, atomic, accumulation),
                     compilation_options: Default::default(),
                 }),
                 multiview_mask: None,

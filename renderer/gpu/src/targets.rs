@@ -3,6 +3,30 @@
 use crate::{gpu::texture, pipeline::Phase};
 use wgpu::*;
 
+// Four optical-thickness attachments are written together. The color sum
+// uses the same precision in a separate pass. The browser keeps its existing
+// per-pixel memory budget and its optional atomic bounds implementation.
+pub(crate) const WIDE_BIN_BYTES: u32 = 4 * 16;
+
+pub(crate) fn wide_bins(info: &AdapterInfo, bytes: u32) -> bool {
+    cfg!(windows)
+        && info.vendor == 0x8086
+        && info.device_type == DeviceType::IntegratedGpu
+        && bytes >= WIDE_BIN_BYTES
+}
+
+pub(crate) fn blend_format(device: &Device) -> TextureFormat {
+    if cfg!(windows)
+        && wide_bins(
+            &device.adapter_info(),
+            device.limits().max_color_attachment_bytes_per_sample,
+        )
+    {
+        return TextureFormat::Rgba32Float;
+    }
+    TextureFormat::Rgba16Float
+}
+
 /// Limit the scene attachments to 192 MiB. The final pass samples them at
 /// canvas resolution, preserving the foreground annotations at full DPI.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -51,7 +75,8 @@ impl Targets {
     }
 
     pub fn new(device: &Device, size: Extent3d, atomic: bool) -> Self {
-        use TextureFormat::{Depth32Float, Rgba8Unorm, Rgba16Float, Rgba32Float};
+        use TextureFormat::{Depth32Float, Rgba8Unorm, Rgba32Float};
+        let accumulation = blend_format(device);
         let target = |label: &str, format| {
             texture(
                 device,
@@ -87,8 +112,8 @@ impl Targets {
                     mapped_at_creation: false,
                 })
             }),
-            bins: [0; 4].map(|_| target("optical thickness", Rgba16Float)),
-            accumulation: target("glass color sum", Rgba16Float),
+            bins: [0; 4].map(|_| target("optical thickness", accumulation)),
+            accumulation: target("glass color sum", accumulation),
         }
     }
 
