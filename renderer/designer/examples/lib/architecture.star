@@ -1,5 +1,7 @@
 """Reusable timber frames, roofs and market stalls. Building anchors are (x, z, floor y)."""
 
+load("@violet/ops.star", "door", "state")
+
 TIMBER = "dark_oak_log"
 PALE = "calcite"
 WOOD = "spruce_planks"
@@ -14,9 +16,6 @@ RED = "brick"
 TILES = {BLACK: "deepslate_tiles", GREEN: GREEN, RED: "bricks", "dark_oak": "dark_oak_planks",
          "spruce": WOOD, "cherry": "cherry_planks", "polished_blackstone_brick": TRIM}
 
-def state(base, **properties):
-    return base + "[" + ",".join([k + "=" + str(properties[k]).lower() for k in sorted(properties)]) + "]"
-
 def stair(kind, face, half="bottom"):
     return kind + "_stairs[facing=" + face + ",half=" + half + "]"
 
@@ -28,10 +27,6 @@ def beam(log, axis):
 
 def hedge(kind="azalea"):
     return kind + "_leaves[persistent=true]"
-
-def door(x, y, z, facing, wood="spruce", hinge="left"):
-    for offset, half in enumerate(("lower", "upper")):
-        put(x, y+offset, z, state(wood+"_door", facing=facing, hinge=hinge, half=half))
 
 def post(x, lo, hi, z, mat=TIMBER, **kw):
     box((x, lo, z), (x, hi, z), mat, **kw)

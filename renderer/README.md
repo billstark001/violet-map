@@ -21,28 +21,31 @@ Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直
 
 ## 建筑设计命令
 
-[勘察地表与切片](cli/survey.md) · [设计器与事务](designer/README.md) · [画笔](design/brushes.md) · [灯港实测](bench/design.md) · [材质注册与空闲预览](bench/materials.md) · [步行检查与回读验证](cli/design/README.md) · [导出到新存档](cli/apply.md)
+[勘察地表与切片](cli/survey.md) · [设计器与事务](designer/README.md) · [画笔](design/brushes.md) · [街区生成实测](bench/design.md) · [材质注册与空闲预览](bench/materials.md) · [建图检查与回读验证](cli/inspect.md) · [导出到新存档](cli/apply.md) · [从体素创建世界并检查悬空结构](cli/volume.md)
 
-`violet-survey` 读取原存档，`violet-designer` 在只读快照上生成、编辑、预览和导出方案，`violet-apply` 只向全新目录导出副本。用 `cargo build --release --locked -p violet-designer` 单独构建设计器。默认渲染器和浏览器构建无需 Starlark 依赖。
+`violet-survey` 读取原存档，`violet-designer` 在只读快照上生成、编辑、预览和导出方案，`violet-apply` 只向全新目录导出副本。`violet-inspect` 对快照或施工网格运行结构、通行、净空和回读检查。`violet-volume` 将调色板索引数组直接写入全新的 Java 世界，并逐格回读。用 `cargo build --release --locked -p violet-designer` 单独构建设计器。默认渲染器和浏览器构建无需 Starlark 依赖。
 
 ## 从存档出图
 
-在本目录使用 PowerShell 7。`$clientJar` 指向本地客户端 JAR，`$saveDirectory` 指向存档根目录。下例的 [surv.json](bench/surv.json) 定义了 Surv#Vanilla 的测试建筑、机位和两组可逆编辑。更换存档时按实际坐标配置选区。
+在本目录使用 PowerShell 7。`$clientJar` 指向本地客户端 JAR，`$saveDirectory` 指向存档根目录。下例的 [sample-building.json](bench/sample-building.json) 定义了示例存档的测试建筑、机位和两组可逆编辑。更换存档时按实际坐标配置选区。
 
 ```powershell
 cargo build --release --locked
 cargo test --release --locked
 $exe = '.\target\release\violet-renderer.exe'
-$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/surv.json')
+$raw = @('--save', $saveDirectory, '--jar', $clientJar, '--region', 'bench/sample-building.json')
 & $exe @raw --gpu intel --output building.png
 & $exe @raw --gpu nvidia --angle 0.78 --tick 13 --output rotated.png
 & $exe @raw --relight --sky-darken 0.08 --ambient 0.08 --output night.png
+& $exe @raw --relight --sun 98,66 --shader shaders/aerial.wgsl --output afternoon.png
 & $exe --tower --jar $clientJar --output tower.png
 
 # 可选。仅用 CPU 把原始场景和选用的资源包写到新目录，后续直接使用该快照。
 & $exe @raw --prepare results/my-scene
 & $exe --scene results/my-scene --output cached.png
 ```
+
+原生渲染器和设计器预览支持[太阳方位、投影和外部 WGSL](shaders/README.md)。只传 `--sun 98,66` 即可启用方向光和 2048 PCF 阴影。也可单独使用 `--shader`。不带这两个参数时沿用原来的光照和透明合成。
 
 `--region` 接受 JSON 文件。最低配置为 `{"origin":[-96,48,48],"size":[64,64,64]}`。坐标顺序是 XYZ，起点包含在内，终点不含，各分量须对齐 16。可选 camera、patch、brush 和 cardinalLight。下界选区指定 `"cardinalLight":"nether"`，使用下界方向光与默认环境光。选区最多 128 Mi 格，所需内存和 GPU 资源仍取决于实际场景。`--prepare` 不使用 GPU，保留原始光照，不覆盖已有同名文件。直接出图只读输入，缓存仅在进程内生效。
 
@@ -59,7 +62,8 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.131 --locked
 cargo build --locked --profile wasm -p violet-viewer --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir viewer/site/generated --out-name viewer target/wasm32-unknown-unknown/wasm/violet_viewer.wasm
-python -m http.server 9036 --bind 127.0.0.1 --directory viewer/site
+# 在有 JDK 18+ 的环境中可这样启动本地静态服务器，也可使用现有的 HTTP 服务器。
+jwebserver -p 9036 -b 127.0.0.1 -d "$PWD/viewer/site"
 ```
 
 打开 <http://127.0.0.1:9036/>，可直接试用内置模型，也可多选同一个 `--prepare` 快照的 `scene.json`、`cells.bin`、`atlas.png`。文件在本机读取。拖动旋转，滚轮缩放，通过[画笔命令](cli/brushes.md)填充、挖球、批量操作或撤销，PNG 可直接下载。命令只使用当前场景调色板。编辑留在内存，切换模型会清空历史。原生 CLI 能同时保留多个场景及其编辑。
@@ -71,7 +75,7 @@ python -m http.server 9036 --bind 127.0.0.1 --directory viewer/site
 运行 `& $exe @raw --gpu intel` 后，读取一行包含首图的 JSON，启动场景名是 `initial`。按下列顺序每行发送一个请求并读取一行响应。`load` 新建并激活场景，`switch` 回到常驻场景，两者均绘制新帧。`list` 和 `unload` 只返回场景清单。
 
 ```jsonl
-{"mode":"load","id":"hall","region":"bench/surv-hall.json"}
+{"mode":"load","id":"hall","region":"bench/sample-hall.json"}
 {"mode":"switch","id":"initial"}
 {"mode":"switch","id":"hall","angle":0.78,"tick":13}
 {"mode":"list"}

@@ -9,9 +9,9 @@ use valence_nbt::{Compound, List, Value, compound};
 pub type Edit = ([i32; 3], State);
 pub type Column = BTreeMap<i32, Vec<Edit>>;
 
-fn width(count: usize) -> usize {
-    (usize::BITS - count.saturating_sub(1).leading_zeros()).max(4) as usize
-}
+#[path = "../common/palette.rs"]
+mod palette;
+use palette::{entry, pack, width};
 
 fn unpack(data: &Compound, count: usize) -> Result<[usize; 4096]> {
     ensure!((1..=4096).contains(&count), "bad block palette length");
@@ -34,46 +34,6 @@ fn unpack(data: &Compound, count: usize) -> Result<[usize; 4096]> {
         }
     }
     Ok(cells)
-}
-
-fn pack(data: &mut Compound, palette: Vec<Compound>, cells: &[usize; 4096]) {
-    let mut remap = vec![usize::MAX; palette.len()];
-    let mut entries = Vec::new();
-    for &id in cells {
-        if remap[id] == usize::MAX {
-            remap[id] = entries.len();
-            entries.push(palette[id].clone());
-        }
-    }
-    let count = entries.len();
-    let strings = entries
-        .iter()
-        .map(|v| match v.get("") {
-            Some(Value::String(name)) if v.len() == 1 => Some(name.clone()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>();
-    data.insert(
-        "palette",
-        match strings {
-            Some(ids) => List::String(ids),
-            None => List::Compound(entries),
-        },
-    );
-    if count == 1 {
-        data.remove("data");
-    } else {
-        let bits = width(count);
-        let words = cells
-            .chunks(64 / bits)
-            .map(|group| {
-                group.iter().enumerate().fold(0u64, |word, (i, id)| {
-                    word | ((remap[*id] as u64) << (i * bits))
-                }) as i64
-            })
-            .collect::<Vec<_>>();
-        data.insert("data", words);
-    }
 }
 
 fn state(entry: &Compound) -> Result<State> {
@@ -101,27 +61,6 @@ fn state(entry: &Compound) -> Result<State> {
     }
     violet_core::resources::fill_defaults(&mut state)?;
     Ok(state)
-}
-
-fn entry(state: &State, modern: bool) -> Compound {
-    let name = state["name"].as_str().unwrap();
-    let properties: Compound = state["properties"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(key, value)| {
-            (
-                key.clone(),
-                Value::String(value.as_str().unwrap().to_owned()),
-            )
-        })
-        .collect();
-    match (modern, properties.is_empty()) {
-        (true, true) => compound! {""=>name},
-        (true, false) => compound! {"id"=>name,"properties"=>properties},
-        (false, true) => compound! {"Name"=>name},
-        (false, false) => compound! {"Name"=>name,"Properties"=>properties},
-    }
 }
 
 fn modify(
@@ -171,7 +110,7 @@ fn modify(
             .or_default() += 1;
     }
     if before != stats.edits {
-        pack(data, palette, &cells);
+        pack(data, &palette, &cells);
     }
     Ok(())
 }
@@ -196,8 +135,14 @@ pub fn apply(doc: &mut Compound, (x, z): Coord, edits: &Column, stats: &mut Stat
     );
     let mut protected = HashSet::new();
     if !edits.is_empty() {
+        // 26.4.1 stores "status" instead of "Status". If both are present
+        // require both to indicate a finished chunk before touching blocks.
+        let statuses = [doc.get("status"), doc.get("Status")];
         ensure!(
-            matches!(doc.get("Status"),Some(Value::String(s)) if s=="minecraft:full" || s=="full"),
+            statuses.iter().any(Option::is_some)
+                && statuses.into_iter().flatten().all(
+                    |value| matches!(value, Value::String(s) if s == "minecraft:full" || s == "full")
+                ),
             "cannot edit incomplete chunk"
         );
         match doc.get("block_entities") {
@@ -253,10 +198,10 @@ mod tests {
     #[test]
     fn padded_indices_survive_all_palette_width_changes() -> Result<()> {
         for n in [1, 2, 16, 17, 32, 33, 64, 65, 128, 129, 256, 257, 1024, 4096] {
-            let entries = (0..n).map(|i| compound! {""=>i.to_string()}).collect();
+            let entries: Vec<_> = (0..n).map(|i| compound! {""=>i.to_string()}).collect();
             let cells = std::array::from_fn(|i| i % n);
             let mut data = Compound::new();
-            pack(&mut data, entries, &cells);
+            pack(&mut data, &entries, &cells);
             assert_eq!(unpack(&data, n)?, cells);
             assert_eq!(data.contains_key("data"), n > 1);
         }

@@ -20,7 +20,12 @@ impl Cli {
             .arg(env::var_os("VIOLET_MCA_TEST_SAVE").context("provide VIOLET_MCA_TEST_SAVE")?)
             .arg("--jar")
             .arg(env::var_os("VIOLET_TEST_CLIENT_JAR").context("provide VIOLET_TEST_CLIENT_JAR")?)
-            .args(["--region", "bench/surv.json", "--resident-limit", "2"]);
+            .args([
+                "--region",
+                "bench/sample-building.json",
+                "--resident-limit",
+                "2",
+            ]);
         Self::spawn(command)
     }
 
@@ -111,6 +116,55 @@ fn scene<'a>(list: &'a Value, id: &str) -> Result<&'a Value> {
 
 #[test]
 #[ignore = "requires a GPU, no save or client assets"]
+fn custom_sunlight_reuses_camera_frames_and_refreshes_after_edits() -> Result<()> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_violet-renderer"));
+    command.args([
+        "--synthetic",
+        "--sun",
+        "98,66",
+        "--shadow-size",
+        "512",
+        "--shadow-filter",
+        "soft",
+        "--shader",
+        "shaders/aerial.wgsl",
+    ]);
+    let mut cli = Cli::spawn(command)?;
+    let startup = cli.read()?;
+    let first = &startup["first"];
+    let shadow = &first["draws"]["shadow"];
+    assert_eq!(shadow["size"], 512);
+    assert_eq!(shadow["cached"], false);
+    assert!(shadow["triangles"].as_u64().unwrap() > 0);
+    let rotated = cli.ok(json!({"mode":"view", "angle":0.2,"encode":false}))?;
+    assert_eq!(
+        rotated["draws"]["shadow"],
+        json!({"size":512,"cached":true,"triangles":0})
+    );
+    let edit =
+        cli.ok(json!({"mode":"fill","from":[28,14,60],"to":[35,17,60],"state":"minecraft:air"}))?;
+    assert_eq!(edit["draws"]["shadow"]["cached"], false);
+    ensure!(
+        image(&edit)? != image(first)?,
+        "edit did not affect the visible image"
+    );
+    let rebuilt = cli.ok(json!({"mode":"full"}))?;
+    assert_eq!(rebuilt["draws"]["shadow"]["cached"], false);
+    ensure!(
+        image(&edit)? == image(&rebuilt)?,
+        "rebuild changed the image"
+    );
+    let undo = cli.ok(json!({"mode":"undo"}))?;
+    ensure!(
+        image(&undo)? == image(first)?,
+        "undo did not restore the image"
+    );
+    ensure!(cli.process.wait()?.success(), "renderer failed on shutdown");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a GPU, no save or client assets"]
 fn resident_brush_round_trip() -> Result<()> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_violet-renderer"));
     command.arg("--synthetic");
@@ -157,7 +211,7 @@ fn resident_brush_round_trip() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a GPU, VIOLET_MCA_TEST_SAVE and VIOLET_TEST_CLIENT_JAR for Surv"]
+#[ignore = "requires a GPU, VIOLET_MCA_TEST_SAVE and VIOLET_TEST_CLIENT_JAR for the sample building"]
 fn resident_session_round_trip() -> Result<()> {
     let mut cli = Cli::start()?;
     let first = cli.read()?;
@@ -195,7 +249,7 @@ fn resident_session_round_trip() -> Result<()> {
     assert_eq!(same["edit"]["changed"], 0);
     assert_eq!(same["dirty"], 0);
     assert_eq!(image(&cli.ok(json!({"mode":"undo"}))?)?, edited);
-    let load = json!({"mode":"load","id":"hall","region":"bench/surv-hall.json","encode":false});
+    let load = json!({"mode":"load","id":"hall","region":"bench/sample-hall.json","encode":false});
     let hall = cli.ok(load.clone())?;
     cli.reject(json!({"mode":"undo"}), "hall", "nothing to undo")?;
     assert_eq!(hall["stats"]["residentHit"], false);
@@ -227,7 +281,7 @@ fn resident_session_round_trip() -> Result<()> {
         "active",
     )?;
     cli.reject(
-        json!({"mode":"load","id":"third","region":"bench/surv.json"}),
+        json!({"mode":"load","id":"third","region":"bench/sample-building.json"}),
         "hall",
         "limit",
     )?;
@@ -272,7 +326,7 @@ fn resident_session_round_trip() -> Result<()> {
     assert_eq!(remaining["scenes"].as_array().unwrap().len(), 1);
     cli.reject(json!({"mode":"switch","id":"hall"}), "initial", "unknown")?;
     cli.reject(
-        json!({"mode":"load","id":"initial","region":"bench/surv.json"}),
+        json!({"mode":"load","id":"initial","region":"bench/sample-building.json"}),
         "initial",
         "already",
     )?;

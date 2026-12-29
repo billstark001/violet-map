@@ -120,7 +120,7 @@ fn reject_bad_selection_before_reading_files() {
 }
 
 #[test]
-#[ignore = "requires VIOLET_MCA_TEST_SAVE and a matching TypeScript or --prepare fixture"]
+#[ignore = "requires VIOLET_MCA_TEST_SAVE and a matching --prepare fixture"]
 fn compare_local_fixture() -> Result<()> {
     let save = std::env::var("VIOLET_MCA_TEST_SAVE")?;
     let path = std::env::var("VIOLET_MCA_TEST_FIXTURE")
@@ -157,7 +157,7 @@ fn compare_local_fixture() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires VIOLET_MCA_TEST_SAVE and a matching TypeScript or --prepare fixture"]
+#[ignore = "requires VIOLET_MCA_TEST_SAVE and a matching --prepare fixture"]
 fn stream_matches_fixture_interior_and_halos() -> Result<()> {
     let save = std::path::PathBuf::from(std::env::var("VIOLET_MCA_TEST_SAVE")?);
     let modern = save.join("dimensions/minecraft/overworld");

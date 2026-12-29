@@ -1,0 +1,83 @@
+# 从勘察到回读验证
+
+在 `renderer/` 下使用 PowerShell 7。`violet-inspect` 在 CPU 上读取快照或[施工网格](volume.md)，无需显卡、客户端资源或脚本解释器。它和[设计器](../designer/README.md)共用 `violet-design` 的检查器。原存档保持只读，所有中间文件放在存档外。
+
+## 检查已有方案
+
+```powershell
+cargo build --locked --release -p violet-renderer --bin violet-inspect
+$inspect = '.\target\release\violet-inspect.exe'
+$work = 'results/district'
+$source = "$work/original"
+$plan = "$work/plan.json"
+& $inspect check $source --plan $plan --strict --connected
+& $inspect walk $source --plan $plan --point '126,63,359' --point '184,71,349' --point '192,75,349' --point '184,69,416' --min-y 60 --max-y 95 --path
+& $inspect corridor $source --plan $plan --point '126,63,359' --point '184,71,349' --width 5 --height 3 --tolerance 0.5 --layers
+```
+
+每次调用向标准输出写一份 JSON 报告。退出码 `0` 表示通过，`1` 表示检查发现问题，`2` 表示输入或运行错误，错误详情写入标准错误。自动化流程应在每条命令后检查 `$LASTEXITCODE`。示例中的路线和断面用于说明调用方法，直线断面可能跨过路外的建筑。
+
+- 输入目录含 `scene.json` 和 `cells.bin`，或 `world.json` 和 `blocks.bin`。两者同时存在时优先读取快照。目录也可写成 `--scene DIR` 或 `--volume DIR`。方块按页读取，施工网格支持 `u8` 与 `u16le`。
+- `--plan` 在内存中按世界绝对坐标叠加 `{"changes":[[x,y,z,"stone"]]}`。每一行都检查选区、状态和方块实体保护，同一位置最后一次写入有效。快照应有 `blockEntities` 数组，无实体时用 `[]`。`check` 和 `verify` 必须提供方案，路线与断面可以直接检查原始输入。
+- `check` 检查改动及受影响的邻格，包括支撑、门的上下半部、竖梯、栅栏、墙、玻璃板、植物和直接出水口。`--connected` 检查新结构能否沿方块面连接到保留的方块，忽略树叶、作物等装饰。`--strict` 将警告也计入失败条件。`--limit` 默认保留 40 条样本，0 保留全部，不影响总数。检查不模拟游戏刻、红石或复杂流体传播。
+- `walk` 按顺序到达至少两个脚部坐标，X 和 Z 为整数，Y 支持整格和半格，可写 `--point=-1,64.5,3`。按四个方向寻路，允许开普通木门和一格跳跃。楼梯取高端，半砖区分上下。`--radius` 可在 0 到 4 格内放宽端点，`--path` 返回实际路径。报告区分请求和实际端点，并给出不可达路段。不会游泳、爬梯、跨沟或模拟实体碰撞。
+- `corridor` 按整条折线检查带状区域。寻路可以绕行，这项检查能发现中途变窄、标高异常或梁下净空不足。
+
+## 断面和净空
+
+每段按格心到水平投影的距离小于半宽取样，目标脚面标高沿段线性插值。分别记录里程 `station`、横向偏移 `offset`、最近的露出支承面和遮挡方块。转角和立交可能多次采样同一列。默认 `--width 1 --height 2 --tolerance 0.5`。正交道路宜用奇数宽度。圆形端部可覆盖弯道外侧，`--flat-ends` 在端点横断面截断，适合连续变坡。
+
+`--layers` 保留同一列的其他层面，`--errors-only` 只保留失败样本。`grade` 表示找不到容差内的支承面，`obstruction` 表示上方有障碍，`outside` 表示所需空间超出选区。`ceiling` 为空表示扫描至选区顶部，净高只给出已知下限。检查复用寻路的碰撞近似，不模拟跳跃轨迹。
+
+## 批量检查
+
+`batch` 共用输入、叠加层和分页缓存。`--queries` 接收以自选名称为键的 JSON 文件，`-` 表示标准输入。每个值都使用 [Starlark 检查](../designer/script.md#检查合成结果)的查询格式。任一检查失败时，仍会给出其他检查的报告。非法查询使整次调用报错。
+
+```powershell
+@'
+{
+  "supports": {"op":"check","connected":true,"strict":true},
+  "access": {"op":"walk","points":[[126,63,359],[184,71,349]],"minY":60,"maxY":95,"path":true},
+  "deck": {"op":"corridor","points":[[126,63,359],[130,63,359]],"height":3,"width":3,"tolerance":0.5,"flatEnds":true,"errorsOnly":true}
+}
+'@ | & $inspect batch $source --plan $plan --queries -
+```
+
+## 准备快照与导出副本
+
+以下沿用[街区示例](../designer/examples/README.md)的选区、相机和脚本。换地块时先[勘察](survey.md)，修改坐标和保护区，使用匹配的客户端 JAR。`$save` 指向已关闭的存档，`$clientJar` 指向客户端。所有输出路径使用新名称。
+
+```powershell
+cargo build --locked --release -p violet-renderer -p violet-designer --bins
+$render = '.\target\release\violet-renderer.exe'
+$region = 'designer/examples/district.json'
+New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
+& .\target\release\violet-survey.exe --save $save --min '-108,48,183' --max '292,160,583' --surface --ignore foliage --find 'rail,*_rail,*_door,*_sign' --json "$work/survey.json" --png "$work/survey.png"
+& $render --save $save --jar $clientJar --region $region --prepare $source
+if ($LASTEXITCODE) { throw '快照生成失败' }
+& .\target\release\violet-designer.exe --scene $source --script designer/examples/district.star --out $plan --bundle --save-project "$work/design.violet"
+if ($LASTEXITCODE) { throw '生成方案失败' }
+& $inspect check $source --plan $plan --strict --connected
+if ($LASTEXITCODE) { throw '请检查方案报告' }
+& $render --save $save --jar $clientJar --region $region --plan $plan --relight --output "$work/proposal.png"
+```
+
+`--bundle` 另写出 `plan.reverse.json`、`plan.report.json` 和 `plan.steps.csv`。逆向方案仅恢复这些位置的方块。原状态含当前注册表无法回放的方块时，报告会列出 `unsupportedReverseStates`。施工表按可见图层分阶段，在每个阶段内按 Y、Z、X 排序。统计以方块位置为单位。预览时用 `--relight` 重算照明。
+
+确认方案后用 [violet-apply](apply.md) 写入新目录。再次从磁盘准备相同选区，独立验证回读结果。
+
+```powershell
+$newSave = Join-Path (Split-Path $save) 'District export'
+$opts = @('--save', $save, '--plan', $plan, '--out', $newSave, '--name', '街区副本', '--view', '233,145,517,137,25')
+& .\target\release\violet-apply.exe @opts --dry-run
+if ($LASTEXITCODE) { throw '存档预演失败' }
+& .\target\release\violet-apply.exe @opts
+if ($LASTEXITCODE) { throw '生成副本失败' }
+& $render --save $newSave --jar $clientJar --region $region --prepare "$work/exported"
+if ($LASTEXITCODE) { throw '回读失败' }
+& $inspect verify $source "$work/exported" --plan $plan
+if ($LASTEXITCODE) { throw '导出与方案不一致' }
+& $render --scene "$work/exported" --relight --output "$work/exported.png"
+```
+
+`verify` 要求选区、尺寸和世界数据版本相同。逐格比对原始输入叠加方案后的预期状态与导出结果，报告差异数和前 8 例，另检查方块实体位置。调色板顺序、生物群系和光照字节不参与比较，不校验完整实体 NBT。

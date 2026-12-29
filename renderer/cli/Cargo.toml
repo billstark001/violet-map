@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 violet-core.workspace = true
+violet-design.workspace = true
 violet-gpu.workspace = true
 anyhow.workspace = true
 wgpu.workspace = true

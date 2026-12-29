@@ -4,7 +4,7 @@
 
 - 用 [LightingReference.java](../tools/LightingReference.java) 调用 26.4.1 客户端的 `BlockModelLighter`，对照一组楼梯的 24 个顶点。额外抽查六个方向、64 组局部面与光场组合的 1,536 个顶点，AO 亮度和两路光照与客户端一致。这里比较光照结果，未做完整游戏画面的像素比对。
 - `pnpm run test:transparency` 读取 WebGPU 画布像素。在白色无染色面上，主世界零光照为 RGB (24, 24, 24)，下界零光照为 (96, 80, 66)，主世界午夜满天空光为 (71, 71, 129)。同一批几何还验证了环境雾和视距雾。
-- [离线模型检查](../tools/check-models.py) 在 26.1.2 和 26.4.1 分别检查 1,170 和 1,313 个 blockstate 文件。两版均没有未解释的空模型或缺失的必需部件贴图。静态部件共覆盖 153 个 ID，使用 48 份几何模板。
+- [离线模型检查](../core/src/bin/violet-check-models.rs) 在 26.1.2 和 26.4.1 分别检查 1,170 和 1,313 个 blockstate 文件。两版均没有未解释的空模型或缺失的必需部件贴图。静态部件共覆盖 153 个 ID，使用 48 份几何模板。
 - 在 Metal 上比较合成区块。相同状态的箱子、末影箱、潜影盒、钟、告示牌和幽匿感测体，在有无方块实体记录的两排都可见。增加箱子物品后，同一版本的 PNG 字节相同。另一组合成区块包含干湿半砖、楼梯、栅栏、海泡菜和潮涌核心，以及气泡柱、海草和含水光源方块。含水光源的亮度属性不会再改变水面高度。用户反馈的原始存档和坐标未知。
 - 资源发布器直接导入两版完整客户端，按高度排布图集并裁去空行。26.1.2 为 2048 × 1856，26.4.1 为 2048 × 1904。按 RGBA8 计算，后者在生成 mipmap 前占 14.875 MiB。此前的正方形排布会升至 4096 × 4096，超过 32 MiB 生成预算。
 
@@ -80,7 +80,7 @@ Node 26.8.1，选区 A 横向覆盖的 64 列，包含各列的完整垂直范�
 $env:RAYON_NUM_THREADS = '4'
 $env:VIOLET_GPU_WARM_MS = '0'
 $raw = @('--save', $save, '--jar', $jar, '--region', $region, '--gpu', 'nvidia')
-python renderer/bench/vanilla.py --exe $main --exe $head --exe $new --out measurements.json -- @raw
+node renderer/bench/vanilla.mjs --exe $main --exe $head --exe $new --out measurements.json -- @raw
 & $new @raw --audit 128
 & $main @raw --prepare snapshot-main
 & $head @raw --prepare snapshot-head

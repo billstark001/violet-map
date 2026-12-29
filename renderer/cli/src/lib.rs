@@ -1,6 +1,8 @@
 //! Shared native off-screen frame preparation, submission and PNG readback.
 pub mod discovery;
 pub mod output;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod style;
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

@@ -1,8 +1,8 @@
-# 灯港街区的生成与增量预览
+# 街区的生成与增量预览
 
 本文记录设计器首次迁移时的基线（`7e40073`）。后续已改为增量注册材质并为 Windows Intel 核显加入短时保活。当前行为和复测结果见[材质与空闲预览](materials.md)。
 
-比较 [Python 脚本](../cli/design/wupa.py) 与 [Starlark 脚本](../designer/examples/wupa.star)。两条路径使用同一份 Wupa 原始选区快照、同一机位与原生 wgpu 渲染器。原存档没有参与写入。结果是本机的工作负载对比，不能用于推断两种语言的通用性能。
+当时比较了已退役的 Python 生成器与 [Starlark 脚本](../designer/examples/district.star)。两条路径使用同一份原始选区快照、同一机位与原生 wgpu 渲染器。原存档没有参与写入。结果是本机的工作负载对比，不能用于推断两种语言的通用性能。
 
 ## 测试条件
 
@@ -62,17 +62,38 @@
 - 独立更改 `hall_roof`、`clock_roof`、`lodge_roof`、`market_colour`、`shop_floors`、`tree_height`，相对默认方案分别变化 181、145、231、132、765、2,166 格。每一项都用无缓存全量生成再次比较。
 - 重新打开保存的工程后，方案、分支、撤销和重做均可恢复。默认、红砖、双屋顶合并三版各跑一次静态检查与 30 个步行点的无偏移寻路。三版均无错误或警告，29 段均连通。检查覆盖有限，不能证明游戏中所有放置顺序均可执行。
 
-## 复现
+## 复测当前设计器
 
-在 `renderer/` 下使用 [原始选区](../cli/design/wupa.json)。`$site` 指向含 `original/`、`plan.json` 和 `built/` 的目录。其中 `plan.json` 由旧版 Python 生成，`built/` 是按同一选区从之前导出的独立副本制备的快照。原始与建成快照须与制备时的世界状态一致。两次基准的输出目录均需使用新路径。
+在 `renderer/` 运行[独立回归](../designer/examples/README.md#验证)。默认测试使用裁剪后的输入，并将结果与迁移前的方案摘要比对。
 
 ```powershell
-cargo build --release --locked -p violet-renderer -p violet-designer
-$site = 'results/wupa'
-$env:VIOLET_WUPA_DIR = (Resolve-Path $site).Path
-cargo test --locked --release -p violet-designer --test wupa -- --include-ignored
-python -B designer/bench.py --site $site --jar $clientJar --gpu nvidia --cold 9 --runs 20 --idle-ms 310 --out results/test-rtx
-python -B designer/bench.py --site $site --jar $clientJar --gpu intel --cold 0 --runs 20 --idle-ms 310 --out results/test-uhd
+cargo test --locked --release -p violet-designer --test district
 ```
 
-[测试脚本](../designer/bench.py) 保留每个样本、适配器信息、哈希与调色板试验结果到 `samples.json`。输入快照与输出位图不入库。
+[性能测试](../designer/bench.mjs) 通过 Node.js 启动当前的原生设计器与 Starlark 脚本。上面的旧版时间保留作历史对照。需要匹配的完整选区快照和客户端 JAR。按[选区文件](../designer/examples/district.json)准备 `$site/original`，两次输出使用各自的新目录。
+
+```powershell
+cargo build --release --locked -p violet-designer
+$site = 'results/district'
+node designer/bench.mjs --site $site --jar $clientJar --gpu nvidia --cold 9 --runs 20 --idle-ms 310 --out results/test-rtx
+node designer/bench.mjs --site $site --jar $clientJar --gpu intel --cold 0 --runs 20 --idle-ms 310 --out results/test-uhd
+```
+
+脚本保存逐次样本、适配器信息、图片摘要与调色板试验结果到 `samples.json`。冷启动独立生成和导出施工套件。常驻预览比较增量修改与独立进程的方案和 PNG，并验证回滚。
+
+## 半透明表面的重复性
+
+在 Windows Intel UHD 上，旧版同一相机连续绘制 36 帧得到两种 PNG。像素 (289, 364) 的绿色通道在 221 和 222 之间变化。该像素透过多层玻璃，背景和深度边界保持一致，最早的差异出现在光学厚度的半精度混合结果中。
+
+只对片元输入做半精度舍入可以稳定上述机位，但在合成的 1,024 个区段中依然会出现波动。原生管线现在对支持每采样点 64 字节颜色附件的 Windows Intel 集显启用 `RGBA32Float` 光学厚度和颜色累积。四张厚度纹理和一张颜色纹理共用同一精度，在 960 × 720 下合计增加 26.37 MiB。绘制次数和读回量不变，浏览器、其他适配器和只支持较小附件预算的设备继续使用原格式。
+
+修正后同一机位连续绘制 128 帧，PNG 逐字节一致。相对旧版首帧，960 × 720 图中有 185 个像素变化，单通道最大差为 1。RTX 3060 Laptop 的同机位对照保持逐字节一致。
+
+在本机 Intel UHD 上用 Vulkan 交替运行新旧进程，每轮交换先后顺序。各预热 24 帧后，固定上述机位各测 120 帧，计入读回，关闭 PNG 编码。旧版和新版的帧耗时中位数分别为 5.491 和 5.528 ms，P95 分别为 6.056 和 6.056 ms。这个结果只覆盖该分辨率下连续绘制静态场景的情况。
+
+`bench.mjs` 在计时区间外对默认屋面与砖顶各连续绘制 32 帧，逐帧核对完整 PNG 的 SHA-256。增量更新、重新生成和回滚继续用原有标准核验。任一摘要不符时，`checks.failures` 保留两组摘要，进程以非零状态退出。另可独立运行不依赖存档或客户端的 [RGBA 回读测试](../gpu/tests/oit.rs)。
+
+```powershell
+$env:VIOLET_TEST_GPU = 'intel'
+cargo test --release --locked -p violet-gpu --test oit -- --ignored
+```

@@ -109,7 +109,7 @@ fn only_names<'v>(value: Value<'v>) -> Result<Option<&'v [Value<'v>]>> {
 }
 
 fn name(state: &str) -> &str {
-    state.split_once('[').map_or(state, |(base, _)| base)
+    violet_design::connections::Block::new(state).kind
 }
 
 fn write(host: &mut Host, at: Point, material: &str, only: Option<&[Value]>) -> Result<bool> {
@@ -254,8 +254,7 @@ fn violet(builder: &mut GlobalsBuilder) {
     }
 
     fn changed(x: i32, y: i32, z: i32, eval: &mut Evaluator) -> anyhow::Result<bool> {
-        let host = &*invocation(eval)?.host;
-        Ok(host.get([x, y, z])? != host.original([x, y, z])?)
+        invocation(eval)?.host.changed([x, y, z])
     }
 
     fn changed_positions(eval: &mut Evaluator) -> anyhow::Result<Vec<(i32, i32, i32)>> {
@@ -351,13 +350,24 @@ fn violet(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
-    fn surface(x: i32, z: i32, start: i32, eval: &mut Evaluator) -> anyhow::Result<i32> {
+    fn surface(
+        x: i32,
+        z: i32,
+        start: i32,
+        #[starlark(default = NoneType)] ignore: Value,
+        eval: &mut Evaluator,
+    ) -> anyhow::Result<i32> {
+        let ignore = only_names(ignore)?;
         let host = &mut *invocation(eval)?.host;
         for offset in 0..4096 {
             let y = start.checked_sub(offset).context("surface Y overflow")?;
             host.charge(1)?;
             let key = name(host.get([x, y, z])?);
-            if !AIR.contains(&key) && !PLANTS.contains(&key) {
+            let skip = match ignore {
+                Some(names) => names.iter().any(|v| v.unpack_str() == Some(key)),
+                None => AIR.contains(&key) || PLANTS.contains(&key),
+            };
+            if !skip {
                 return Ok(y);
             }
         }
@@ -368,5 +378,18 @@ fn violet(builder: &mut GlobalsBuilder) {
         let host = &mut *outer(eval)?.host;
         let data = command_data(host, spec)?;
         host.brush(data)
+    }
+
+    fn normalize_state(block: &str, eval: &mut Evaluator) -> anyhow::Result<String> {
+        invocation(eval)?.host.charge(block.len())?;
+        Host::normalize(block)
+    }
+
+    // The result depends on the complete stack, including changes made by
+    // other components. Evaluate it outside individually cached callbacks.
+    fn inspect(query: Value, eval: &mut Evaluator) -> anyhow::Result<Json> {
+        let host = &mut *outer(eval)?.host;
+        let request = serde_json::from_value(command_data(host, query)?)?;
+        host.inspect(request)
     }
 }

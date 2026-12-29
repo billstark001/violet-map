@@ -124,7 +124,7 @@ fn script_protection_and_host_budget_are_enforced() -> Result<()> {
 
 #[test]
 fn compiles_example() -> Result<()> {
-    Program::load(Path::new("examples/wupa.star"))?;
+    Program::load(Path::new("examples/district.star"))?;
     Ok(())
 }
 
@@ -314,5 +314,60 @@ def build():
     assert!(message.contains("width") && message.contains("widht"));
     assert!(!message.contains("enabled"));
     program.build(&json!({"enabled":false}), &mut world()?)?;
+    Ok(())
+}
+
+#[test]
+fn crossing_example_rejects_a_low_beam() -> Result<()> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/crossing.star");
+    let program = Program::load(&path)?;
+    let mut host = world()?;
+    program.build(&json!({}), &mut host)?;
+    assert_eq!(host.get([0, 4, 0])?, "oak_log[axis=z]");
+    let error = program
+        .build(&json!({"clearance":2}), &mut world()?)
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("insufficient clearance"));
+    Ok(())
+}
+
+#[test]
+fn composed_inspections_see_changes_and_abort_invalid_designs() -> Result<()> {
+    let files = Fixture::new()?;
+    let entry = files.write(
+        "route.star",
+        r#"load("@violet/ops.star", "assert_clearance", "assert_walkable", "assert_supported", "door", "state")
+def build():
+    layer("ground", "site")
+    box((-4, 0, -1), (4, 0, 1), "stone")
+    start = (-4, 1, 0)
+    end = (4, 1, 0)
+    if normalize_state("minecraft:oak_log") != "oak_log[axis=y]":
+        fail("missing default")
+    if state("stone") != "stone":
+        fail("unexpected property list")
+    door(0, 1, 1, "east")
+    if surface(0, 1, 3, ignore=AIR + ["spruce_door"]) != 0:
+        fail("ignore list was not applied")
+    if assert_walkable(start, end, path=True)["segments"][0]["steps"] != 8:
+        fail("wrong path")
+    put(0, 2, 0, "glass")
+    if inspect({"op":"corridor", "points":[start,end]})["failures"] != 1:
+        fail("inspection missed the beam")
+    if not param("obstruct", False):
+        put(0, 2, 0, "air")
+    assert_clearance([start, end], width=3, flat_ends=True)
+    assert_supported()
+"#,
+    )?;
+    let program = Program::load(&entry)?;
+    program.build(&json!({}), &mut world()?)?;
+    let error = program
+        .build(&json!({"obstruct":true}), &mut world()?)
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("insufficient clearance"),
+        "{error}"
+    );
     Ok(())
 }

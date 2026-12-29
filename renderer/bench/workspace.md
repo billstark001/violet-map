@@ -2,7 +2,7 @@
 
 本页记录历史版本。复现文末的 Worker 对比命令请检出 `5ddb10b`。当前地图的 WebGPU 与旧版显示层对照见[显示层迁移实测](display.md)。
 
-对照基线为 `4e215e4`。同一台 Windows 笔记本，Intel UHD Graphics 与 GeForce RTX 3060 Laptop，建筑取自 Surv#Vanilla 的主世界，图像均为 960 × 720。保存原始计时与哈希，不随仓库分发存档、资源包、生成网格或截图。
+对照基线为 `4e215e4`。同一台 Windows 笔记本，Intel UHD Graphics 与 GeForce RTX 3060 Laptop，建筑取自示例存档的主世界，图像均为 960 × 720。保存原始计时与哈希，不随仓库分发存档、资源包、生成网格或截图。
 
 ## 地图生产 Worker
 
@@ -51,7 +51,7 @@ pnpm --dir ../violet-js-benchmark install --frozen-lockfile
 pnpm --dir ../violet-js-benchmark --filter '@violet-map/web...' build
 $baseline = (Get-ChildItem ../violet-js-benchmark/packages/web/dist/assets/meshWorker-*.js).FullName
 New-Item -ItemType Directory -Force renderer/results | Out-Null
-$region = Get-Content renderer/bench/surv.json -Raw | ConvertFrom-Json
+$region = Get-Content renderer/bench/sample-building.json -Raw | ConvertFrom-Json
 $region.origin[1] = -64
 $region.size[1] = 384
 $region | ConvertTo-Json -Depth 8 | Set-Content renderer/results/full.json -Encoding utf8NoBOM
@@ -60,7 +60,7 @@ cargo build --release --locked --bins --examples
 $exe = 'target/release/violet-renderer.exe'
 & $exe --save $save --jar $jar --region results/full.json --prepare results/full
 Pop-Location
-$argsWeb = @('--dimension', "$save/dimensions/minecraft/overworld", '--fixture', 'renderer/results/full', '--region', 'renderer/bench/surv.json', '--baseline', $baseline)
+$argsWeb = @('--dimension', "$save/dimensions/minecraft/overworld", '--fixture', 'renderer/results/full', '--region', 'renderer/bench/sample-building.json', '--baseline', $baseline)
 node scripts/bench/renderer.mjs @argsWeb --cold --runs 7 --out renderer/results/cold-browser
 node scripts/bench/renderer.mjs @argsWeb --turns 61 --runs 7 --out renderer/results/rotations
 node scripts/bench/renderer.mjs @argsWeb --cold --high --turns 31 --runs 5 --out renderer/results/high

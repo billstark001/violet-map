@@ -140,7 +140,7 @@ fn changing_a_directory_layer_invalidates_models_and_assets() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires local Java client and matching Surv save"]
+#[ignore = "requires local Java client and matching sample save"]
 fn adjacent_selections_match_independent_loads() -> Result<()> {
     let mut input = Input {
         save: Some(std::env::var("VIOLET_MCA_TEST_SAVE")?.into()),

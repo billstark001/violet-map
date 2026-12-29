@@ -2,6 +2,8 @@
 mod audit;
 #[cfg(target_arch = "wasm32")]
 mod browser;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod sun;
 use crate::{
     culling::{Bounds, Cull, DrawStats, Frustum},
     pipeline::{Material, PHASES, Phase, Pipelines, oit_shader},
@@ -16,6 +18,8 @@ use std::{
     sync::{Arc as SharedPtr, MutexGuard, mpsc},
     time::{Duration, Instant},
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use sun::{Filter, Style, Sun};
 use violet_core::{
     atlas::Atlas,
     scene::Scene,
@@ -43,6 +47,10 @@ pub struct Gpu {
     atlas_bytes: u64,
     sections: Vec<ResidentSection>,
     origins: Buffer,
+    #[cfg(not(target_arch = "wasm32"))]
+    revision: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    animation: sun::Animation,
 }
 
 /// A previous atlas and its animation table, retained by their bind groups.
@@ -51,6 +59,8 @@ pub struct AtlasBinding {
     owner: SharedPtr<Shared>,
     groups: [BindGroup; 5],
     bytes: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    animation: sun::Animation,
 }
 
 /// One renderer for every scene in a session. No references back
@@ -63,6 +73,8 @@ struct Shared {
     camera: Buffer,
     lightmap: crate::lightmap::Lightmap,
     pipelines: Pipelines,
+    #[cfg(not(target_arch = "wasm32"))]
+    daylight: Option<sun::Daylight>,
     targets: Targets,
     #[cfg(target_arch = "wasm32")]
     surface: Surface<'static>,
@@ -195,21 +207,33 @@ pub(crate) fn texture(
     })
 }
 
-fn scene_pipelines(device: &Device, format: TextureFormat, atomic: bool) -> Pipelines {
-    let shader = oit_shader(device, include_str!("scene.wgsl"), atomic);
-    let vertices = [
+fn scene_vertices() -> [Option<VertexBufferLayout<'static>>; 2] {
+    const ATTRS: [VertexAttribute; 5] =
+        vertex_attr_array![0=>Uint16x4,1=>Unorm8x4,2=>Float32x2,4=>Unorm8x2,5=>Uint8x2];
+    [
         Some(VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: VertexStepMode::Vertex,
-            attributes: &vertex_attr_array![0=>Uint16x4,1=>Unorm8x4,2=>Float32x2,4=>Unorm8x2,5=>Uint8x2],
+            attributes: &ATTRS,
         }),
         Some(VertexBufferLayout {
             array_stride: 12,
             step_mode: VertexStepMode::Instance,
             attributes: &vertex_attr_array![3=>Float32x3],
         }),
-    ];
-    Pipelines::new(device, format, atomic, &shader, None, &vertices)
+    ]
+}
+
+fn scene_pipelines(device: &Device, format: TextureFormat, atomic: bool) -> Pipelines {
+    let shader = oit_shader(device, crate::pipeline::VANILLA, atomic);
+    Pipelines::new(
+        device,
+        format,
+        atomic,
+        &shader,
+        crate::pipeline::Extra::None,
+        &scene_vertices(),
+    )
 }
 
 pub struct ContextGpu {
@@ -277,7 +301,7 @@ impl ContextGpu {
         adapter: &Adapter,
         info: &AdapterInfo,
     ) -> Result<DeviceDescriptor<'static>> {
-        // The four bin targets use 4 * 8 bytes/sample. A compatibility
+        // The four bin targets need at least 4 * 8 bytes/sample. A compatibility
         // adapter can also lack vertex-stage storage for the animation table.
         let limits = adapter.limits();
         ensure!(
@@ -304,13 +328,24 @@ impl ContextGpu {
         } else {
             Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
         };
+        // Repeated RGBA16F blends on Intel UHD can produce different optical
+        // thicknesses for identical draws. The depth pass already requires
+        // 32-bit float blending. Request room for four such targets together.
+        let wide = crate::targets::wide_bins(info, limits.max_color_attachment_bytes_per_sample);
         Ok(DeviceDescriptor {
             label: Some("Violet renderer"),
             required_features,
             required_limits: Limits {
                 max_color_attachments: 4,
+                max_color_attachment_bytes_per_sample: if wide {
+                    crate::targets::WIDE_BIN_BYTES
+                } else {
+                    32
+                },
                 max_storage_buffers_in_vertex_stage: 1,
-                max_sampled_textures_per_shader_stage: 7,
+                max_sampled_textures_per_shader_stage: limits
+                    .max_sampled_textures_per_shader_stage
+                    .min(8),
                 ..Default::default()
             },
             ..Default::default()
@@ -319,6 +354,25 @@ impl ContextGpu {
 }
 impl Gpu {
     pub fn new(context: ContextGpu, scene: &Scene) -> Result<Self> {
+        Self::build(
+            context,
+            scene,
+            #[cfg(not(target_arch = "wasm32"))]
+            Style::default(),
+        )
+    }
+
+    /// Compile a session's optional WGSL surface function and directional light.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_style(context: ContextGpu, scene: &Scene, style: Style) -> Result<Self> {
+        Self::build(context, scene, style)
+    }
+
+    fn build(
+        context: ContextGpu,
+        scene: &Scene,
+        #[cfg(not(target_arch = "wasm32"))] style: Style,
+    ) -> Result<Self> {
         let ContextGpu {
             atomic,
             #[cfg(target_arch = "wasm32")]
@@ -361,7 +415,15 @@ impl Gpu {
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        #[cfg(target_arch = "wasm32")]
         let pipelines = scene_pipelines(&device, format, atomic);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (pipelines, daylight) = if style.sun.is_some() || style.shader.is_some() {
+            let (pipelines, light) = sun::Daylight::new(&device, format, atomic, style)?;
+            (pipelines, Some(light))
+        } else {
+            (scene_pipelines(&device, format, atomic), None)
+        };
         let targets = Targets::new(&device, SIZE, atomic);
         let shared = SharedPtr::new(Shared {
             lightmap: crate::lightmap::Lightmap::new(&device),
@@ -373,6 +435,8 @@ impl Gpu {
             queue,
             camera,
             pipelines,
+            #[cfg(not(target_arch = "wasm32"))]
+            daylight,
             targets,
             #[cfg(target_arch = "wasm32")]
             surface,
@@ -466,10 +530,16 @@ impl Gpu {
     /// stable sprite IDs, even when repacking moves their UV rectangles.
     pub fn replace_atlas(&mut self, atlas: &Atlas) -> Result<AtlasBinding> {
         let (groups, bytes) = Self::bind_atlas(&self.shared, atlas)?;
+        self.invalidate_shadows();
         Ok(AtlasBinding {
             owner: self.shared.clone(),
             groups: std::mem::replace(&mut self.groups, groups),
             bytes: std::mem::replace(&mut self.atlas_bytes, bytes),
+            #[cfg(not(target_arch = "wasm32"))]
+            animation: std::mem::replace(
+                &mut self.animation,
+                sun::Animation::new(&self.shared, atlas),
+            ),
         })
     }
 
@@ -481,6 +551,11 @@ impl Gpu {
         );
         self.groups = previous.groups;
         self.atlas_bytes = previous.bytes;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.animation = previous.animation;
+        }
+        self.invalidate_shadows();
     }
 
     fn bind_scene(
@@ -509,11 +584,15 @@ impl Gpu {
         Ok(Self {
             info,
             init,
+            #[cfg(not(target_arch = "wasm32"))]
+            animation: sun::Animation::new(&shared, &scene.atlas),
             shared,
             groups,
             atlas_bytes,
             sections,
             origins,
+            #[cfg(not(target_arch = "wasm32"))]
+            revision: sun::revision(),
         })
     }
 
@@ -568,7 +647,15 @@ impl Gpu {
         ));
     }
 
+    fn invalidate_shadows(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.shared.daylight.is_some() {
+            self.revision = sun::revision();
+        }
+    }
+
     pub fn replace(&mut self, id: usize, mesh: SectionMesh) {
+        self.invalidate_shadows();
         self.sections[id].replace(mesh, &self.shared.device, |buffer, bytes| {
             self.shared.queue.write_buffer(buffer, 0, bytes);
         });
@@ -602,6 +689,7 @@ impl Gpu {
             }
             return Ok(());
         }
+        self.invalidate_shadows();
         let shared = &self.shared;
         let mut staging = shared.uploads.lock().unwrap();
         let mut encoder = shared
@@ -685,6 +773,10 @@ impl Gpu {
                 label: Some("Violet frame"),
             });
         let indices = shared.indices.lock().unwrap().clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(light) = &shared.daylight {
+            stats.shadow = light.prepare(self, tick, &mut encoder, indices.as_ref());
+        }
         let background = Color {
             r: 213. / 255.,
             g: 231. / 255.,
@@ -700,6 +792,10 @@ impl Gpu {
             if step == Phase::Composite {
                 pass.draw(0..3, 0..1);
             } else {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(light) = &shared.daylight {
+                    pass.set_bind_group(1, &light.group, &[]);
+                }
                 let Some(indices) = &indices else {
                     continue;
                 };

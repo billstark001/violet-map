@@ -15,7 +15,7 @@ use violet_core::{
     source::{Cache, SpriteIndex},
 };
 use violet_design::{Base, Projection, state_text};
-use violet_gpu::gpu::Gpu;
+use violet_gpu::gpu::{Gpu, Style};
 use violet_renderer::{Request, discovery::Discovery, render, validate_frame};
 
 use crate::materials::Resident;
@@ -24,6 +24,7 @@ pub struct Preview {
     scene: PathBuf,
     packs: Vec<PathBuf>,
     device: String,
+    style: Style,
     cache: Cache,
     extra: BTreeSet<String>,
     transaction: bool,
@@ -35,12 +36,14 @@ impl Preview {
         scene: PathBuf,
         packs: Vec<PathBuf>,
         device: String,
+        style: Style,
         extra: BTreeSet<String>,
     ) -> Self {
         Self {
             scene,
             packs,
             device,
+            style,
             extra,
             transaction: false,
             opened_in_transaction: false,
@@ -119,7 +122,9 @@ impl Preview {
             wgpu::Backends::VULKAN
         };
         let (context, _, _) = Discovery::Auto.open(&self.device, backend)?;
-        let gpu = Gpu::new(context, &world)?;
+        // A rollback can drop the resident scene. Reopening must use the
+        // original source even if the shader file has changed on disk.
+        let gpu = Gpu::with_style(context, &world, self.style.clone())?;
         Ok(Resident::new(world, gpu, ids, index, view))
     }
     pub fn draw(

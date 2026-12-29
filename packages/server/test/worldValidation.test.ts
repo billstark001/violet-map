@@ -125,7 +125,7 @@ test('world HTTP mutations reject malformed input without partial worlds and pre
   });
   assert.equal(uploaded.status, 200);
   assert.deepEqual(await services.mounts.worlds.read('foo/test.bin'), new Uint8Array([42]));
-  for (const name of ['Ancient City Restoration', 'Surv#Vanilla', '世界', 'a%20b']) {
+  for (const name of ['Ancient City Restoration', 'Demo#Vanilla', '世界', 'a%20b']) {
     const created = await app.request('/api/admin/worlds', {
       method: 'POST',
       headers,

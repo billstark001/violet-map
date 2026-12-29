@@ -1,20 +1,20 @@
 # Violet Designer
 
-在只读的 Violet 快照上设计建筑。Rust 负责图层合成、原生画笔、历史记录、施工文件和 wgpu 预览。Starlark 负责组合构件、声明参数和编排地块。生成、保存和导出不初始化显卡。Python 只用于对照旧版与独立复核。
+在只读的 Violet 快照上设计建筑。Rust 负责图层合成、原生画笔、历史记录、施工文件和 wgpu 预览。Starlark 负责组合构件、声明参数和编排地块。生成、保存和导出不初始化显卡。基准测试脚本负责启动原生进程并收集计时。
 
-[灯港与果园示例](examples/README.md) · [Starlark 接口](script.md) · [画笔、场与选择器](../design/brushes.md) · [实测](../bench/design.md) · [写入新存档](../cli/apply.md)
+[示例](examples/README.md) · [Starlark 接口](script.md) · [画笔、场与选择器](../design/brushes.md) · [方案检查与回读](../cli/inspect.md) · [实测](../bench/design.md) · [写入新存档](../cli/apply.md)
 
 ## 快速开始
 
-在 `renderer/` 下使用 PowerShell 7。灯港示例需要当时未改动的 Wupa 选区，已有 `results/wupa/original` 可跳过准备快照。目标文件和目录应位于存档外。请用与存档匹配的客户端 JAR。示例使用 26.3。
+在 `renderer/` 下使用 PowerShell 7。街区示例依赖匹配的原始地形和既有建筑，已有 `results/district/original` 可跳过准备快照。如果只想验证脚本，可运行 [离线回归测试](examples/README.md#验证)，无需存档或客户端。目标文件和目录应位于存档外。请用与存档匹配的客户端 JAR。示例使用 26.3。
 
 ```powershell
 cargo build --release --locked -p violet-renderer -p violet-designer
 $design = '.\target\release\violet-designer.exe'
-$scene = 'results/wupa/original'
-$script = 'designer/examples/wupa.star'
+$scene = 'results/district/original'
+$script = 'designer/examples/district.star'
 # 只在需要生成新快照时运行。$save 和 $clientJar 分别指向原存档和 Minecraft JAR
-.\target\release\violet-renderer.exe --save $save --jar $clientJar --region cli/design/wupa.json --prepare $scene
+.\target\release\violet-renderer.exe --save $save --jar $clientJar --region designer/examples/district.json --prepare $scene
 
 # 新建一个输出目录，每个方案和工程文件使用独立路径
 New-Item -ItemType Directory results/workshop -ErrorAction Stop
@@ -74,10 +74,12 @@ New-Item -ItemType Directory results/workshop -ErrorAction Stop
 
 `preview` 共用原生渲染器的设备发现、区块光照、网格、wgpu 绘制和 PNG 编码。默认返回 PNG 数据 URL，传 `path` 则写入文件，传 `frame.encode:false` 可跳过编码，仍包含 GPU 回读。`full:true` 强制重建所有网格。差异基于最后一张成功绘制的图，途中可以跨多次编辑和分支切换。返回 `changed` 是发生变化的格数，`dirty` 是重做网格的分区数，可能因相邻面和光照传播增多。
 
+可在 `--serve` 启动参数加上 `--sun 98,66 --shader shaders/aerial.wgsl`。同一进程的预览共用[日照和材质设置](../shaders/README.md)。第一次预览才创建设备并编译程序，设计、事务和导出仍可离线执行。
+
 首次预览初始化场景。配合 `--jar` 可在后续预览中按需注册缺少的状态。`registered` 是这次追加的状态数，`materialMs` 包含解析和安排上传的 CPU 耗时，`atlasChanged` 表示替换或恢复了图集。复用已有纹理的状态无需上传新图集。资源包有改动时需重启设计会话。可重复传 `--palette 方案.json` 在首帧预载备选状态。
 
 对已打开的预览，事务内第一次换图集时保留原绑定。`rollback` 恢复旧材质和受影响的方块，下一次预览才更新网格。若首次预览就在草稿内，回滚会丢弃该场景。普通撤销、重做和切换分支保留已注册材质。精确比较像素时应使用相同的材质集合、显卡和动画时刻。
 
 Windows Intel 核显在回读后默认短暂保活 2.5 秒。可在启动进程前设置 `$env:VIOLET_GPU_WARM_MS = '0'` 关闭，或以毫秒调整窗口。见[双卡实测与开销](../bench/materials.md)。
 
-本阶段的方块状态与连接规则沿用本地注册表和灯港约定。没有模拟游戏全部更新顺序、掉落、红石、NBT 或材料消耗。设计完成后可用 [静态和步行检查](../cli/design/README.md) 复核。
+设计器使用本地方块注册表和连接规则。请在施工前复核支撑和通行条件。游戏内的更新顺序、掉落、红石、NBT 与材料消耗仍需另行检查。

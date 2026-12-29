@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn scene_command_fields_are_checked_before_loading() {
         let load: Load = serde_json::from_value(json!({
-            "id":"hall", "mode":"load", "region":"bench/surv-hall.json", "encode":false,
+            "id":"hall", "mode":"load", "region":"bench/sample-hall.json", "encode":false,
             "camera":{"eye":[-412,107,164],"target":[-450,70,236],"fov":48}
         }))
         .unwrap();

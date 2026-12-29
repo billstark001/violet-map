@@ -18,6 +18,17 @@ pub struct DrawStats {
     pub batches: u32,
     pub triangles: u32,
     pub pass_triangles: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<ShadowStats>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShadowStats {
+    pub size: u32,
+    pub cached: bool,
+    /// Additional triangles submitted to the light pass on this frame.
+    pub triangles: u32,
 }
 
 #[derive(Default)]

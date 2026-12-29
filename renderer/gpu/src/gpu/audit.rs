@@ -98,6 +98,10 @@ impl Gpu {
 
     pub fn audit(&mut self, camera: &Camera, count: usize) -> Result<Value> {
         ensure!(
+            self.shared.daylight.is_none(),
+            "Visibility audit requires the default scene shader"
+        );
+        ensure!(
             (1..=10000).contains(&count),
             "--audit expects 1..10000 samples per group"
         );

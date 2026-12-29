@@ -1,6 +1,7 @@
 //! Fields and masks are deliberately evaluated within the Rust scan. No
 //! script callback, random stream or mutable lookup can affect iteration order.
 use super::{Host, P, add, in_bounds, neighbors};
+use crate::connections::Block;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -10,11 +11,10 @@ use std::{
 use violet_core::{plan::parse_state, resources::matches};
 
 pub(super) fn name(s: &str) -> &str {
-    let k = s.split('[').next().unwrap();
-    k.strip_prefix("minecraft:").unwrap_or(k)
+    Block::new(s).kind
 }
 pub(super) fn air(s: &str) -> bool {
-    crate::materials::AIR.contains(&name(s))
+    Block::new(s).air()
 }
 
 pub(super) type Props = BTreeMap<String, String>;
@@ -37,14 +37,10 @@ pub(super) fn state(k: &str, props: Props) -> String {
 pub(super) fn preserve(old: &str, desired: &str) -> Result<String> {
     let mut dest = properties(desired)?;
     let src = properties(old)?;
-    let explicit = desired
-        .split_once('[')
-        .map_or("", |(_, fields)| fields.trim_end_matches(']'));
+    let explicit = Block::new(desired);
     for (k, v) in &mut dest {
         if let Some(previous) = src.get(k)
-            && !explicit
-                .split(',')
-                .any(|pair| pair.split_once('=').is_some_and(|(key, _)| key == k))
+            && explicit.property(k).is_none()
         {
             v.clone_from(previous);
         }

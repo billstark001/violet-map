@@ -19,7 +19,7 @@
 
 ## 页面实测
 
-在 Windows 上用 Chrome 159.0.8154.113 无头模式打开两个生产构建。只读抽取 Surv#Vanilla 主世界同一建筑的 16 列全高地形和 13 列实体，客户端为 26.1.2。相机从 (−22, 114, 159) 看向 (−66, 81, 75)，视口 960 × 720。每个样本使用全新进程和空浏览器缓存，从导航计时，排除浏览器进程启动。两版共享本机服务，预热一对后交替顺序测七对。系统和驱动缓存未清空。通过 CDP 及 WebGPU 适配器信息核实每轮显卡。
+在 Windows 上用 Chrome 159.0.8154.113 无头模式打开两个生产构建。只读抽取示例存档主世界同一建筑的 16 列全高地形和 13 列实体，客户端为 26.1.2。相机从 (−22, 114, 159) 看向 (−66, 81, 75)，视口 960 × 720。每个样本使用全新进程和空浏览器缓存，从导航计时，排除浏览器进程启动。两版共享本机服务，预热一对后交替顺序测七对。系统和驱动缓存未清空。通过 CDP 及 WebGPU 适配器信息核实每轮显卡。
 
 ### 用户可见进度与 GPU 队列
 
@@ -59,7 +59,7 @@ WASM、适配器、设备和验证行是各自持续时间，Worker 和网格行
 
 ## 受控渲染与正确性
 
-两版各自使用对应生产 Worker 和显示 WASM。区块输入与图集已在内存，从创建 Worker 前计时至读回 960 × 720 RGBA。读取同一批全高区块，在 [64³ 选区](surv.json)内安装网格，启用地图默认 mipmap。每卡交替测七对新进程，每版共 217 次转视角、63 次单列失效重发。每次均包含画布同步读回，单列更新复用原列字节，不涵盖跨列编辑。下表为毫秒，除标注 P95 外均取中位数。
+两版各自使用对应生产 Worker 和显示 WASM。区块输入与图集已在内存，从创建 Worker 前计时至读回 960 × 720 RGBA。读取同一批全高区块，在 [64³ 选区](sample-building.json)内安装网格，启用地图默认 mipmap。每卡交替测七对新进程，每版共 217 次转视角、63 次单列失效重发。每次均包含画布同步读回，单列更新复用原列字节，不涵盖跨列编辑。下表为毫秒，除标注 P95 外均取中位数。
 
 | 工作               | Intel 前 | Intel 后 | RTX 前 | RTX 后 |
 | ------------------ | -------: | -------: | -----: | -----: |
@@ -106,7 +106,7 @@ foreach ($gpu in 'low','high') {
   pnpm exec tsx --conditions=development scripts/bench/display-page.ts --baseline "$old/packages/web/dist" --gpu $gpu --runs 7 --warmups 1
 }
 
-$common = @('--dimension', "$env:VIOLET_MCA_TEST_SAVE/dimensions/minecraft/overworld", '--fixture', 'renderer/results/full', '--region', 'renderer/bench/surv.json', '--baseline', $old, '--baseline-worker', '--cold', '--turns', '31', '--mipmaps')
+$common = @('--dimension', "$env:VIOLET_MCA_TEST_SAVE/dimensions/minecraft/overworld", '--fixture', 'renderer/results/full', '--region', 'renderer/bench/sample-building.json', '--baseline', $old, '--baseline-worker', '--cold', '--turns', '31', '--mipmaps')
 foreach ($vendor in 'intel','nvidia') {
   $card = @('--vendor', $vendor)
   if ($vendor -eq 'nvidia') { $card += '--high' }

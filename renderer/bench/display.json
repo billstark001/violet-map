@@ -3,7 +3,7 @@
   "pages": [
     {
       "args": ["--force-low-power-gpu", "--use-angle=d3d11"],
-      "url": "/?world=surv&viewMode=perspective&x=-22&y=114&z=159&lookAtX=-66&lookAtY=81&lookAtZ=75",
+      "url": "/?world=sample&viewMode=perspective&x=-22&y=114&z=159&lookAtX=-66&lookAtY=81&lookAtZ=75",
       "viewport": {
         "width": 960,
         "height": 720
@@ -165,7 +165,7 @@
     },
     {
       "args": ["--force-high-performance-gpu", "--use-angle=d3d11"],
-      "url": "/?world=surv&viewMode=perspective&x=-22&y=114&z=159&lookAtX=-66&lookAtY=81&lookAtZ=75",
+      "url": "/?world=sample&viewMode=perspective&x=-22&y=114&z=159&lookAtX=-66&lookAtY=81&lookAtZ=75",
       "viewport": {
         "width": 960,
         "height": 720

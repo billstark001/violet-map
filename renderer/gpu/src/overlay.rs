@@ -299,6 +299,7 @@ impl Overlays {
     fn compile(&self) -> Pipelines {
         let device = &self.device;
         let shader = map::shader(device, include_str!("overlay.wgsl"), self.atomic);
+        let accumulation = crate::targets::blend_format(device);
         let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("overlay"),
             bind_group_layouts: &[Some(&self.shared), Some(&self.layout)],
@@ -317,7 +318,7 @@ impl Overlays {
                     format:TextureFormat::Depth32Float,depth_write_enabled:Some(true), depth_compare:Some(CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default(),
                 }),
                 multisample:Default::default(),
-                fragment:Some(FragmentState{module:&shader,entry_point:label,targets:&phase.targets(self.format,self.atomic),compilation_options:Default::default()}),
+                fragment:Some(FragmentState{module:&shader,entry_point:label,targets:&phase.targets(self.format,self.atomic,accumulation),compilation_options:Default::default()}),
                 multiview_mask:None,cache:None,
             })
         };

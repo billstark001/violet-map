@@ -136,6 +136,33 @@ impl Fixture {
 }
 
 #[test]
+fn chunk_status_must_be_full_in_either_format() -> Result<()> {
+    let mut doc = chunk(0, 0);
+    doc.insert("DataVersion", 5141);
+    doc.remove("Status");
+    let edits = section::Column::from([(
+        4,
+        vec![(
+            [1, 64, 1],
+            json!({"name":"minecraft:stone","properties":{}}),
+        )],
+    )]);
+    let edit =
+        |doc: &mut Compound| section::apply(doc, (0, 0), &edits, &mut region::Stats::default());
+    assert!(edit(&mut doc).is_err());
+    doc.insert("status", "minecraft:features");
+    assert!(edit(&mut doc).is_err());
+    doc.insert("Status", "full");
+    assert!(edit(&mut doc).is_err());
+    doc.remove("Status");
+    doc.insert("status", "minecraft:full");
+    assert!(edit(&mut doc)?);
+    assert!(!doc.contains_key("Status"));
+    assert_eq!(doc["status"], Value::String("minecraft:full".into()));
+    Ok(())
+}
+
+#[test]
 fn clone_changes_only_selected_cells_and_invalidates_neighbor_light() -> Result<()> {
     let fixture = Fixture::new()?;
     let save = fixture.0.join("input");

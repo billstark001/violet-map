@@ -50,7 +50,7 @@ const args = [gpu === 'high' ? '--force-high-performance-gpu' : '--force-low-pow
 
 if (process.platform === 'win32') args.push('--use-angle=d3d11');
 
-const url = '/?world=surv&viewMode=perspective&x=-22&y=114&z=159&lookAtX=-66&lookAtY=81&lookAtZ=75';
+const url = '/?world=sample&viewMode=perspective&x=-22&y=114&z=159&lookAtX=-66&lookAtY=81&lookAtZ=75';
 const viewport = { width: 960, height: 720 };
 const results = path.join(project, 'renderer/results');
 
@@ -99,7 +99,7 @@ async function subset(root: string, kind: string) {
         blocks.push(bytes);
         next += range.length / 4096;
       }
-    const dst = path.join(out, 'worlds/surv', file),
+    const dst = path.join(out, 'worlds/sample', file),
       data = Buffer.concat(blocks);
     await fs.mkdir(path.dirname(dst), { recursive: true });
     await fs.writeFile(dst, data);

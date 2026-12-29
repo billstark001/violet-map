@@ -1,5 +1,5 @@
 //! Read a section-aligned selection from a Java world. Decode columns in
-//! parallel but merge in X/Z/Y order so palette IDs match bench/prepare.ts.
+//! parallel but merge in X/Z/Y order to assign palette IDs deterministically.
 mod nbt;
 mod region;
 

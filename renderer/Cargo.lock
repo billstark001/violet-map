@@ -2182,6 +2182,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "flate2",
  "serde",
  "serde_json",
  "starlark",
@@ -2200,6 +2201,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "naga",
+ "pollster",
  "serde",
  "serde_json",
  "violet-core",
@@ -2222,6 +2224,7 @@ dependencies = [
  "serde_json",
  "valence_nbt",
  "violet-core",
+ "violet-design",
  "violet-gpu",
  "wgpu",
 ]
