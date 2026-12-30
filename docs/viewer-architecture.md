@@ -32,6 +32,8 @@ Resource-head requests and body downloads share the same per-caller cancellation
 
 | Owner | Responsibilities |
 | --- | --- |
+| `state/terrainSettings.ts`, `view/terrainView.ts` | Resolve device defaults, world and dimension overrides, session parameters, effective terrain extent and fog limits |
+| `diagnostics/terrainProfiler.ts` | Install and remove synchronous timing probes in a [profile build](loading-performance.md#recording-individual-operations) |
 | `scheduling/chunkView.ts`, `cameraGridTracker.ts` | Camera attention, stable admission, promised full-detail disk, critical rays, desired full/LOD representation |
 | `scheduling/chunkPrediction.ts` | Estimate time to first display and forecast disk centers from horizontal motion |
 | `scheduling/viewportProjection.ts`, `viewportDetail.ts` | Estimate visible screen area and pixels per block, rank optional detail and retain recent upgrades during a turn |
@@ -65,7 +67,7 @@ The server's resource admission/publication budgets remain server-owned. A brows
 
 Every performance profile reserves enough tracked capacity for the entire configured full-detail disk. Completion, cache policy, low attention, neighbor satisfaction and resource pressure cannot downgrade that disk. Full and LOD dispatch use the same target predicate as result acceptance.
 
-[Flight prediction](loading-performance.md#predictive-flight) competes for space after the current disk and sight line. At altitude, [screen coverage](loading-performance.md#terrain-detail-at-altitude) also influences demand outside the disk. The scheduler uses spare capacity to refine existing meshes. Missing geometry, repairs and dependencies can still proceed when the refinement budget is exhausted.
+[Flight prediction](loading-performance.md#predictive-flight) competes for space after the current disk and sight line. At street level and at altitude, [screen coverage](loading-performance.md#terrain-detail-in-flight) also influences demand outside the disk. The scheduler uses spare capacity to refine existing meshes. Missing geometry, repairs and dependencies can still proceed when the refinement budget is exhausted.
 
 Transparency retains sixteen depth bins and the 3,145,728-pixel target cap (192 MiB before driver overhead). A scheduling or resource-budget change must preserve that rendering precision.
 

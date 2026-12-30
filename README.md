@@ -42,7 +42,7 @@ Set up a [publisher and public reader](docs/resources.md) with private publicati
 pnpm violet-map world publish --from /saves/village --world village --top-map --server-config publisher.yaml
 ```
 
-The optional `--top-map` flag enables surface tiles for this world. The publisher keeps them up to date on subsequent runs. [Import matching client assets](docs/viewer-and-assets.md#assets-and-local-worlds) once per Minecraft version.
+The optional `--top-map` flag enables surface tiles for this world. The publisher keeps them up to date on subsequent runs. In **View**, you can use these tiles to extend the horizon in flight and [adjust view distance and fog for each dimension](docs/viewer-and-assets.md#view-distance-and-fog). [Import matching client assets](docs/viewer-and-assets.md#assets-and-local-worlds) once per Minecraft version.
 
 The [terrain export](docs/world-storage.md) keeps block states, biomes and lighting. It omits player data, inventories, entities and unrelated mod files. Coordinates and custom block IDs remain visible. Keep the original save and private control data out of the public bucket. For a complete archive copy, use `world sync` with a private destination.
 

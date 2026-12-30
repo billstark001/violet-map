@@ -39,6 +39,7 @@ $plan = "$work/plan.json"
 
 在 Designer 中可直接发送同样的查询。
 
+<!-- prettier-ignore -->
 ```jsonl
 {"op":"validate","query":{"op":"walk","points":[[58,55,325],[58,41,309],[62,39,309]],"maxStep":0.5,"allowJump":false,"minClearance":3,"width":3,"path":true}}
 ```
@@ -55,9 +56,9 @@ $plan = "$work/plan.json"
 
 ```json
 {
-  "backing": {"op":"structure","from":[51,54,311],"to":[51,60,349]},
-  "lintel": {"op":"structure","from":[52,60,313],"to":[75,60,313],"bearingDepth":6},
-  "closed": {"op":"structure","from":[10,50,10],"to":[16,56,16],"sealedFrom":[13,52,13],"limit":8}
+  "backing": { "op": "structure", "from": [51, 54, 311], "to": [51, 60, 349] },
+  "lintel": { "op": "structure", "from": [52, 60, 313], "to": [75, 60, 313], "bearingDepth": 6 },
+  "closed": { "op": "structure", "from": [10, 50, 10], "to": [16, 56, 16], "sealedFrom": [13, 52, 13], "limit": 8 }
 }
 ```
 

@@ -23,9 +23,19 @@ Keep the worlds directory and its sibling `<worlds-dir>.violet-publish` together
 
 Every run hashes local region files to detect edits even if their size and timestamp are unchanged. Only changed records need filtering. Deleted columns disappear from the new indexes. Metadata-only edits can leave the published terrain identical. The command reports export and publication time, changed and reused chunks, successful public uploads, verification downloads and separate storage counters. The public target and its storage counters describe the same writes.
 
+### Biome coverage and camera fog
+
+The terrain filter records whether the save has reached the biome generation stage in a single `VioletBiomesGenerated` byte. It omits the original `Status` string. The first publish with this filter rechecks older exported regions even if the save has not changed. Missing or unrecognized stages leave the byte absent. The viewer accepts existing biome IDs in those older exports.
+
+For camera effects, the viewer fills missing samples and samples from known pre-biome stages using the nearest measured height at the same horizontal position. Equal distances favor the lower sample. Where the whole vertical line is missing, nearby measurements within the regular camera kernel share the weight. The dimension default applies when none are available. This lookup leaves saved terrain, block tint and water levels unchanged.
+
+The camera's `biomeSamples` diagnostics count positions in the 6×6×6 sampling kernel before filling. `valid` counts generated samples, `unknown` counts supplied IDs without generation evidence, `missing` counts confirmed gaps and `unavailable` counts positions outside the loaded data. An earlier tool may already have saved a placeholder as an ordinary ID in a completed chunk. Without evidence of that loss, the viewer preserves the ID, including on empty terrain.
+
 ### Maintain Top Map tiles
 
 Use `--top-map` on the first run or add it later to an existing publication. The first bake processes every terrain region in every dimension of the selected world. Regions with no visible surface have an empty result and need no tile. To publish terrain alone, omit the flag from the beginning. Once enabled, Top Map stays enabled on subsequent runs even if the flag is omitted.
+
+For cliffs and building facades, `--wall-colors` enables Top Map and samples exposed walls in every dimension of that world. Upgrade the reader and viewer before enabling this option. It changes the [tile format](resources.md#top-map-tiles) to v7, adds a sampling pass and persists across publishes. Use `--no-wall-colors` to keep Top Map enabled and return to v6. Switching profiles rebakes the selected world's tiles.
 
 The publisher checks the filtered terrain, local tiles and rendering inputs before reusing a result. A changed region can require a new bake even when the final tile bytes stay the same. An unchanged tile needs no new public object. Changes to shared inputs such as textures, block metadata or biome colors can require rebaking all enabled worlds. A single publication switches terrain, assets and tiles together. No separate `bake-topmap` or reader restart is needed.
 

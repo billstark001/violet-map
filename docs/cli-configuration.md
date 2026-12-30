@@ -109,7 +109,7 @@ Install optional peers alongside `@violet-map/cli`. Use the CLI's release line f
 For a standalone publisher with Top Map enabled, install the CLI and its peers in the same project. This command runs locally without starting an API process.
 
 ```sh
-npm install @violet-map/cli@0.5.2 @violet-map/server@0.5.2 @violet-map/resources@0.5.2 @violet-map/storage@0.5.2 @violet-renderer/wasm@0.1.0
+npm install @violet-map/cli@0.5.3 @violet-map/server@0.5.3 @violet-map/resources@0.5.3 @violet-map/storage@0.5.3 @violet-renderer/wasm@0.1.0
 npx violet-map world publish --from /saves/village --world village --top-map --server-config publisher.yaml
 ```
 

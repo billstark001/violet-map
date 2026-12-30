@@ -22,6 +22,32 @@ All notable changes to Violet Map are documented in this file. Entries follow th
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-30
+
+### Upgrade notes
+
+- Existing viewer profiles and links keep their previous distances, vanilla fog and terrain extension off. To extend an existing view, enable **Extend terrain with Top Map tiles** and choose **Distant** fog in [View](docs/viewer-and-assets.md#view-distance-and-fog).
+- Top Map v6 remains the default. Upgrade the reader and viewer before enabling [`--wall-colors`](docs/world-storage.md#maintain-top-map-tiles) to bake v7 tiles. Older filtered worlds gain biome generation markers on the next publish from the original save.
+- The viewer rebuilds cached meshes as needed. Existing published maps can stay online during the application upgrade.
+
+### Added
+
+- The web viewer saves terrain and fog controls per device, world and dimension. It displays the effective sight limit, tile coverage, fog curves and a 24-hour clock alongside the daylight slider.
+- Publishers can sample exposed walls for Top Map tiles. The viewer uses surface colors where a wall sample is unavailable.
+- [Flight benchmarks](docs/loading-performance.md#profiling-a-flight) record frame intervals and coverage. An optional profile build records scheduling, uploads and detail changes.
+- Violet Designer can render several views in one request. Inspection tools measure spans and gaps, check routes and stair clearance, and detect enclosure leaks.
+
+### Changed
+
+- Perspective views assign online detail using projected size and surface complexity. A verified resident tile can take over coarse surface detail. The viewer prioritizes visible tiles and keeps full models close to the camera.
+- The scheduler reuses column data within a planning pass. The viewer rebuilds fewer Top Map patches and avoids copying unchanged coverage masks.
+
+### Fixed
+
+- Camera fog fills confirmed biome gaps using nearby measurements while preserving supplied biome IDs, including on empty terrain.
+- Late coverage updates and cancelled movement predictions preserve neighbor dependencies needed to finish full models.
+- Native previews and surface picking agree at section seams.
+
 ## [0.5.2] - 2026-12-30
 
 ### Upgrade notes

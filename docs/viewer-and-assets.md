@@ -52,6 +52,55 @@ Block metadata from [the client registry](../renderer/data/README.md) and `block
 
 The viewer saves its selected world, camera, scheduler, diagnostics and settings in local storage. In **Settings**, you can disable or clear the [IndexedDB caches for downloaded resources and generated meshes](loading-performance.md#returning-to-a-map) independently. Both are enabled by default. Disabling either preserves its saved entries.
 
+The **Time of day** slider shows the day fraction and the nearest minute on a 24-hour clock. The cycle starts at noon. Both `0.00` and `1.00` show `12:00`, and `0.50` shows `00:00`.
+
+### View distance and fog
+
+For a longer view in **Perspective**, open **View**, turn on **Extend terrain with Top Map tiles**, raise **Horizon** and choose **Distant** under **Air fog**. The switch controls terrain loading. The fog mode controls how far you can see through the air. Both overhead cameras use the viewport and pause these flight controls.
+
+All three radii start at the camera. One chunk spans 16 blocks.
+
+| Control | Requested range in chunks | What the viewer loads |
+| --- | --- | --- |
+| **Full models** | 2–32 | Full block models for available chunks in all directions, including behind the camera. |
+| **Online radius** | From the full-model radius to 160 | The [scheduler](loading-performance.md) selects chunks beyond full detail within this radius. The scheduling profile can reduce it down to the full-model radius. |
+| **Horizon** | 2–256 | [Top Map surface tiles](world-storage.md#maintain-top-map-tiles) can extend the view beyond the effective online radius. Tiles can still fill gaps inside it when extension is off. |
+
+A new desktop profile requests 8 chunks of full models and 20 online. In the Overworld with available tiles, it also enables a 96-chunk horizon and **Distant** fog. Other dimensions and worlds without tiles start with **Vanilla** fog and extension off. A new mobile profile starts at 4 full and 12 online, with **Vanilla** fog and extension off. Its initial horizon is 48 chunks if you enable it.
+
+The browser's reported device memory sets a separate limit on the horizon. A lower limit leaves your requested value intact. If tiles are unavailable or the horizon falls inside the online radius, the planned extent ends at the effective online radius.
+
+| Reported memory          | Resident tile limit | Maximum horizon in chunks |
+| ------------------------ | ------------------- | ------------------------- |
+| Up to 4 GiB              | 48                  | 80                        |
+| Over 4 through 8 GiB     | 72                  | 96                        |
+| Over 8 GiB or unreported | 96                  | 128                       |
+
+#### Reading the sight limit
+
+**Level sight limit** shows the shortest of the planned terrain extent and the distances where each enabled fog layer becomes opaque at camera height. For example, Nether fog that becomes opaque at 96 blocks limits sight to 6 chunks even with 20 chunks online. Open **Coverage and fog details** to see the effective radii and fog curve. **Visible tiles ready** counts loaded tiles against available tiles in view. The viewer lists regions without tiles and tiles over the device budget separately. Missing terrain and pending downloads can leave gaps inside the sight limit. The scheduler can skip optional chunks and tiles hidden by fog while preserving the full-model radius.
+
+- **Vanilla** uses [local environment fog](world-storage.md#biome-coverage-and-camera-fog). Edge fog covers the final 10% of the planned extent, with a width of 4–64 blocks.
+- **Distant** keeps the local fog color. Environment fog fades in from 35% to 150% of the planned extent and edge fog from 85% to 100%.
+- **Custom** lets you switch each layer off or set **Start** and **Opaque** in blocks, at least one block apart. Environment fog uses straight-line distance. Edge fog uses the larger of horizontal distance and absolute height difference. The denser layer wins. With both layers off, terrain can end abruptly at the planned extent.
+
+Underwater, the viewer temporarily uses water fog and the automatic edge fade. Your air settings return when you surface.
+
+#### Saving and sharing settings
+
+Choose **Device defaults** to change the desktop or mobile profile. **World & dimension** saves only the controls you edit for the selected world and dimension. A dot marks each override. A fog layer's switch and endpoints stay together. **Use defaults** clears overrides for this dimension in this world. **Reset defaults** restores the device profile while preserving individual overrides.
+
+URL parameters take precedence over saved overrides and device defaults. Edits to controls marked **Session only** stay in the current world and dimension for this visit. For example, append one of these queries to the viewer URL.
+
+```text
+?world=village&dimension=minecraft:overworld&fullRadius=8&onlineRadius=20&distantTerrain=true&horizonRadius=96&fogMode=distant
+?world=village&dimension=minecraft:the_nether&fogMode=custom&airFogEnabled=false&edgeFogEnabled=true&edgeFogNear=240&edgeFogFar=320
+```
+
+`fogMode` accepts `vanilla`, `distant` or `custom`. Use `airFogNear` and `airFogFar` for environment fog. Boolean parameters accept `true` and `false` or `1` and `0`.
+
+Existing profiles and links keep their old distance settings, **Vanilla** fog and extension off. The viewer converts `viewDistance` to `fullRadius` and adds `lodDistance` to get `onlineRadius`. For example, `?viewDistance=4&lodDistance=8` gives radii of 4 and 12 chunks. New parameter names take precedence when a link includes both.
+
 ### Touch navigation
 
 Use the selector at the top of the map to change cameras. Close the settings or diagnostics drawer to reveal the flight buttons.
@@ -63,7 +112,7 @@ Use the selector at the top of the map to change cameras. Close the settings or 
 
 The mobile layout starts with both drawers closed. Tap the menu for settings or the XYZ readout for diagnostics. Touches on the canvas control the camera without requesting mouse lock. Changing the scene resolution keeps the controls and gesture distances at their original CSS size.
 
-On devices with a coarse primary pointer and no hover, the viewer starts with full detail for 4 chunks, 8 additional chunks of distant terrain, the low scheduling profile, a scene pixel ratio capped at 1, 30 FPS during activity and 15 FPS at rest. Use **Settings** to adjust the cap or choose **Restore mobile graphics defaults**. Try 0.75× if motion is slow, or 60 FPS if the phone sustains it. A mouse-first desktop keeps its previous defaults, including native frame rate and the automatic pixel ratio cap of 1.5 (1 on devices reporting up to 4 GiB).
+On devices with a coarse primary pointer and no hover, the viewer uses the [mobile distance defaults](#view-distance-and-fog), the low scheduling profile, a scene pixel ratio capped at 1, 30 FPS during activity and 15 FPS at rest. Use **Settings** to adjust the cap or choose **Restore mobile graphics defaults**. The reset preserves world and dimension overrides. Try 0.75× if motion is slow, or 60 FPS if the phone sustains it. A mouse-first desktop starts at native frame rate with an automatic pixel ratio cap of 1.5 (1 on devices reporting up to 4 GiB).
 
 The two input profiles save graphics preferences separately. A link can override a preference for one visit, for example `?renderScale=0.75&frameRate=30&idleThrottle=true`. Available scene pixel ratio caps are `auto`, `0.75`, `1`, `1.25` and `1.5`. Frame rate accepts `native`, `30` and `60`.
 
@@ -102,6 +151,8 @@ pnpm violet-map --help
 | `credentials set/list/delete/issue/revoke` | Manage local secret references and server-issued credentials. |
 
 `bake-topmap` supports `--approach top|bottom` and `--light-mode stored-first|rebake`.
+
+Add `--wall-colors` to each standalone bake to sample exposed walls and write [Top Map v7](resources.md#top-map-tiles). Without this flag, the command writes v6 for the selected dimension. The viewer accepts both versions. To compare v7 with surface-only coloring at the same camera position, add `wallColor=a` to the viewer URL query. The independent `wallLight=cardinal` diagnostic varies brightness by wall orientation.
 
 ### Resource-driven special renderers
 

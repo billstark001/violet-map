@@ -44,7 +44,15 @@ Offline meshes and browser workers share `blockStateKey` and `blockTint`. Block-
 
 Atlas output is an immutable PNG plus `atlas-manifest-v2`; the manifest contains the PNG ArtifactRef and UV, animation and RGBA texture averages, without a URL. The retained explicit atlas POST uses the same generator and repository. Missing optional textures are explicit missing results; malformed PNG/JSON, I/O and integrity errors are errors.
 
-Top-map payloads remain v6. New manifests carry a complete environment dependency digest and per-region action/output references. Terrain (including overrides), pack models/textures/animation metadata/colormaps, biome and block data, lighting and sampling parameters participate. Old MCA SHA-1 records do not prove validity. Use the matching CLI to rebake; the server reports `TOPMAP_REBAKE_REQUIRED` for absent/stale dependency records. Bake with the same selected packs, block data, biome data and Minecraft data version as the server.
+## Top Map tiles
+
+The default `topmap-msgpack-v6` carries heights, surface colors and light. For each vertical face, the viewer moves the surface lookup half a color sample into the owning cell. That cell is the higher one for a top view and the lower one for a bottom view. This also works on old tiles and artificial skirts.
+
+The optional `topmap-msgpack-v7` adds `wallEncoding: rgb565le` and a `walls` array. The default height stride of four stores steps 4 and 8. The viewer reuses step 4 where it subdivides a cell into step 2. Finer height strides store steps 2, 4 and 8. Each layer contains `step`, `present` and `colors`. For width `W = 512 / step`, index all X-neighbor edges first, then Z-neighbor edges. Each group has `W * (W - 1)` entries in X-fastest order by the smaller coordinate. Entry `i` uses bit `i % 8` in byte `floor(i / 8)` of the presence mask and two little-endian bytes at `2 * i` in the color array. Black is a valid sampled color. At the default stride the arrays add 86,224 bytes per tile.
+
+For each interior height step, the baker scans inward across the owning cell at each exposed elevation. It accounts for face coverage, tint and occlusion. At chunk boundaries the adjacent surface height limits visibility. Samples covering at least a quarter of the projected wall contribute to a weighted mean after removing the upper and lower 10% of each channel by weight. Uncertain edges and skirts use the surface lookup. A tile never depends on terrain from another region.
+
+Manifests carry a complete environment dependency digest and per-region action/output references. Terrain (including overrides), pack models/textures/animation metadata/colormaps, biome and block data, lighting and sampling parameters participate. The v7 action includes the wall sampler version. Existing v6 action keys stay valid. Old MCA SHA-1 records do not prove validity. The server reports `TOPMAP_REBAKE_REQUIRED` for absent or stale dependency records. Rebake with the same selected packs, block data, biome data and Minecraft data version as the server.
 
 ## Browser persistence and public region indexes
 
