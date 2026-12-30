@@ -21,7 +21,8 @@ pub fn outside(output: &Path, source: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn write_png(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Check the replacement policy without opening an output for writing.
+pub fn check_png(path: &Path) -> Result<()> {
     if path.try_exists()? {
         ensure!(
             path.symlink_metadata()?.is_file(),
@@ -34,6 +35,11 @@ pub fn write_png(path: &Path, bytes: &[u8]) -> Result<()> {
             "refusing to replace a non-PNG file"
         );
     }
+    Ok(())
+}
+
+pub fn write_png(path: &Path, bytes: &[u8]) -> Result<()> {
+    check_png(path)?;
     let tmp = path.with_extension(format!("{}.png.part", std::process::id()));
     let mut file = fs::File::create_new(&tmp)?;
     let result = file.write_all(bytes);

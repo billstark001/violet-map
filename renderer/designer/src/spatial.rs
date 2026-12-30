@@ -2,17 +2,20 @@
 //! brush validation as absolute coordinates. A frame has a shorter lifetime
 //! than a bookmark: the rendered scene can change several times in one draft.
 mod inspect;
+mod preview;
 mod probe;
 
 use crate::{Command, Editor, overlay};
 use anyhow::{Context, Result, ensure};
 use glam::DVec3;
 pub use inspect::{Anchors, Inspect};
+pub use preview::Preview;
 pub use probe::Probe;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    rc::Rc,
 };
 use violet_core::camera::{Camera, Motion};
 use violet_design::{Host, Point, Projection, brushes};
@@ -38,11 +41,11 @@ struct Image {
     pixels: Vec<u8>,
 }
 
-pub struct Display {
-    pub view: Option<Value>,
-    pub hide: Option<Value>,
-    pub compare: bool,
-    pub overlay: Option<overlay::Options>,
+struct Display {
+    camera: Camera,
+    hidden: Option<Rc<BTreeSet<Point>>>,
+    compare: bool,
+    overlay: Option<overlay::Options>,
 }
 
 impl Spatial {
@@ -192,7 +195,7 @@ impl Editor {
         Ok(result)
     }
 
-    pub fn show(
+    fn draw_view(
         &mut self,
         mut request: Request,
         path: Option<&Path>,
@@ -200,34 +203,16 @@ impl Editor {
         display: Display,
     ) -> Result<Value> {
         let Display {
-            view,
-            hide,
+            camera,
+            hidden,
             compare,
             overlay,
         } = display;
-        let camera = if let Some(view) = view {
-            self.plan_camera(view)?
-        } else if let Some(camera) = request.camera.take() {
-            camera
-        } else {
-            self.base
-                .camera
-                .as_ref()
-                .context("missing scene camera")?
-                .clone()
-        };
-        violet_renderer::frame_matrices(&camera, &request)?;
         let mut result = self.describe(&camera)?;
         let tick = request.tick;
         request.camera = Some(camera.clone());
         let decorate = compare || overlay.is_some();
-        ensure!(
-            !decorate || request.encode,
-            "overlay and compare require encoding"
-        );
         let opts = overlay.unwrap_or_default();
-        opts.validate(compare)?;
-        let hidden = hide.map(|r| self.selection(r)).transpose()?;
         let cut = |p: &Projection| match &hidden {
             Some(points) => p.cutaway(&self.base, points),
             None => Ok(p.clone()),

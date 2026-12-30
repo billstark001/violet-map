@@ -41,6 +41,20 @@ New-Item -ItemType Directory results/workshop -ErrorAction Stop
 
 将 `frameId` 换成对应预览成功返回的值，设计变化后先重新出图。原图像素从左上角的零开始。`"view":{}` 沿用当前机位，完全省略 `view` 和 `frame.camera` 时回到快照机位。旧的设计器 `frame.angle` 已整合到 `view.orbit`，角度换算、切片、锚点、剖切和对照见[空间接口](spatial.md)。
 
+### 多机位验收
+
+保存上面的 `review` 机位后，可以在下节改完屋顶参数时插入以下两行。第一张查看新屋面，第二张绕转 90° 并临时拆顶，最后一张回到原机位对照最近一次合成改动。再用 `status` 核对可拾取的帧。
+
+```jsonl
+{"op":"preview","frame":{"ambient":0.33},"views":[{"view":{"from":"review"},"path":"results/workshop/new.png"},{"view":{"from":"review","orbit":{"yaw":90}},"hide":{"type":"layer","name":"hall.roof"},"path":"results/workshop/inside.png"},{"view":{"from":"review"},"compare":true,"overlay":{"diff":true},"path":"results/workshop/change.png"}]}
+{"op":"status"}
+```
+
+- `views` 接受 1 至 16 项。每项指定独立的 `path`，父目录须已存在且位于快照外，已有的普通 PNG 会被替换。批量模式不可传顶层 `path`、`view`、`frame.camera` 或 `frame.encode:false`。
+- 各项共用 `frame` 和 `full`。每项的 `hide`、`overlay`、`compare` 分别覆盖顶层同名设置。所有相对移动都从调用前的当前机位算起，前一项的移动不累加。每项省略 `view` 时使用快照机位。
+- `result.views` 按输入顺序返回各图的单帧结果，`image` 是写出的路径。**仅末张可拾取**，用顶层 `result.frameId` 查询。较早各项的帧号已失效。末张为对照图时，按右图未拼接、未缩放的 960 × 720 原图坐标查询。若需拾取其他机位，可将它放到最后，或单独重绘。
+- 出图前统一检查路径、机位和选区。渲染或写盘中途失败时，已写出的 PNG 会保留。错误中的 `views[i]` 从 0 计数，可用 `status` 确认当前机位与有效帧。
+
 ## 在会馆试改屋面
 
 以下命令接上面的常驻进程，第一行让 GPU 建立常驻场景。临时隐藏整组、拆顶检查阁楼，再取消试验。最后在独立分支换用砖顶，提交一次设计事务并保存。这里的分支和修订号只在设计工程内生效。

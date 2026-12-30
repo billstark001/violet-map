@@ -197,6 +197,33 @@ fn hall_camera_and_pixel_ownership() -> Result<()> {
     assert_ne!(cut_hit["pixels"][0]["at"], target);
     assert_eq!(cut_hit["blocks"][0]["state"], "air");
     assert_eq!(cut_hit["blocks"][0]["hidden"], true);
+    // The first move must not shift the second shot's starting camera. Both
+    // a comparison and a cutaway must match their individual PNGs exactly.
+    let review = ask(json!({"op":"preview","frame":frame,"compare":true,"views":[
+        {"view":{"move":{"right":2}},"path":dir.join("review-side.png")},
+        {"view":{},"overlay":{"center":[445,313],"radius":32,"zoom":6,"diff":true,"threshold":0},
+            "path":dir.join("review-change.png")},
+        {"view":{"from":"hall"},"compare":false,"hide":{"type":"layer","name":"hall.roof"},
+            "path":dir.join("review-cut.png")}
+    ]}))?;
+    let views = review["views"].as_array().unwrap();
+    assert_eq!(views.len(), 3);
+    assert_ne!(&views[0]["camera"]["eye"], start_eye);
+    assert_eq!(&views[1]["camera"]["eye"], start_eye);
+    assert_eq!(views[1]["comparison"]["changed"], 1);
+    assert_eq!(views[2]["cutaway"], true);
+    assert_eq!(views[2]["image"], json!(dir.join("review-cut.png")));
+    assert!(views[2]["output"].is_null());
+    assert_eq!(read_png("review-change.png")?, read_png("comparison.png")?);
+    assert_eq!(read_png("review-cut.png")?, read_png("cut.png")?);
+    assert_eq!(review["frameId"], views[2]["frameId"]);
+    assert_eq!(ask(json!({"op":"status"}))?["frameId"], review["frameId"]);
+    assert_eq!(
+        ask(json!({"op":"probe","frameId":views[1]["frameId"],"pixels":[[445,313]]}))?,
+        "stale"
+    );
+    let last = ask(json!({"op":"probe","frameId":review["frameId"],"blocks":[target]}))?;
+    assert_eq!(last["blocks"][0]["hidden"], true);
     assert!(
         ask(json!({"op":"inspect","at":target}))?["composed"]
             .as_str()

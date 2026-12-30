@@ -194,17 +194,7 @@ enum Command {
         #[serde(default)]
         bundle: bool,
     },
-    Preview {
-        path: Option<PathBuf>,
-        frame: Option<Value>,
-        view: Option<Value>,
-        hide: Option<Value>,
-        overlay: Option<overlay::Options>,
-        #[serde(default)]
-        compare: bool,
-        #[serde(default)]
-        full: bool,
-    },
+    Preview(spatial::Preview),
     // Read a precompiled plan into a new standalone layer for comparison.
     Import {
         path: PathBuf,
@@ -507,48 +497,7 @@ impl Editor {
                     bundle,
                 );
             }
-            Preview {
-                path,
-                frame,
-                full,
-                view,
-                hide,
-                compare,
-                overlay,
-            } => {
-                if let Some(p) = &path {
-                    outside(p, &self.scene)?;
-                }
-                ensure!(
-                    frame.as_ref().is_none_or(|f| f.get("angle").is_none()),
-                    "frame.angle was removed, use view.orbit with yaw in degrees"
-                );
-                ensure!(
-                    view.is_none() || frame.as_ref().is_none_or(|f| f.get("camera").is_none()),
-                    "view excludes frame.camera"
-                );
-                let request: violet_renderer::Request =
-                    serde_json::from_value(frame.unwrap_or_else(|| json!({})))?;
-                ensure!(
-                    request.mode == "view",
-                    "preview accepts view settings only, use full:true to rebuild the meshes"
-                );
-                ensure!(
-                    path.is_none() || request.encode,
-                    "path requires PNG encoding"
-                );
-                return self.show(
-                    request,
-                    path.as_deref(),
-                    full,
-                    spatial::Display {
-                        view,
-                        hide,
-                        compare,
-                        overlay,
-                    },
-                );
-            }
+            Preview(options) => return self.show(options),
         }
         let (next, dirty) = self
             .projection

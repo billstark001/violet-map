@@ -9,6 +9,67 @@ fn xyz(value: &Value) -> [f64; 3] {
 }
 
 #[test]
+fn batch_preview_rejects_the_whole_request_before_drawing() -> Result<()> {
+    let meta = json!({
+        "origin":[0,0,0], "size":[16,16,16],
+        "palette":[{"name":"minecraft:air"}], "blockEntities":[],
+        "camera":{"eye":[0,5,8],"target":[0,5,0]}
+    });
+    // No atlas here: accidentally drawing the first item instead of planning
+    // the second would produce an unrelated resource error.
+    support::offline(&meta, &[0; 4 * 16 * 16 * 16], |send, initial| {
+        send(
+            json!({"op":"camera","move":{"right":2},"save":"front"}),
+            true,
+        )?;
+        let before = send(json!({"op":"status"}), true)?;
+        let tmp = std::env::temp_dir();
+        let first_name = format!("violet-preview-{}-first.png", std::process::id());
+        let first = json!({"view":{"from":"front","move":{"forward":1}},
+            "path":tmp.join(&first_name)});
+        let second = tmp.join(format!("violet-preview-{}-second.png", std::process::id()));
+        for (bad, message) in [
+            (json!({"path":tmp.join(".").join(&first_name)}), "duplicate"),
+            (json!({"path":""}), "filename"),
+            (json!({"path":"not-a-file/"}), "filename"),
+            (json!({"path":second,"view":{"from":"missing"}}), "bookmark"),
+            (json!({"path":second,"hide":"missing"}), "selection"),
+            (
+                json!({"path":second,"overlay":{"diff":true}}),
+                "requires compare",
+            ),
+            (json!({"path":second,"compare":true}), "no previous change"),
+            (json!({"path":std::env::current_exe()?}), "non-PNG"),
+        ] {
+            let reply = send(json!({"op":"preview","views":[first,bad]}), false)?;
+            let error = reply["error"].as_str().unwrap();
+            assert!(
+                error.contains("views[1]") && error.contains(message),
+                "{error}"
+            );
+            assert_eq!(reply["state"], initial["state"]);
+        }
+        for bad in [
+            json!({"op":"preview","views":[]}),
+            json!({"op":"preview","views":vec![first.clone(); 17]}),
+            json!({"op":"preview","views":[{"view":{}}]}),
+            json!({"op":"preview","views":[{"path":second,"unknown":true}]}),
+            json!({"op":"preview","views":[first],"view":{}}),
+            json!({"op":"preview","views":[first],"path":second}),
+            json!({"op":"preview","views":[first],"frame":{"encode":false}}),
+            json!({"op":"preview","views":[first],"frame":{"camera":meta["camera"]}}),
+        ] {
+            send(bad, false)?;
+        }
+        assert_eq!(
+            send(json!({"op":"status"}), true)?["result"],
+            before["result"]
+        );
+        Ok(())
+    })
+}
+
+#[test]
 fn session_camera_bookmarks_and_focus_without_gpu() -> Result<()> {
     let meta = json!({
         "origin":[-8,64,-8], "size":[16,16,16],
