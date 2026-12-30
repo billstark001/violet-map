@@ -12,6 +12,7 @@ use crate::scene::{Cell, Layer, Scene, State};
 use crate::world::SectionMesh;
 use geometry::{covers, cube_face, exterior};
 use light::{DELTA, Point, Shading};
+pub use output::unpack_position;
 use output::{Greedy, Surface, normalize_uv};
 
 /// Keep ownership until the last step. GPU meshes can merge neighboring

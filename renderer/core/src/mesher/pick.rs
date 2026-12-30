@@ -157,7 +157,7 @@ impl SurfaceSink for Builder<'_> {
             // world_position in scene.wgsl. Sub-voxel rounding is significant
             // even at short distances when viewing a slab almost edge-on.
             let v = Vec3::from(std::array::from_fn(|i| {
-                f32::from(super::output::pack_position(local[i] + p[i])) / 65535. * 18. - 1.
+                super::unpack_position(super::output::pack_position(local[i] + p[i]))
             }));
             group.lo = group.lo.min(v);
             group.hi = group.hi.max(v);

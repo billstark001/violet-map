@@ -15,7 +15,11 @@ struct Sprite {
 }
 
 fn world_position(packed: vec3u, origin: vec3f) -> vec3f {
-    return origin + (vec3f(packed) / 65535.0 * 18.0 - 1.0);
+    // Match mesher::unpack_position. Adjacent sections must share the
+    // same world plane even though 65535 is not divisible by 18.
+    let local = vec3f(packed) / 65535.0 * 18.0 - 1.0;
+    let start = select(local, vec3f(0.0), packed == vec3u(3641u));
+    return origin + select(start, vec3f(16.0), packed == vec3u(61894u));
 }
 
 fn sprite_at(id: u32, uv: vec2f, tiled: u32) -> Sprite {

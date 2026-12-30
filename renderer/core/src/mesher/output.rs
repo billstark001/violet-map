@@ -16,8 +16,21 @@ pub(super) struct Surface {
 
 // The vertex shader expands the normalized section coordinate, using
 // the shared per-instance section origin. -1..17 allows overhanging models.
-pub(super) fn pack_position(value: f32) -> u16 {
-    ((f64::from(value) + 1.) * (65535. / 18.) + 0.5) as u16
+pub(super) const fn pack_position(value: f32) -> u16 {
+    ((value as f64 + 1.) * (65535. / 18.) + 0.5) as u16
+}
+
+/// Mirror world_position in scene.wgsl. The codes for the two shared
+/// section planes round inward by 1/21845 block each. Decode those planes
+/// exactly, keeping the packed format and all other model positions intact.
+pub fn unpack_position(packed: u16) -> f32 {
+    const START: u16 = pack_position(0.);
+    const END: u16 = pack_position(16.);
+    match packed {
+        START => 0.,
+        END => 16.,
+        _ => f32::from(packed) / 65535. * 18. - 1.,
+    }
 }
 
 pub(super) fn normalize_uv(uvs: [[f32; 2]; 4], size: [f32; 2]) -> [[f32; 2]; 4] {

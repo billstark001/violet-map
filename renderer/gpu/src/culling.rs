@@ -46,8 +46,7 @@ impl Bounds {
                 hi[a] = hi[a].max(v.position[a]);
             }
         }
-        let decode =
-            |p: [u16; 3]| origin + (Vec3::from(p.map(f32::from)) / 65535. * 18. - Vec3::ONE);
+        let decode = |p: [u16; 3]| origin + Vec3::from(p.map(violet_core::mesher::unpack_position));
         let (min, max) = (decode(lo), decode(hi));
         Self {
             center: (min + max) * 0.5,

@@ -60,6 +60,22 @@ fn closest_distinct_owners_clip_and_reuse_sections() {
 }
 
 #[test]
+fn adjacent_sections_meet_at_the_exact_face_edge() {
+    let mut scene = empty();
+    scene.set(&[[15, 3, 55, 1], [16, 3, 55, 1]]).unwrap();
+    let mut picker = Picker::new(&scene, 0);
+    // The two faces belong to different vertex buffers. Even a pixel
+    // exactly on their common edge must see the wall.
+    for x in [16. - 1e-5, 16., 16. + 1e-5] {
+        let hits = picker.hits(&north(x, 3.5), 1);
+        assert_eq!(hits.len(), 1, "gap at {x}");
+        if x != 16. {
+            assert_eq!(hits[0].at, Some([x.floor() as i32, 3, 55]));
+        }
+    }
+}
+
+#[test]
 fn full_face_batch_preserves_owners_even_when_gpu_merges() {
     let mut scene = empty();
     let edits: Vec<_> = (0..16)
