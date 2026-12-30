@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use violet_design::{Point, Projection};
 
+mod measure;
+
 pub type Anchors = BTreeMap<String, Anchor>;
 
 #[derive(Clone, Serialize)]
@@ -122,7 +124,8 @@ pub(super) fn resolve(v: &mut Value, anchors: &Anchors) -> Result<()> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Inspect {
-    at: Point,
+    at: Option<Point>,
+    measure: Option<measure::Measure>,
     to: Option<Point>,
     save: Option<String>,
     normal: Option<Point>,
@@ -157,12 +160,26 @@ impl Editor {
     pub(crate) fn inspect(&mut self, query: Inspect) -> Result<Value> {
         let Inspect {
             at,
+            measure,
             to,
             save,
             normal,
             slice,
             scan,
         } = query;
+        if let Some(query) = measure {
+            ensure!(
+                at.is_none()
+                    && to.is_none()
+                    && save.is_none()
+                    && normal.is_none()
+                    && slice.is_none()
+                    && scan.is_none(),
+                "inspect.measure excludes point inspection fields"
+            );
+            return Ok(json!({"measure":query.run(self)?}));
+        }
+        let at = at.context("inspect requires at or measure")?;
         let mut result = self.describe_block(at)?;
         if let Some(to) = to {
             self.base.original(to)?;

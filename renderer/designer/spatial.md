@@ -79,6 +79,33 @@
 - `blocks[].coverage` 在格子的屏幕包围盒内检查归属，返回 `tested`、`visible`、像素步长 `step` 和一个可见样本 `sample`。八角未全部落在近远裁剪范围时省略。每轴最多采样 32 点。细线、越格模型和亚像素特征可能漏采，零样本不保证整块不可见。
 - `overlay` 可生成[编号局部图](overlay.md)。依据 `candidates[].pixel` 再查询一次即可将相应面存成锚点。模型取样复用网格生成、顶点量化、透明裁剪和动画时刻；半透明混合结果、像素恰好落在格缝、特殊着色器改变几何或透明度时需要用邻点和其他视角复核。
 
+## 量测选区的中轴和断口
+
+用 `inspect.measure` 核对两组构件是否对齐。它读取当前设计，无需出图或启动事务。与单点检查分开发送，所有选项都写在 `measure` 内，结果在 `result.measure`。
+
+假设双轨位于 Y=55，屋脊位于 Y=75。先查每一排铁轨在 X 轴上的分布，再逐排比较屋脊与双轨中轴。最后沿 Y 轴逐列检查一段桥梁的支撑是否连续。
+
+```jsonl
+{"op":"inspect","measure":{"axis":"x","from":[55,55,319],"to":[72,55,337],"mask":{"blocks":["rail","powered_rail"]},"by":"z"}}
+{"op":"inspect","measure":{"axis":"x","from":[53,75,319],"to":[72,75,337],"mask":{"blocks":["polished_blackstone_brick_slab","chiseled_polished_blackstone"]},"relativeTo":{"from":[55,55,319],"to":[72,55,337],"mask":{"blocks":["rail","powered_rail"]}},"by":"z"}}
+{"op":"inspect","measure":{"axis":"y","region":{"type":"box","from":[55,44,325],"to":[72,54,325]},"by":["x","z"]}}
+```
+
+若某排双轨只占 X=62、65 两格，得到 `intervals:[[62,62],[65,65]]`、`gaps:[[63,64]]`、`span:4`、`center:64.0`。单格屋脊 X=62 的中心是 62.5，故 `offset:-1.5` 表示屋脊偏西 1.5 格。改成 X=63、64 两格后，中心为 64.0，偏移归零。断口表示该段未命中筛选条件，两轨间正常的间隔也会列出。
+
+| 选项 | 用法 |
+| --- | --- |
+| `axis` | 必填，沿 `x`、`y` 或 `z` 量测 |
+| `region` | 支持[画笔选区](../design/brushes.md#选区和绘制)、命名选区和 `{"type":"changes"}`。如 `{"type":"layer","name":"roof"}`。长方体可改用同级的 `from` 与 `to`，两种写法互斥 |
+| `mask` | 省略时排除空气。显式传入后按[画笔掩码](../design/brushes.md#掩码材质和场)筛选，`{}` 包含所有格，`{"blocks":["air","cave_air","void_air"]}` 只量空气 |
+| `relativeTo` | 连续世界坐标数值，或另一组含 `region` 或 `from`、`to` 的选区，可带独立的 `mask`。按相同的轴和分组比较 |
+| `by` | 单轴按断面分组，双轴按一条条平行直线分组。所列各轴与 `axis` 互不重复。只返回本体有匹配格的组，`sections[].coordinate` 是整数或按指定顺序排列的整数对，按坐标升序输出 |
+| `limit` | 默认 128，取值 1 至 1024。分别限制返回的分组数和每组及总览各自的区间数。分组明细合计最多 4096 个区间 |
+
+`bounds` 是全部匹配格的三维闭区间包围盒。总览和每组的 `selected` 统计格数，`min`、`max` 是指定轴上的最小和最大格号，`span = max - min + 1`，`center = (min + max + 1) / 2`。中心按两端外表面计算，不受格子疏密影响。偏移 `offset = center - reference`，正值指向轴正方向。参照选区没有对应组时，该组的 `reference` 和 `offset` 都为 null。
+
+`intervals` 是投影到该轴后连续命中的格号闭区间，`gaps` 是相邻已返回区间之间的断口。总览会合并不同列的投影，要查局部缺口请用 `by`。空选区返回 `selected:0`、`span:0`、空区间列表和空值边界、中轴、偏移。若 `truncated:true`，可缩小选区或调高 `limit`。`intervalCount`、`sectionCount`、格数和几何量仍基于完整结果。每个选区上限为 1,048,576 格，主选区与参照共用画笔运算预算。
+
 ## 锚点、切片与量距
 
 单个像素的 `probe.save` 以命中格和轴对齐的外法线建立锚点。斜面、无归属或无面时可用 `inspect` 手动指定整数格和有符号单位轴 `normal`，缺省为 +Z。重用名字会更新锚点。将如下对象放到 `set`、`brush`、`validate`、`inspect` 和相机、预览、查询命令中的坐标字段。

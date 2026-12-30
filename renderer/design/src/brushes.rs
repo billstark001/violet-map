@@ -268,6 +268,13 @@ pub fn region_points(host: &mut Host, region: Value) -> Result<BTreeSet<[i32; 3]
     serde_json::from_value::<Region>(region)?.cells(host)
 }
 
+/// Apply a brush mask to resolved coordinates, including session-only regions
+/// such as the most recent edit. No selection is saved in the host.
+pub fn mask_points(host: &mut Host, points: Points, mask: Value) -> Result<Points> {
+    charge(host, points.len())?;
+    filtered(host, points, &serde_json::from_value(mask)?)
+}
+
 /// Read-only commands may update transient tools, never a document layer.
 /// Invalid commands still need normal validation in apply().
 pub fn read_only(command: &Value) -> bool {
