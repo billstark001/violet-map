@@ -43,11 +43,14 @@ def repeat(name, region, pivot, origin, count, step, turn=0, mask={}):
         "step": step, "turn": turn, "mask": mask,
     })
 
-def assert_walkable(start, end, via=[], radius=0, min_y=None, max_y=None, path=False):
+def assert_walkable(start, end, via=[], radius=0, min_y=None, max_y=None, path=False,
+                    max_step=None, min_clearance=None, allow_jump=None, width=None):
     """Check a route on the composed design. Via points are visited in order."""
     report = inspect({
         "op": "walk", "points": [start] + list(via) + [end],
         "radius": radius, "path": path, "minY": min_y, "maxY": max_y,
+        "maxStep": max_step, "minClearance": min_clearance, "allowJump": allow_jump,
+        "width": width,
     })
     for leg in report["segments"]:
         if not leg["reachable"]:

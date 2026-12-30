@@ -2,7 +2,7 @@
 //! Nodes identify supporting blocks. Heights are measured in half blocks
 //! internally so negative slab heights and whole-cell requests remain exact.
 use super::Site;
-use crate::Point;
+use crate::{Point, connections::Face};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -11,8 +11,10 @@ use std::{
     collections::{BinaryHeap, HashMap},
 };
 
+mod steps;
 #[cfg(test)]
 mod tests;
+use steps::Limits;
 
 pub type Waypoint = (i32, f64, i32);
 
@@ -24,6 +26,10 @@ pub struct Options {
     pub min_y: Option<i32>,
     pub max_y: Option<i32>,
     pub path: bool,
+    pub max_step: Option<f64>,
+    pub min_clearance: Option<f64>,
+    pub allow_jump: Option<bool>,
+    pub width: Option<i32>,
 }
 
 fn valid_height(y: f64) -> bool {
@@ -55,12 +61,6 @@ pub(super) fn validate(points: &[Waypoint]) -> Result<()> {
     Ok(())
 }
 
-const DIRECTIONS: [(&str, i32, i32); 4] = [
-    ("north", 0, -1),
-    ("south", 0, 1),
-    ("east", 1, 0),
-    ("west", -1, 0),
-];
 const OBSTACLE: i8 = -1;
 pub(super) const CLEAR: i8 = 0;
 const HALF: i8 = 1;
@@ -163,6 +163,7 @@ struct Walk<'a> {
     low: i32,
     high: i32,
     heights: HashMap<Point, Option<i64>>,
+    limits: Option<Limits>,
 }
 
 impl Walk<'_> {
@@ -183,8 +184,10 @@ impl Walk<'_> {
         let foot = 2 * b + i64::from(h);
         let valid = h > 0
             && (i64::from(self.low)..=i64::from(self.high)).contains(&foot.div_euclid(2))
-            && self.clear(x, b + 1, z)?
-            && self.clear(x, b + 2, z)?;
+            && match self.limits {
+                Some(limits) => self.headroom(p, foot, limits.min_clearance)?.is_none(),
+                None => self.clear(x, b + 1, z)? && self.clear(x, b + 2, z)?,
+            };
         let value = valid.then_some(foot);
         self.heights.insert(p, value);
         Ok(value)
@@ -220,6 +223,11 @@ impl Walk<'_> {
                         if (aligned - requested).abs() <= 2 * r {
                             let score = (4 * i64::from(distance) + (h - requested).pow(2), point);
                             if best.is_none_or(|old| score < old) {
+                                if let Some(limits) = self.limits
+                                    && self.narrow(limits, point)?.is_some()
+                                {
+                                    continue;
+                                }
                                 best = Some(score);
                             }
                         }
@@ -294,8 +302,8 @@ impl Walk<'_> {
                 return Ok(result);
             }
             let y = self.heights[&p].unwrap();
-            for (_, dx, dz) in DIRECTIONS {
-                let (Some(nx), Some(nz)) = (x.checked_add(dx), z.checked_add(dz)) else {
+            for side in Face::SIDES {
+                let Some([nx, _, nz]) = side.step([x, b, z]) else {
                     continue;
                 };
                 for step in [0, 1, -1] {
@@ -306,10 +314,16 @@ impl Walk<'_> {
                     let Some(h) = self.feet(next)? else {
                         continue;
                     };
-                    if (h - y).abs() > 2 || cost.get(&next).is_some_and(|&v| v <= steps + 1) {
+                    if cost.get(&next).is_some_and(|&v| v <= steps + 1) {
                         continue;
                     }
-                    if h != y {
+                    if let Some(limits) = self.limits {
+                        if self.obstruction(limits, p, next, side)?.is_some() {
+                            continue;
+                        }
+                    } else if (h - y).abs() > 2 {
+                        continue;
+                    } else if h != y {
                         let [lx, _, lz] = if y < h { p } else { next };
                         // While stepping up, the raised head must still clear the lower column.
                         if !self.clear(lx, (h.max(y) + 1).div_euclid(2) + 1, lz)? {
@@ -333,12 +347,19 @@ impl Walk<'_> {
         let elevation = self.heights[&best].unwrap();
         let mut result = json!({"reachable":false,"steps":null,"reason":"disconnected",
             "nearestReachable":position(best,elevation),"visited":cost.len(),"surroundings":{}});
-        for (name, dx, dz) in DIRECTIONS {
-            result["surroundings"][name] = self.diagnose([
+        for side in Face::SIDES {
+            let [dx, _, dz] = side.offset();
+            let mut detail = self.diagnose([
                 i64::from(x) + i64::from(dx),
                 elevation.div_euclid(2),
                 i64::from(z) + i64::from(dz),
             ])?;
+            if let Some(limits) = self.limits
+                && let Some(issue) = self.explain(limits, best, side)?
+            {
+                detail["blockedBy"] = json!(issue);
+            }
+            result["surroundings"][side.name()] = detail;
         }
         Ok(result)
     }
@@ -346,6 +367,7 @@ impl Walk<'_> {
 
 pub fn inspect(site: &dyn Site, options: Options) -> Result<Value> {
     validate(&options.points)?;
+    let limits = Limits::parse(&options)?;
     ensure!(
         (0..=4).contains(&options.radius),
         "expected radius between 0 and 4"
@@ -360,6 +382,7 @@ pub fn inspect(site: &dyn Site, options: Options) -> Result<Value> {
         low,
         high,
         heights: HashMap::new(),
+        limits,
     };
     let mut points = Vec::new();
     let mut segments = Vec::new();
@@ -374,6 +397,11 @@ pub fn inspect(site: &dyn Site, options: Options) -> Result<Value> {
         let mut detail = json!({"requested":requested,"actual":actual});
         if shifted {
             detail["atRequest"] = walk.diagnose([x.into(), y.floor() as i64, z.into()])?;
+            if let Some(limits) = limits
+                && node.is_none()
+            {
+                detail["atRequest"]["blockedBy"] = json!(walk.endpoint_issue(limits, point)?);
+            }
         }
         points.push(detail);
         if i > 0 {
@@ -390,6 +418,10 @@ pub fn inspect(site: &dyn Site, options: Options) -> Result<Value> {
     let mut result = json!({"reachable":reachable,
         "model":"cardinal steps, one-block jumps, two-block clearance, stairs at high edge",
         "radius":options.radius,"footCellY":[low,high]});
+    if let Some(limits) = limits {
+        result["model"] = json!("cardinal steps, directional half-block treads, transverse width");
+        result["limits"] = json!(limits);
+    }
     result["points"] = Value::Array(points);
     result["segments"] = Value::Array(segments);
     Ok(result)

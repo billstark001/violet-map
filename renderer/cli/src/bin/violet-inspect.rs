@@ -5,7 +5,7 @@ use std::{env, path::PathBuf, process::ExitCode};
 use violet_design::inspect::{Input, Inspection, walk::coordinate};
 
 const HELP: &str = "violet-inspect check DIR --plan FILE [--limit N] [--strict] [--connected]
-violet-inspect walk DIR [--plan FILE] --point X,Y,Z --point X,Y,Z ... [--min-y Y] [--max-y Y] [--radius 0..4] [--path]
+violet-inspect walk DIR [--plan FILE] --point X,Y,Z --point X,Y,Z ... [--min-y Y] [--max-y Y] [--radius 0..4] [--path] [--max-step H] [--min-clearance H] [--no-jump] [--width W]
 violet-inspect corridor DIR [--plan FILE] --point X,Y,Z --point X,Y,Z ... [--width W] [--height H] [--tolerance T] [--layers] [--flat-ends] [--errors-only]
 violet-inspect verify BEFORE AFTER --plan FILE
 violet-inspect batch DIR --queries FILE [--plan FILE]
@@ -86,6 +86,12 @@ impl Args {
                 ("--min-y", Some(Inspection::Walk(w))) => w.min_y = Some(next()?.parse()?),
                 ("--max-y", Some(Inspection::Walk(w))) => w.max_y = Some(next()?.parse()?),
                 ("--path", Some(Inspection::Walk(w))) => w.path = true,
+                ("--max-step", Some(Inspection::Walk(w))) => w.max_step = Some(next()?.parse()?),
+                ("--min-clearance", Some(Inspection::Walk(w))) => {
+                    w.min_clearance = Some(next()?.parse()?)
+                }
+                ("--no-jump", Some(Inspection::Walk(w))) => w.allow_jump = Some(false),
+                ("--width", Some(Inspection::Walk(w))) => w.width = Some(next()?.parse()?),
                 ("--radius", Some(Inspection::Walk(w))) => w.radius = next()?.parse()?,
                 ("--point", Some(Inspection::Corridor(c))) => c.points.push(coordinate(&next()?)?),
                 ("--width", Some(Inspection::Corridor(c))) => c.width = next()?.parse()?,

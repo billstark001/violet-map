@@ -351,6 +351,9 @@ def build():
         fail("ignore list was not applied")
     if assert_walkable(start, end, path=True)["segments"][0]["steps"] != 8:
         fail("wrong path")
+    steps = assert_walkable(start, end, max_step=0.5, min_clearance=3, allow_jump=False, width=3)
+    if steps["limits"] != {"maxStep":0.5, "minClearance":3, "allowJump":False, "width":3}:
+        fail("missing route constraints", steps)
     put(0, 2, 0, "glass")
     if inspect({"op":"corridor", "points":[start,end]})["failures"] != 1:
         fail("inspection missed the beam")

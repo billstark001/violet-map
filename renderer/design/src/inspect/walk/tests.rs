@@ -259,3 +259,202 @@ fn option_ranges_and_half_block_coordinates() -> Result<()> {
     assert!(out["segments"][0].get("path").is_none());
     Ok(())
 }
+
+fn stairway(width: usize) -> Fixture {
+    let mut site = corridor(&["stone"; 4], width);
+    for z in 0..width as i32 {
+        site.set([1, 1, z], "oak_stairs[facing=east,half=bottom]");
+        site.set([2, 2, z], "oak_stairs[facing=east,half=bottom]");
+        site.set([3, 2, z], "stone");
+    }
+    site
+}
+
+#[test]
+fn aligned_treads_work_both_ways_and_a_reversed_step_breaks_both() -> Result<()> {
+    let mut site = stairway(1);
+    let mut opts = Options {
+        points: vec![(0, 1., 0), (3, 3., 0)],
+        path: true,
+        max_step: Some(0.5),
+        allow_jump: Some(false),
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        let r = inspect(&site, opts.clone())?;
+        assert_eq!(r["reachable"], true);
+        assert_eq!(r["segments"][0]["steps"], 3);
+        opts.points.reverse();
+    }
+    for bad in [
+        "oak_stairs[facing=west]",
+        "oak_stairs[facing=north]",
+        "oak_stairs[facing=east,half=top]",
+        "oak_stairs[facing=east,shape=inner_left]",
+        "custom:oak_stairs[facing=east]",
+    ] {
+        site.set([1, 1, 0], bad);
+        let r = inspect(&site, opts.clone())?;
+        assert_eq!(r["reachable"], false, "{bad}");
+        let issue = &r["segments"][0]["surroundings"]["east"]["blockedBy"];
+        assert_eq!(issue["problem"], "max_step");
+        assert_eq!(issue["rise"], 1.);
+        opts.points.reverse();
+        assert_eq!(inspect(&site, opts.clone())?["reachable"], false, "{bad}");
+        opts.points.reverse();
+    }
+    site.set([1, 1, 0], "oak_stairs[facing=east,shape=outer_right]");
+    assert_eq!(inspect(&site, opts.clone())?["reachable"], true);
+    site.set([1, 1, 0], "stone");
+    opts.max_step = None;
+    let r = inspect(&site, opts.clone())?;
+    assert_eq!(
+        r["segments"][0]["surroundings"]["east"]["blockedBy"]["problem"],
+        "jump"
+    );
+    // No jumping still permits a one-block descent with the default maxStep.
+    opts.points.reverse();
+    assert_eq!(inspect(&site, opts.clone())?["reachable"], true);
+    opts.allow_jump = None;
+    opts.points.reverse();
+    let legacy = inspect(&site, opts)?;
+    assert_eq!(legacy["reachable"], true);
+    assert!(legacy.get("limits").is_none());
+    Ok(())
+}
+
+#[test]
+fn directional_stairs_under_a_beam_and_half_slab_headroom() -> Result<()> {
+    let mut site = Fixture::new([-1, -3, -2], [1, 9, 3]);
+    site.set([-1, -2, 0], "stone");
+    site.set([-1, -1, -1], "oak_stairs[facing=north]");
+    site.set([-1, -1, -2], "stone");
+    site.set([-1, 1, 0], "oak_slab[type=top]");
+    let mut opts = Options {
+        points: vec![(-1, -1., 0), (-1, 0., -2)],
+        min_clearance: Some(2.5),
+        max_step: Some(0.5),
+        ..Default::default()
+    };
+    assert_eq!(inspect(&site, opts.clone())?["reachable"], true);
+    opts.min_clearance = Some(3.);
+    let report = inspect(&site, opts.clone())?;
+    assert_eq!(report["segments"][0]["reason"], "no_safe_endpoint");
+    assert_eq!(
+        report["points"][0]["atRequest"]["blockedBy"]["at"],
+        json!([-1, 1, 0])
+    );
+    site.set([-1, 1, 0], "stone");
+    opts.min_clearance = Some(2.);
+    let report = inspect(&site, opts)?;
+    assert_eq!(report["segments"][0]["reason"], "disconnected");
+    assert_eq!(
+        report["segments"][0]["surroundings"]["north"]["blockedBy"]["problem"],
+        "clearance"
+    );
+    Ok(())
+}
+
+#[test]
+fn whole_width_follows_the_grade_and_checks_every_lane() -> Result<()> {
+    let mut site = stairway(3);
+    let opts: Options = serde_json::from_value(json!({
+        "points":[[0,1,1],[3,3,1]],"width":3,"minClearance":3,"maxStep":0.5,"allowJump":false
+    }))?;
+    assert_eq!(inspect(&site, opts.clone())?["reachable"], true);
+    site.set([1, 1, 2], "oak_stairs[facing=west]");
+    let report = inspect(&site, opts.clone())?;
+    let issue = &report["segments"][0]["surroundings"]["east"]["blockedBy"];
+    assert_eq!(issue["problem"], "max_step");
+    assert_eq!(issue["offset"], 1);
+    site.set([1, 1, 2], "oak_stairs[facing=east]");
+    site.set([1, 4, 2], "stone");
+    let report = inspect(&site, opts.clone())?;
+    let issue = &report["segments"][0]["surroundings"]["east"]["blockedBy"];
+    assert_eq!(issue["problem"], "clearance");
+    assert_eq!(issue["at"], json!([1, 4, 2]));
+    assert_eq!(
+        inspect(
+            &site,
+            Options {
+                width: Some(1),
+                ..opts
+            }
+        )?["reachable"],
+        true
+    );
+    Ok(())
+}
+
+#[test]
+fn width_can_choose_a_longer_route_and_even_width_is_symmetric_in_travel() -> Result<()> {
+    let mut site = corridor(&["stone"; 9], 6);
+    site.set([4, 1, 2], "oak_fence");
+    let mut opts = Options {
+        points: vec![(1, 1., 1), (7, 1., 1)],
+        path: true,
+        ..Default::default()
+    };
+    assert_eq!(inspect(&site, opts.clone())?["segments"][0]["steps"], 6);
+    opts.width = Some(3);
+    assert_eq!(inspect(&site, opts.clone())?["segments"][0]["steps"], 12);
+    opts.width = Some(2);
+    for _ in 0..2 {
+        assert_eq!(inspect(&site, opts.clone())?["segments"][0]["steps"], 8);
+        opts.points.reverse();
+    }
+    Ok(())
+}
+
+#[test]
+fn bounded_step_and_clearance_inputs() {
+    let site = stairway(1);
+    for options in [
+        Options {
+            max_step: Some(-0.5),
+            ..line()
+        },
+        Options {
+            max_step: Some(1.1),
+            ..line()
+        },
+        Options {
+            max_step: Some(f64::NAN),
+            ..line()
+        },
+        Options {
+            width: Some(0),
+            ..line()
+        },
+        Options {
+            min_clearance: Some(1.5),
+            ..line()
+        },
+        Options {
+            min_clearance: Some(f64::INFINITY),
+            ..line()
+        },
+    ] {
+        assert!(inspect(&site, options).is_err());
+    }
+}
+
+#[test]
+fn width_also_applies_to_zero_length_and_snapped_waypoints() -> Result<()> {
+    let site = corridor(&["stone"; 2], 3);
+    let mut options = Options {
+        points: vec![(0, 1., 0); 2],
+        width: Some(3),
+        ..Default::default()
+    };
+    let blocked = inspect(&site, options.clone())?;
+    assert_eq!(
+        blocked["points"][0]["atRequest"]["blockedBy"]["problem"],
+        "width"
+    );
+    options.radius = 1;
+    let snapped = inspect(&site, options)?;
+    assert_eq!(snapped["segments"][0]["steps"], 0);
+    assert_eq!(snapped["points"][0]["actual"], json!([0, 1, 1]));
+    Ok(())
+}

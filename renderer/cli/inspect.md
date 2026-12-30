@@ -12,6 +12,7 @@ $source = "$work/original"
 $plan = "$work/plan.json"
 & $inspect check $source --plan $plan --strict --connected
 & $inspect walk $source --plan $plan --point '126,63,359' --point '184,71,349' --point '192,75,349' --point '184,69,416' --min-y 60 --max-y 95 --path
+& $inspect walk $source --plan $plan --point '58,55,325' --point '58,41,309' --point '62,39,309' --max-step 0.5 --min-clearance 3 --no-jump --width 3 --path
 & $inspect corridor $source --plan $plan --point '126,63,359' --point '184,71,349' --width 5 --height 3 --tolerance 0.5 --layers
 ```
 
@@ -20,8 +21,27 @@ $plan = "$work/plan.json"
 - 输入目录含 `scene.json` 和 `cells.bin`，或 `world.json` 和 `blocks.bin`。两者同时存在时优先读取快照。目录也可写成 `--scene DIR` 或 `--volume DIR`。方块按页读取，施工网格支持 `u8` 与 `u16le`。
 - `--plan` 在内存中按世界绝对坐标叠加 `{"changes":[[x,y,z,"stone"]]}`。每一行都检查选区、状态和方块实体保护，同一位置最后一次写入有效。快照应有 `blockEntities` 数组，无实体时用 `[]`。`check` 和 `verify` 必须提供方案，路线与断面可以直接检查原始输入。
 - `check` 检查改动及受影响的邻格，包括支撑、门的上下半部、竖梯、栅栏、墙、玻璃板、植物和直接出水口。`--connected` 检查新结构能否沿方块面连接到保留的方块，忽略树叶、作物等装饰。`--strict` 将警告也计入失败条件。`--limit` 默认保留 40 条样本，0 保留全部，不影响总数。检查不模拟游戏刻、红石或复杂流体传播。
-- `walk` 按顺序到达至少两个脚部坐标，X 和 Z 为整数，Y 支持整格和半格，可写 `--point=-1,64.5,3`。按四个方向寻路，允许开普通木门和一格跳跃。楼梯取高端，半砖区分上下。`--radius` 可在 0 到 4 格内放宽端点，`--path` 返回实际路径。报告区分请求和实际端点，并给出不可达路段。不会游泳、爬梯、跨沟或模拟实体碰撞。
+- `walk` 按顺序到达至少两个脚部坐标，X 和 Z 为整数，Y 支持整格和半格，可写 `--point=-1,64.5,3`。按四个方向寻路，默认允许开普通木门和一格跳跃。`--radius` 可在 0 到 4 格内放宽端点，`--path` 返回实际路径。报告区分请求和实际端点，并给出不可达路段。不会游泳、爬梯、跨沟或模拟实体碰撞。
 - `corridor` 按整条折线检查带状区域。寻路可以绕行，这项检查能发现中途变窄、标高异常或梁下净空不足。
+
+## 楼梯和通行条件
+
+未设置下列参数时，`walk` 继续以楼梯高端计算整格高度，要求两格净空。设置任一项后，寻路会按移动方向分别检查离开的踏面、两格交界和进入的踏面。正向上楼时可连续抬脚半格，从背面遇到整格落差则受跳跃条件限制。倒楼梯上表面按平地处理。转角楼梯仅在整条边都是低踏面时采用半格高度。端点和 `path` 仍用每格的高端标高。
+
+| 命令行 | 查询字段 | 约束 |
+| --- | --- | --- |
+| `--max-step` | `maxStep` | 每次升降的最大高度，范围 0 到 1，默认 1。取 0.5 可双向限制整格落差。 |
+| `--no-jump` | `allowJump: false` | 禁止上跳超过半格，下行仍遵循 `maxStep`。默认允许跳跃。 |
+| `--min-clearance` | `minClearance` | 每列最高踏面至上方遮挡的最小净高，默认 2，至少 2。顶置半砖下方的半格计入净高。跨格时另检查抬脚后的两格头部空间。 |
+| `--width` | `width` | 正整数，默认 1。每一步在两端横向检查并排各列的标高、踏面和净空，遇到窄口可另选路线。偶数宽多出的一列在 X 或 Z 增大的一侧。 |
+
+报告中的 `limits` 给出本次约束。无可用端点时检查 `points[].atRequest.blockedBy`，路径断开时检查 `segments[].nearestReachable` 及其 `surroundings` 各方向的 `blockedBy`。其中 `at` 为问题方块坐标，`offset` 为横向偏移，`rise` 记录有符号的升降。常见原因包括 `max_step`、`jump`、`clearance` 和 `width`。宽度按每步横断面检查，未模拟转弯扫过的体积。需要检查指定路线时可增加途经点，或另用 `corridor` 核对整段铺装。
+
+在 Designer 中可直接发送同样的查询。
+
+```jsonl
+{"op":"validate","query":{"op":"walk","points":[[58,55,325],[58,41,309],[62,39,309]],"maxStep":0.5,"allowJump":false,"minClearance":3,"width":3,"path":true}}
+```
 
 ## 断面和净空
 

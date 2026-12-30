@@ -99,11 +99,13 @@ def build():
 | 查询 | 输入和结果 |
 | --- | --- |
 | `check` | 可选 `connected`、`limit` 和 `strict`。返回 `errors`、`warnings`、`issues` 及统计。`strict` 只影响命令行退出条件，脚本可自行判断警告。 |
-| `walk` | `points` 为有序的脚部坐标。可选 `minY`、`maxY`、`radius` 和 `path`。检查 `reachable` 和各段 `segments`。 |
+| `walk` | `points` 为有序的脚部坐标。可选 `minY`、`maxY`、`radius` 和 `path`。设置 `maxStep`、`minClearance`、`allowJump` 或 `width` 可按楼梯朝向检查通行条件。检查 `reachable` 和各段 `segments`。 |
 | `corridor` | `points` 为带状区域的轴线。可选 `width`、`height`、`tolerance`、`layers`、`flatEnds`、`errorsOnly`。检查 `failures` 和 `samples`。 |
 | `batch` | `queries` 为名称到查询的字典。只需合成一次，返回同名报告字典。 |
 
-`inspect` 返回检查结果，输入无效才抛出错误。若希望检查失败时直接中止生成，可用 `assert_walkable(start,end,via=[],radius=0,min_y=None,max_y=None,path=False)`、`assert_clearance(points,width=1,height=2,tolerance=0.5,flat_ends=False)` 或 `assert_supported(connected=False,strict=False,limit=40)`。这些函数成功时也会返回报告。参见[带横梁的通道](examples/crossing.star)。把检查放在缓存组件外，避免复用过时结果。
+`inspect` 返回检查结果，输入无效才抛出错误。若希望检查失败时直接中止生成，可用 `assert_walkable(start,end,via=[],radius=0,min_y=None,max_y=None,path=False,max_step=None,min_clearance=None,allow_jump=None,width=None)`、`assert_clearance(points,width=1,height=2,tolerance=0.5,flat_ends=False)` 或 `assert_supported(connected=False,strict=False,limit=40)`。这些函数成功时也会返回报告。参见[带横梁的通道](examples/crossing.star)。把检查放在缓存组件外，避免复用过时结果。
+
+要找一条无须跳跃、三格宽、净高至少三格的路线，可写 `assert_walkable(start, end, max_step=0.5, min_clearance=3, allow_jump=False, width=3)`。`max_step` 同时限制上行和下行，`allow_jump=False` 单独使用时仍允许向下走一整格。省略四项时沿用原先的高端估算。参见[楼梯和通行条件](../cli/inspect.md#楼梯和通行条件)。
 
 常驻设计器在事务中可直接运行同一查询。`validate` 返回 `result`，不会发布修订。`ok` 表示命令执行成功，是否通行仍需读取 `result.reachable`。`inspect` 命令继续用于追溯单个坐标的图层。
 

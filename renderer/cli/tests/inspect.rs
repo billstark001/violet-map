@@ -61,6 +61,44 @@ fn check_walk_corridor_and_verify_share_a_read_only_overlay() -> Result<()> {
         0,
     )?;
     assert_eq!(route["segments"][0]["path"][1], json!([0, -1.5, 1]));
+    let strict = exec(
+        &[
+            "walk",
+            ".",
+            "--point=-1,-1,1",
+            "--point=1,-1,1",
+            "--max-step=0.5",
+            "--min-clearance",
+            "3",
+            "--no-jump",
+            "--width",
+            "1",
+        ],
+        0,
+    )?;
+    assert_eq!(strict["limits"]["allowJump"], false);
+    assert_eq!(strict["limits"]["maxStep"], 0.5);
+    assert_eq!(strict["limits"]["minClearance"], 3.);
+    exec(
+        &[
+            "walk",
+            ".",
+            "--point=-1,-1,1",
+            "--point=1,-1,1",
+            "--max-step=0",
+        ],
+        1,
+    )?;
+    exec(
+        &[
+            "walk",
+            ".",
+            "--point=-1,-1,1",
+            "--point=1,-1,1",
+            "--width=0",
+        ],
+        2,
+    )?;
     let section = exec(
         &[
             "corridor",
