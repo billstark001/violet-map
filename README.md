@@ -4,6 +4,8 @@ Violet Map is a browser-first Minecraft Java world explorer. It combines a Hono 
 
 The map needs a WebGPU adapter in a secure context (HTTPS or localhost). See [GPU requirements and memory use](docs/transparency.md) and the [dual-GPU browser benchmark](renderer/bench/display.md).
 
+On a phone, drag to look around and use the flight buttons to move. In either overhead view, pinch to zoom around your fingers. The [touch guide](docs/viewer-and-assets.md#touch-navigation) explains camera switching, graphics settings and frame limits. Desktop users can use the [keyboard and mouse controls](docs/viewer-and-assets.md#keyboard-and-mouse).
+
 ## Quick start
 
 Requires Node.js 24+ and pnpm 12.x. Any minor or patch release within pnpm 12 is accepted; the project does not pin or automatically switch pnpm versions.
@@ -54,7 +56,8 @@ The [terrain export](docs/world-storage.md) keeps block states, biomes and light
 | [Database administration](docs/database.md) | Database drivers, migrations, maintenance, and the optional server library. |
 | [World storage and publication](docs/world-storage.md) | Filtered terrain updates, local and remote archives, identity checks and synchronization. |
 | [Resource delivery](docs/resources.md) | Server and public modes, private publication state, verification and recovery. |
-| [Loading and cache behavior](docs/loading-performance.md) | Browser storage, repeated visits, network measurements and device recovery. |
+| [Loading and cache behavior](docs/loading-performance.md) | Mobile diagnostics, terrain detail during flight, browser storage, repeated visits and device recovery. |
+| [Native world designer](renderer/designer/README.md) | Build on a read-only snapshot, [locate blocks in a preview](renderer/designer/spatial.md), edit layers and [check a plan](renderer/cli/inspect.md) before exporting a copy. |
 | [Server configuration](docs/server-configuration.md) | Deployment YAML, environment variables, and defaults. |
 | [Independent deployment](docs/deployment.md) | Production artifacts, Docker services, static API configuration and subpaths. |
 | [Viewer architecture](docs/viewer-architecture.md) | Scheduling, runtime, resource and GPU ownership; quality contracts and enforced module boundaries. |

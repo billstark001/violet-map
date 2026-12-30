@@ -1,6 +1,6 @@
 # Viewer responsibility boundaries
 
-[Back to README](../README.md)
+[Back to README](../README.md) · [Touch navigation](viewer-and-assets.md#touch-navigation) · [Loading and recovery](loading-performance.md)
 
 The viewer remains one package. Directory boundaries express ownership and are checked by `pnpm boundary:check`, including type-only imports, dynamic imports and browser globals in decision modules.
 
@@ -33,18 +33,24 @@ Resource-head requests and body downloads share the same per-caller cancellation
 | Owner | Responsibilities |
 | --- | --- |
 | `scheduling/chunkView.ts`, `cameraGridTracker.ts` | Camera attention, stable admission, promised full-detail disk, critical rays, desired full/LOD representation |
+| `scheduling/chunkPrediction.ts` | Estimate time to first display and forecast disk centers from horizontal motion |
+| `scheduling/viewportProjection.ts`, `viewportDetail.ts` | Estimate visible screen area and pixels per block, rank optional detail and retain recent upgrades during a turn |
 | `scheduling/chunkScheduler.ts` | Authoritative demand, IO work admission, current-priority mesh preparation and final Worker dispatch/acceptance |
 | `scheduling/chunkPolicy.ts`, `chunkRetention.ts`, `chunkResidency.ts` | Quality predicates, retry policy, tracked-entry eviction and decoded-input/display retention selection |
 | `scheduling/topMapPlanner.ts`, `topMapScheduler.ts` | Distance/zoom demand, online coverage, tile load/cancel/evict plans and late-completion quality |
 | `scheduling/overlayPlanner.ts`, `overlayPolicy.ts` | Source/layer/feature eligibility, ordered activation, suppression and adaptive curve budgets |
 | `scheduling/resourceBudget.ts`, `profiles.ts` | Hardware budget policy and user-selected throughput/attention tuning |
 | `runtime/chunkRuntime.ts`, `chunkIo.ts` | IO/cache/Worker execution, request leases, dependency pins, health/restart, actual operation state |
-| `runtime/topMapRuntime.ts` | Manifest/tile identity, requests, cancellation and applying tile plans through a display port |
+| `runtime/topMapRuntime.ts`, `view/topMapSurface.ts` | Manage tile requests, identity and display updates. Extract surface height and complexity hints from resident tiles. |
 | `runtime/overlayRuntime.ts`, `overlayMediaLoader.ts` | Overlay source/ETag/refresh lifetime and pinned media byte loading |
 | `runtime/viewerResources.ts`, `skyTextures.ts`, `resources/load.ts` | Complete render-root preparation, supported sky texture layouts, bounded admission retries and cancellation |
 | `runtime/keyboardLock.ts`, `view/navigationKeys.ts` | User-initiated fullscreen/keyboard capture lifetime and the shared navigation key contract; no scheduling or GPU ownership |
+| `runtime/capabilities.ts`, `state/settings.ts` | Detect the primary input profile and device limits. Store separate mobile and desktop graphics preferences. |
+| `ui/TouchControls.tsx`, `ui/touchKeys.ts`, `render/touchGestures.ts`, `render/controls.ts` | Track flight button holds and canvas gestures independently and apply input to the selected camera |
+| `render/framePacing.ts` | Choose the scene pixel ratio and frame deadlines, wake on input and collect separate active and resting frame statistics |
 | `resources/` | Shared verified downloads, resource-view identity/renewal, mesh cache and reference-counted media resource pool |
 | `render/chunkScene.ts`, `topMapScene.ts`, `overlayScene.ts` | GPU ownership, geometry replacement, clip/connectivity/frustum visibility and display feedback |
+| `render/topMapMesh.ts`, `render/topMapScene.ts` | Build coverage-aware terrain patches and replace changed patches while retaining the tile texture |
 | `render/viewSnapshot.ts` | Application camera to immutable view-state conversion |
 | `render/display.ts` | Typed map handles, browser image pixels, WebGPU initialization, camera and lighting parameters |
 | `renderer/gpu/src/map.rs`, `sky.rs`, `overlay.rs` | Streamed GPU resources, sky, GLB geometry and materials, projected masks and compositing |
@@ -59,6 +65,8 @@ The server's resource admission/publication budgets remain server-owned. A brows
 
 Every performance profile reserves enough tracked capacity for the entire configured full-detail disk. Completion, cache policy, low attention, neighbor satisfaction and resource pressure cannot downgrade that disk. Full and LOD dispatch use the same target predicate as result acceptance.
 
+[Flight prediction](loading-performance.md#predictive-flight) competes for space after the current disk and sight line. At altitude, [screen coverage](loading-performance.md#terrain-detail-at-altitude) also influences demand outside the disk. The scheduler uses spare capacity to refine existing meshes. Missing geometry, repairs and dependencies can still proceed when the refinement budget is exhausted.
+
 Transparency retains sixteen depth bins and the 3,145,728-pixel target cap (192 MiB before driver overhead). A scheduling or resource-budget change must preserve that rendering precision.
 
 The display keeps bounds with each uploaded mesh. Once per frame, Rust intersects camera-relative boxes with the WebGPU frustum and builds draw lists shared by the opaque and transparency passes. The high part of the eye position travels separately from the view matrix, which includes the residual translation for sub-block camera motion. The main thread retains camera control, overlay admission, curve sampling, ring triangulation and top-map mesh construction. On device loss it opens a fresh canvas using the verified resources for the current render root, restores the cameras and reschedules terrain. A newer resource generation supersedes any in-flight recovery.
@@ -69,7 +77,7 @@ Source absence, transient errors, pending work and completed empty geometry are 
 
 Chunk source coverage requires an exact 128-byte mask for every region. Decoding rejects malformed coordinates, duplicate regions, missing masks and truncated masks as a whole projection. There is one region-to-mask map, with no unmasked-region compatibility mode. Invalid or unavailable coverage leaves source presence unknown, so normal per-chunk resolution must establish presence/absence; it cannot fabricate holes. Diagnostics distinguish loading, ready and failed coverage. The loading acceptance oracle independently validates the same wire contract before checking full-detail guarantees.
 
-Top Map execution has one request-to-AbortController map and one region-to-artifact map. The manifest decoder requires an explicit availability state and complete current artifact references. Tile admission checks that exact artifact before downloading; decoded payloads must match the requested dimension and region. CPU residency is published only after GPU publication succeeds, and a failed display update releases the request and any partial display resources.
+Top Map execution has one request-to-AbortController map and one region-to-artifact map. The manifest decoder requires an explicit availability state and complete current artifact references. Tile admission checks that exact artifact before downloading. Decoded payloads must match the requested dimension and region. The runtime marks a tile resident only after its initial upload succeeds. On a coverage change the scene stages replacement patches before releasing the old handles. If an upload fails, the scene releases the partial replacements and the runtime drops the tile so chunk geometry can remain visible while the tile awaits retry.
 
 The main thread starts streaming display WASM during configuration IO. Adapter and device selection and pipeline validation overlap resource preparation. The loader fetches the sky alongside the model bundle, block data, biomes, dimensions and colormaps. After verifying the complete root, it serializes the Worker asset payload once for the pool. The mesh cache key uses a schema version and the verified server `renderRoot` digest. The digest includes the model bundle, game data, atlas and both colormaps. Changing the mesh encoding or the client interpretation of those inputs requires a schema bump in `resources/renderKey.ts`.
 
@@ -91,6 +99,6 @@ Attention queries and cell snapshots never realize future importance into integr
 
 ## Validation
 
-Run `pnpm typecheck`, `pnpm boundary:check`, `pnpm lint`, `pnpm format:check`, `pnpm test` and `pnpm build`. Browser checks are `pnpm test:frontend`, `pnpm test:overlays` and `pnpm test:transparency`.
+Follow the [workspace checks](development.md#validation) to build the WASM bindings and web assets before running browser tests. Use `pnpm test:mobile` for touch and desktop navigation, `pnpm test:frontend` for site integration, `pnpm test:overlays` for external content and `pnpm test:transparency` for WebGPU rendering and Top Map patch ownership.
 
 For real-world loading/recovery and retained full-detail geometry comparisons, follow [loading performance](loading-performance.md). External game installations and saves are read-only inputs: keep generated assets, runtime state, caches, baked maps, screenshots and reports in an explicit project test directory. Verification servers disable source mutation and publication and must be stopped after testing.
