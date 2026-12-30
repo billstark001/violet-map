@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { resourceClient } from '../src/resources/client.js';
+import { resourceDownloader } from '../src/resources/download.js';
 import { ChunkRuntime } from '../src/runtime/chunkRuntime.js';
 import { encode } from '@msgpack/msgpack';
 import { chunkKey } from '../src/worker/protocol.js';
@@ -40,6 +41,46 @@ test('preloading keeps scheduling until its buffer budget, first live view or di
   runtime.dispose();
   t.mock.timers.tick(500);
   assert.equal(ticks.length, 4);
+});
+
+test('mobile mesh admission resumes on the next draw even before the next scheduler tick', () => {
+  let dispatches = 0;
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    workers: [{}],
+    meshJobs: new Map(),
+    chunks: new Map(),
+    budget: { meshFrameBytes: 1024 },
+    frameMeshBytes: 1024,
+    frameMeshCount: 1,
+    flushIoQueue() {},
+    lastUpdate: 100,
+    terrain: { setView() {} },
+    scheduler: {
+      dispatchWorkers() {
+        dispatches++;
+        return { discard: [], start: [] };
+      },
+      nextWork() {
+        return { meshTasks: [] };
+      },
+    },
+  });
+  runtime.flushMeshQueue();
+  assert.equal(dispatches, 0);
+  assert.equal(runtime.loading, true);
+  runtime.update({}, 101);
+  assert.equal(dispatches, 1);
+  assert.equal(runtime.loading, false);
+  runtime.frameMeshCount = 8;
+  runtime.flushMeshQueue();
+  assert.equal(dispatches, 1);
+  runtime.update({}, 102);
+  assert.equal(dispatches, 2);
+  runtime.budget = {};
+  runtime.frameMeshBytes = 4096;
+  runtime.frameMeshCount = 16;
+  runtime.flushMeshQueue();
+  assert.equal(dispatches, 3, 'desktop has no admission cap');
 });
 
 test('a failing preload stops its timer and reports once', (t) => {
@@ -418,6 +459,87 @@ test('disposing a manager cancels pending IO and ignores even an unabortable lat
   }
 });
 
+test('eviction cancels only a batch with no surviving leases and ignores reused keys', async (t) => {
+  const world = 'eviction';
+  const dimension = 'minecraft:overworld';
+  const head = { mode: 'server', renderRoot: 'root' };
+  t.mock.method(resourceClient, 'head', async () => head);
+  t.mock.method(resourceClient, 'assertCurrent', () => {});
+  let gate: PromiseWithResolvers<void>;
+  let transport: AbortSignal;
+  t.mock.method(resourceClient, 'resolve', async (selectors, _world, signal) => {
+    transport = signal!;
+    await gate.promise; // This resolve ignores cancellation and finishes late.
+    return { resources: selectors.map(() => ({ missing: true })) };
+  });
+  t.mock.method(resourceDownloader, 'download', async (ref, signal) => {
+    transport = signal!;
+    await gate.promise;
+    transport.throwIfAborted();
+    return encode({ schemaVersion: 1, cx: Number(ref.url), cz: 0, data: Uint8Array.of(1) });
+  });
+
+  for (const stage of ['hash', 'renewal', 'body']) {
+    for (const keepSecond of [false, true]) {
+      gate = Promise.withResolvers<void>();
+      const entries = [0, 1].map((cx) => ({
+        key: chunkKey(world, dimension, cx, 0),
+        cx,
+        cz: 0,
+        state: stage === 'hash' ? 'checking' : 'hashed',
+        workerPins: 0,
+        contentDigest: 'same',
+        resolution:
+          stage === 'body'
+            ? {
+                head,
+                world,
+                cx,
+                cz: 0,
+                validUntil: Date.now() + 30000,
+                contentDigest: 'same',
+                resource: { url: String(cx) },
+              }
+            : undefined,
+      }));
+      const accepted: number[] = [];
+      const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+        opts: { world, dimension, renderRoot: head.renderRoot },
+        chunks: new Map(entries.map((entry) => [entry.key, entry])),
+        scheduler: new ChunkScheduler(),
+        metrics: new LoadingMetrics(),
+        budget: { chunkDownloadConcurrency: 2 },
+        requests: new AbortController(),
+        terrain: { remove() {} },
+        workers: [],
+        checking: 0,
+        fetching: 0,
+        retryIo: assert.fail,
+        markUnavailable(entry: { cx: number; state: string }) {
+          entry.state = 'absent';
+          accepted.push(entry.cx);
+        },
+        handleFetchedChunk(payload: { cx: number }) {
+          accepted.push(payload.cx);
+        },
+      });
+      const keys = entries.map((e) => e.key);
+      const request = stage === 'hash' ? runtime.fetchHashBatch(keys) : runtime.fetchBatch(keys);
+      await nextTurn();
+      runtime.dropEntry(keys[0], entries[0]);
+      runtime.chunks.set(keys[0], { ...entries[0] });
+      assert.equal(transport!.aborted, false);
+      if (!keepSecond) runtime.dropEntry(keys[1], entries[1]);
+      assert.equal(transport!.aborted, !keepSecond, stage);
+      assert.equal(runtime.requests.signal.aborted, false);
+      gate.resolve();
+      await request;
+      assert.deepEqual(accepted, keepSecond ? [1] : []);
+      assert.equal(runtime.checking + runtime.fetching, 0);
+    }
+  }
+});
+
 test('reloaded identical columns do not invalidate neighbors, and stale worker replies cannot change readiness', () => {
   const key = (cx: number) => chunkKey('world', 'minecraft:overworld', cx, 0);
   const center = {
@@ -678,6 +800,7 @@ test('late neighbor digests repair provisional full and LOD boundaries even with
       metrics: new LoadingMetrics(),
       workers: [{ postMessage() {} }],
       activity: { meshRequests: 0, meshApplications: 0 },
+      budget: {},
       versionCounter: 0,
       fullCacheHits: 0,
       lodCacheHits: 0,
@@ -792,7 +915,9 @@ test('known neighbors are restored before first display and cancelled read admis
     workerKeepUntil: 0,
   };
   const queued: string[] = [];
+  let exactLod = false;
   const manager = Object.assign(Object.create(ChunkRuntime.prototype), {
+    budget: { workerNeighborHoldMs: 650 },
     metrics: new LoadingMetrics(),
     opts: { world: 'world', dimension: 'minecraft:overworld' },
     chunks: new Map([
@@ -800,13 +925,15 @@ test('known neighbors are restored before first display and cancelled read admis
       [neighbor.key, neighbor],
     ]),
     scheduler: {
+      demandFor: () => ({ exactLod }),
       notify(event: { type: string; key: string }) {
         if (event.type === 'fetchNeeded') queued.push(event.key);
       },
     },
     scheduleIoFlush() {},
   });
-  assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now()), false);
+  assert.equal(manager.ensureNeighborhoodWorkerData(center, 100), false);
+  assert.equal(neighbor.workerKeepUntil, 750);
   assert.deepEqual(queued, [neighbor.key]);
   // Admission may disappear when the camera changes before a body request
   // starts. The next mesh attempt must be able to request its dependency again.
@@ -814,6 +941,14 @@ test('known neighbors are restored before first display and cancelled read admis
   assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now()), false);
   assert.deepEqual(queued, [neighbor.key]);
   assert.equal(neighbor.state, 'hashed');
+  // A Worker eviction between scheduling and cache lookup must not turn a
+  // discretionary downgrade into a new network dependency.
+  queued.length = 0;
+  exactLod = true;
+  assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now()), false);
+  assert.deepEqual(queued, []);
+  assert.equal(manager.ensureNeighborhoodWorkerData({ ...center, dirty: true }, performance.now()), false);
+  assert.deepEqual(queued, [neighbor.key]);
 });
 
 test('a body arriving during a Worker restart stays queued for an actual decode', () => {

@@ -1,7 +1,73 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TopMapScene } from '../src/render/topMapScene.js';
+import { meshByteLength } from '../src/view/meshBuffers.js';
 import { RecordingDisplay, topTile } from './helpers/terrainDisplay.js';
+
+function largeTile() {
+  const data = topTile(-512, 0);
+  data.payload.size.blocks = 512;
+  data.payload.sampleStride = data.payload.lightStride = data.payload.colorStride = 128;
+  return data;
+}
+
+test('only affected patches are replaced and hidden neighbors are restored on a mask change', () => {
+  const gpu = new RecordingDisplay();
+  const display = new TopMapScene(gpu);
+  display.add('tile', largeTile());
+  display.setEnabled(true);
+  display.update('tile', 2, '', undefined);
+  assert.equal(gpu.meshes.size, 64);
+  const mask = new Uint8Array(128);
+  mask[4] = 2; // chunk (1,1), interior of the first patch
+  display.update('tile', 2, 'inside', mask);
+  assert.deepEqual(gpu.removed, [0]);
+  display.setWanted(new Set());
+  mask[12] = 8; // (3,3), at a corner shared by four patches
+  display.update('tile', 2, 'corner', mask);
+  assert.deepEqual(
+    gpu.removed.slice(1).sort((a, b) => a - b),
+    [1, 8, 9, 64],
+  );
+  const meshes = [...gpu.meshes.values()];
+  assert.ok(meshes.every((m) => m.visible && m.texture === 0));
+  assert.equal(
+    display.snapshot('tile').meshBytes,
+    meshes.reduce((sum, m) => sum + meshByteLength(m.mesh), 0),
+  );
+  display.update('tile', 8, '', undefined);
+  assert.equal(gpu.meshes.size, 1, 'a distant tile without coverage uses one draw');
+  display.update('tile', 8, 'corner', mask);
+  assert.equal(gpu.meshes.size, 16);
+  display.update('tile', 8, 'all', new Uint8Array(128).fill(255));
+  assert.equal(gpu.meshes.size, 0);
+  assert.equal(display.snapshot('tile').meshBytes, 0);
+  display.update('tile', 8, '', undefined);
+  assert.equal(gpu.meshes.size, 16);
+  display.dispose();
+  assert.deepEqual(gpu.removedTextures, [0]);
+  assert.equal(gpu.meshes.size, 0);
+});
+
+test('failed patch uploads leave the old tile intact and release every staged mesh', () => {
+  const gpu = new RecordingDisplay();
+  const display = new TopMapScene(gpu);
+  display.setEnabled(true);
+  display.add('tile', largeTile());
+  display.update('tile', 8, '', undefined);
+  const before = display.snapshot('tile');
+  const upload = gpu.upload.bind(gpu);
+  gpu.upload = (...args) => {
+    if (gpu.meshes.size === 3) throw new Error('rejected');
+    return upload(...args);
+  };
+  assert.throws(() => display.update('tile', 4, 'one', new Uint8Array(128).fill(1)), /rejected/);
+  assert.deepEqual(display.snapshot('tile'), before);
+  assert.deepEqual([...gpu.meshes.keys()], [0]);
+  display.dispose();
+  assert.equal(gpu.meshes.size, 0);
+  assert.deepEqual(gpu.removedTextures, [0]);
+});
 
 test('Top Map keeps per-tile textures across mesh replacements and releases each handle exactly once', () => {
   const gpu = new RecordingDisplay();

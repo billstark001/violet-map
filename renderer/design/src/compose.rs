@@ -15,6 +15,28 @@ fn same(a: &[Arc<Section>], b: &[Arc<Section>]) -> bool {
 }
 
 impl Projection {
+    /// Presentation-only cutaway. The result is never refreshed or published.
+    /// Preserve the exact connections/states on the remaining visible faces.
+    pub fn cutaway(&self, base: &Base, hidden: &BTreeSet<Point>) -> Result<Self> {
+        let mut out = self.clone();
+        let air: State = Arc::from("air");
+        for &p in hidden {
+            if self.get(base, p)? == "air" {
+                continue;
+            }
+            let (tile, index) = base.address(p)?;
+            if base.original(p)? == "air" {
+                if let Some(entries) = out.tiles.get_mut(&tile) {
+                    Arc::make_mut(entries).remove(&index);
+                }
+            } else {
+                Arc::make_mut(out.tiles.entry(tile).or_default()).insert(index, air.clone());
+            }
+        }
+        out.tiles.retain(|_, entries| !entries.is_empty());
+        Ok(out)
+    }
+
     pub fn len(&self) -> usize {
         self.tiles.values().map(|s| s.len()).sum()
     }

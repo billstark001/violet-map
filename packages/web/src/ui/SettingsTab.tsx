@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'preact/hooks';
 import { SCHEDULER_PRESETS } from '../scheduling/profiles';
+import { FRAME_RATES, RENDER_SCALES } from '../render/framePacing';
+import { mobileDefaults } from '../state/settings';
 import i18n, { language, languageOptions, t } from '../i18n';
 import { clearDebugLog } from '../logger';
 import { clearMeshCache } from '../resources/meshCache';
 import { resourceCache } from '../resources/resourceCache';
 import { serviceCapabilities } from '../runtime';
-import { cacheStats, diagnosticProvider, refreshCacheStats, settings } from '../state/viewer';
+import { cacheStats, diagnosticProvider, refreshCacheStats, settings, mobileViewer } from '../state/viewer';
 import { browserStorage } from '../browserStorage';
 import {
   diagnosticToken,
@@ -233,6 +235,39 @@ export function SettingsTab() {
         }))}
         onChange={(schedulerPreset) => settings.update({ schedulerPreset })}
       />
+      <SelectField
+        id="render-scale"
+        label={t('renderScale')}
+        value={value.renderScale}
+        options={RENDER_SCALES.map((scale) => ({
+          value: scale,
+          label: scale === 'auto' ? t('autoScale') : scale + '×',
+        }))}
+        onChange={(renderScale) => settings.update({ renderScale })}
+      />
+      <SelectField
+        id="frame-rate"
+        label={t('frameRate')}
+        value={value.frameRate}
+        options={FRAME_RATES.map((rate) => ({
+          value: rate,
+          label: rate === 'native' ? t('screenRate') : rate + ' FPS',
+        }))}
+        onChange={(frameRate) => settings.update({ frameRate })}
+      />
+      <ToggleField
+        id="idle-throttle"
+        label={t('idleThrottle')}
+        checked={value.idleThrottle}
+        onChange={(idleThrottle) => settings.update({ idleThrottle })}
+      />
+      {mobileViewer && (
+        <div className={styles.actions}>
+          <button type="button" className={controls.button} onClick={() => settings.update(mobileDefaults)}>
+            {t('mobileDefaults')}
+          </button>
+        </div>
+      )}
       <ToggleField
         id="debug-logging-toggle"
         label={t('debugLogging')}

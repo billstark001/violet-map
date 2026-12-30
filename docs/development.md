@@ -22,29 +22,45 @@ Follow the [quick start](../README.md#quick-start) before typechecking or testin
 
 Use `pnpm build:viewer` and `pnpm test:viewer` for the separate WebGPU workbench on a compatible GPU host. Run the test with `VIOLET_VIEWER_SNAPSHOT` pointing to a prepared scene for local file import coverage.
 
+For the [native designer](../renderer/designer/README.md), run `cargo build --release --locked -p violet-designer` in `renderer/`. The workspace tests exercise camera movement, projection, anchors and editing offline. The [hall preview test](../renderer/bench/hall-view.md) uses a full snapshot, the matching Java client JAR and a GPU to compare picked pixels with rendered changes.
+
 ## Validation
 
 Oxlint loads the maintained `@stylistic/padding-line-between-statements` rule through its JS plugin support. Top-level functions (including assigned arrow functions), classes and module sections require a blank line. Consecutive imports, reexports and ordinary variable declarations may remain grouped; function bodies are unaffected. Run `pnpm exec oxlint --fix packages`, then `pnpm format` to apply spacing and formatting together. `pnpm lint` checks this in CI, and a fixture test verifies both the required and exempt cases.
 
+Run the following checks from the workspace root after installing the [build prerequisites](../README.md#quick-start). Build the web packages before checking types and running browser tests so the generated WASM bindings and production assets are current.
+
 ```bash
-pnpm typecheck
 pnpm version:check
 pnpm boundary:check
 pnpm lint
 pnpm format:check
-pnpm test
+cd renderer
+cargo fmt --all --check
+cd ..
 pnpm build
+pnpm build:viewer
+cd renderer
+cargo test --workspace --locked
+cd ..
+pnpm typecheck
+pnpm test
 pnpm --filter @violet-map/cli test:artifact
 pnpm --filter @violet-map/server test:db:artifact
 pnpm test:production
 pnpm test:release
-pnpm test:containers
 # Browser acceptance also supports /map/ and /console/ builds.
 pnpm exec playwright install chromium
+pnpm test:viewer
+pnpm test:mobile
 pnpm test:frontend
 pnpm test:overlays
 pnpm test:transparency
+# Requires Docker Compose.
+pnpm test:containers
 ```
+
+`pnpm test:mobile` runs the production map in Chromium with a touch viewport and a desktop viewport. It checks flight and map gestures, keyboard controls, resolution, saved preferences and active and idle diagnostics. For frame timings, follow the [mobile benchmark](loading-performance.md#mobile-rendering-and-diagnostics) and record the device, viewport, pixel ratio and frame limits.
 
 These commands run on Windows, macOS and Linux without Unix shell environment assignments. Asset extraction reads JARs in Node and does not require `unzip`. Artifact and benchmark subprocesses reuse the active pnpm executable. Run their checks through the documented pnpm scripts. Local browser checks prefer installed Chrome on macOS and Windows when available, then Playwright Chromium. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to explicitly select another executable. The rendering tests require a functioning WebGPU adapter.
 
@@ -58,15 +74,15 @@ To exercise the real OS credential store on a machine with an unlocked keychain,
 
 Follow the [changelog and version policy](../CHANGELOG.md). Run `pnpm version:set <version>` for the root and all `@violet-map/*` manifests, or `pnpm version:set <version> --package @violet-map/cli` for a compatible CLI patch. Both commands validate the proposed versions before writing. The renderer, Minecraft data and file formats advance independently.
 
-Run `pnpm version:check` and `pnpm violet-map --version`, update the changelog and complete the production checks before publishing. The version commands update or validate local metadata only.
+Run `pnpm version:check` and `pnpm violet-map --version`, update the [standalone publisher example](cli-configuration.md#optional-command-capabilities) to match the package versions, and complete the production checks before publishing. Keep the changelog's Unreleased section first and date a tagged release with its publication date. The version commands update or validate local metadata only.
 
 ## CI/CD
 
-`.github/workflows/ci.yml` checks Linux, Windows and macOS on pushes and pull requests. Source checks run before compilation. Each runner builds the workspace and standalone viewer, runs the Rust and Node tests, checks relocated artifacts and drives the hosted runner’s stable Chrome with Playwright. WebGPU tests select SwiftShader. The software adapter is for isolated CI fixtures only. Use ordinary browser defaults for hardware benchmarks.
+[`ci.yml`](../.github/workflows/ci.yml) checks Linux, Windows and macOS on pushes and pull requests. Source checks run before compilation. Each runner builds the workspace and standalone viewer, runs the Rust and Node tests, checks relocated artifacts and drives Chrome with Playwright. All three platforms run mobile acceptance. WebGPU tests select SwiftShader for isolated CI fixtures. Use ordinary browser defaults for hardware benchmarks.
 
 All three platforms exercise PGlite. Linux also checks PostgreSQL 17, database migrations and prefixed web and admin sites. Windows and macOS run the resource smoke benchmark. A separate Linux job builds and tests the production containers from a fresh checkout. Relocated CLI tests run built JavaScript without server, TypeScript sources, tsx, or a native keyring, then exercise optional direct access after adding server.
 
-`.github/workflows/world-sync.yml` is manually dispatched. Configure repository secrets for either destination:
+[`world-sync.yml`](../.github/workflows/world-sync.yml) runs on manual dispatch. Configure repository secrets for the selected destination.
 
 - Server: `VIOLET_SERVER_URL`, `VIOLET_SERVER_TOKEN`
 - S3: `S3_BUCKET`, `S3_ENDPOINT` (optional), `S3_REGION`, `S3_PREFIX` (optional), `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_SESSION_TOKEN` (optional)
@@ -79,7 +95,7 @@ Overlay validation, the isolated S3 option, resource budgets and paired binary/c
 
 ## Performance measurements
 
-Use the [revisit benchmark](../scripts/bench/resource-revisits.md) for browser download totals, the [loading check](loading-performance.md#repeatable-real-world-check) for convergence and fault recovery, and the [WebGPU benchmark](../renderer/bench/display.md) for frame latency. Keep browser, GPU, camera, world and assets fixed between runs.
+Use the [revisit benchmark](../scripts/bench/resource-revisits.md) for browser download totals, the [loading check](loading-performance.md#repeatable-real-world-check) for convergence and fault recovery, the [flight benchmark](loading-performance.md#predictive-flight) for full-detail readiness during movement, and the [WebGPU benchmark](../renderer/bench/display.md) for frame latency. Keep browser, GPU, camera, world and assets fixed between runs.
 
 The following tools measure individual operations. Run them from the workspace root with `pnpm exec tsx --conditions=development` followed by the script and arguments. Use read-only inputs and compare results on the same hardware.
 

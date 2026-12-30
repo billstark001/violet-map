@@ -33,6 +33,7 @@ import {
   type ChunkSchedulingTuning,
   type ChunkState,
   type SchedulerAction,
+  type SchedulerTickInput,
 } from '../scheduling/contracts';
 import { LOD_STEPS, type LodStep, type MeshTaskKind } from '../view/terrain';
 import {
@@ -124,7 +125,7 @@ export interface ChunkRuntimeDiagnosticSnapshot {
 type IoQueueKind = 'hash' | 'fetch';
 
 interface ChunkEntry extends ChunkSchedulerEntry, ChunkDisplayState {
-  ioRequest?: symbol;
+  ioRequest?: ChunkIoBatch;
   bypassMeshCache?: boolean;
   retryAttempts: number;
   lastError?: string;
@@ -165,6 +166,7 @@ export interface ChunkRuntimeOptions {
   /** When true, chunk scheduling never requests LOD meshes; only full meshes are generated/displayed. */
   disableLod?: boolean;
   topMapSurfaceYAt?: (cx: number, cz: number) => number | null;
+  surfaceDetailAt?: SchedulerTickInput['surfaceDetailAt'];
   /** Optional camera-grid tracker tuning. */
   scheduling?: ChunkSchedulingTuning;
 }
@@ -183,6 +185,11 @@ export class ChunkRuntime {
   private meshJobs = new Map<number, MeshJob>();
   private meshFlushScheduled = false;
   private meshFlushing = false;
+  private frameMeshBytes = 0;
+  private frameMeshCount = 0;
+  private frameRefinements = 0;
+  private viewport?: SchedulerTickInput['viewport'];
+  private resumeMeshes = false;
   private preloadTimer?: ReturnType<typeof setInterval>;
   private healthTimer?: ReturnType<typeof setInterval>;
   private workerRestartTimer?: ReturnType<typeof setTimeout>;
@@ -204,6 +211,10 @@ export class ChunkRuntime {
   private chunkCoverage: ChunkSourceCoverage | null = null;
   private coverageError: string | null = null;
   onStats?: (s: ChunkSchedulerStats) => void;
+
+  get loading() {
+    return this.checking > 0 || this.fetching > 0 || this.meshJobs.size > 0 || this.resumeMeshes;
+  }
 
   // #region Lifecycle
 
@@ -534,10 +545,17 @@ export class ChunkRuntime {
   }
 
   /** 每帧调用（内部节流）。 */
-  update(view: ViewState, now: number, force = false) {
+  update(view: ViewState, now: number, force = false, viewport?: SchedulerTickInput['viewport']) {
     this.endPreload();
+    if (viewport) this.viewport = viewport;
     this.terrain.setView(view);
-    if (!force && now - this.lastUpdate < UPDATE_INTERVAL_MS) return;
+    const resume = this.resumeMeshes;
+    this.frameRefinements = this.frameMeshBytes = this.frameMeshCount = 0;
+    this.resumeMeshes = false;
+    if (!force && now - this.lastUpdate < UPDATE_INTERVAL_MS) {
+      if (resume) this.flushMeshQueue();
+      return;
+    }
     this.tick(view, now);
   }
 
@@ -548,6 +566,8 @@ export class ChunkRuntime {
     const frame = this.scheduler.tick({
       view,
       now,
+      viewport: this.viewport,
+      surfaceDetailAt: this.opts.surfaceDetailAt,
       options: this.schedulerOptions(),
       keyFor: (cx, cz) => this.key(cx, cz),
 
@@ -634,6 +654,13 @@ export class ChunkRuntime {
 
   private flushMeshQueue() {
     if (this.disposed || !this.workers.length || this.meshFlushing || this.stagingFull()) return;
+    // Stop admitting new work after a burst of uploads. Already dispatched
+    // jobs finish normally, including version checks, neighbor pins and errors.
+    // This also breaks a chain of synchronous memory-cache hits between draws.
+    if (this.budget.meshFrameBytes && (this.frameMeshBytes >= this.budget.meshFrameBytes || this.frameMeshCount >= 8)) {
+      this.resumeMeshes = true;
+      return;
+    }
     this.meshFlushing = true;
     try {
       const now = performance.now();
@@ -673,6 +700,9 @@ export class ChunkRuntime {
       }
       for (const { task, workerIndex } of dispatch.start)
         if (!this.dispatchWorkerMesh(task.entry as ChunkEntry, task.kind, task.step, task.version, workerIndex)) return;
+      // Budget optional replacements across cache hits and Worker completions
+      // between draws. Never hold a missing chunk for this limit.
+      const limit = this.viewport?.mobile ? 2 : 4;
       while (this.meshJobs.size < this.workers.length * MESH_PREPARATIONS_PER_WORKER) {
         const work = this.scheduler.nextWork({
           now: performance.now(),
@@ -684,12 +714,15 @@ export class ChunkRuntime {
           includeHash: false,
           includeFetch: false,
           includeMesh: true,
+          refinementSlots: Math.max(0, limit - this.frameRefinements),
         });
         if (!work.meshTasks.length) break;
         let started = false;
         for (const task of work.meshTasks) {
           const entry = this.chunks.get(task.key);
-          if (entry) started = this.requestMesh(entry, task.kind, task.step) || started;
+          if (!entry || !this.requestMesh(entry, task.kind, task.step)) continue;
+          started = true;
+          if (this.scheduler.isRefinement(task.key) && ++this.frameRefinements >= limit) this.resumeMeshes = true;
         }
         if (!started) break;
       }
@@ -824,6 +857,7 @@ export class ChunkRuntime {
     this.removeDisplayedMesh(e);
     this.dropWorkerColumn(e);
     this.chunks.delete(key);
+    e.ioRequest?.abortIfUnused(this.chunks);
     this.scheduler.notify({ type: 'chunkDropped', key });
   }
 
@@ -911,7 +945,10 @@ export class ChunkRuntime {
   }
 
   private keepWorkerData(e: ChunkEntry, now: number) {
-    e.workerKeepUntil = Math.max(e.workerKeepUntil, now + WORKER_NEIGHBOR_HOLD_MS);
+    e.workerKeepUntil = Math.max(
+      e.workerKeepUntil,
+      now + (this.budget.workerNeighborHoldMs ?? WORKER_NEIGHBOR_HOLD_MS),
+    );
   }
 
   private neighborNeedsWorkerData(center: ChunkEntry, candidate: ChunkEntry): boolean {
@@ -932,6 +969,9 @@ export class ChunkRuntime {
         const n = this.chunks.get(this.key(e.cx + dx, e.cz + dz));
         if (!n || n.state === 'absent' || n.state === 'error') continue;
         if (!this.neighborNeedsWorkerData(e, n)) continue;
+        // Residency can change between planning and a cache miss. Let
+        // the next tick withdraw the downgrade instead of reloading its halo.
+        if (n.state !== 'stored' && !e.dirty && this.scheduler.demandFor(e.key)?.exactLod) return false;
         this.keepWorkerData(n, now);
         if (n.state === 'stored') continue;
         ready = false;
@@ -1034,6 +1074,7 @@ export class ChunkRuntime {
         includeHash: kind === 'hash',
         includeFetch: kind === 'fetch',
         includeMesh: false,
+        refinementSlots: 0,
       });
       const keys = (kind === 'hash' ? work.hashBatches[0] : work.fetchBatches[0]) ?? [];
       if (!keys.length) {
@@ -1256,7 +1297,7 @@ export class ChunkRuntime {
       .map((key) => this.chunks.get(key))
       .filter((e): e is ChunkEntry => !!e && e.state === 'checking');
     if (!entries.length) return;
-    const batch = new ChunkIoBatch(entries, 'resolving');
+    const batch = new ChunkIoBatch(entries, 'resolving', this.requests.signal);
     this.checking++;
     const started = performance.now();
     const opId = this.metrics.begin('hashFetch', `${entries.length} hashes`);
@@ -1266,9 +1307,9 @@ export class ChunkRuntime {
         this.opts.world,
         this.opts.dimension,
         entries.map((e) => ({ cx: e.cx, cz: e.cz })),
-        this.requests.signal,
+        batch.signal,
       );
-      if (this.disposed) return;
+      if (batch.signal.aborted) return;
       let missing = 0;
       for (const payload of payloads) {
         seen.add(this.key(payload.cx, payload.cz));
@@ -1280,7 +1321,7 @@ export class ChunkRuntime {
       }
       debugLog('chunk-runtime', 'hash-batch', { requested: entries.length, returned: payloads.length, missing });
     } catch (error) {
-      if (this.disposed) return;
+      if (batch.signal.aborted) return;
       debugLog('chunk-runtime', 'hash-batch-error', {
         requested: entries.length,
         error: error instanceof Error ? error.message : String(error),
@@ -1358,7 +1399,7 @@ export class ChunkRuntime {
     if (this.disposed) return;
     const entries = keys.map((key) => this.chunks.get(key)).filter((e): e is ChunkEntry => !!e && e.state === 'hashed');
     if (!entries.length) return;
-    const batch = new ChunkIoBatch(entries, 'fetching');
+    const batch = new ChunkIoBatch(entries, 'fetching', this.requests.signal);
     this.fetching++;
     const started = performance.now();
     const opId = this.metrics.begin('chunkFetch', `${entries.length} chunks`);
@@ -1370,18 +1411,18 @@ export class ChunkRuntime {
           this.opts.world,
           this.opts.dimension,
           unresolved.map((e) => ({ cx: e.cx, cz: e.cz })),
-          this.requests.signal,
+          batch.signal,
         );
-        if (this.disposed) return;
+        if (batch.signal.aborted) return;
         for (const row of refreshed)
           if (batch.current(this.key(row.cx, row.cz), this.chunks)) this.handleFetchedResolution(row);
       }
       const payloads = await readChunks(
         entries.filter((e) => batch.current(e.key, this.chunks)).map((e) => e.resolution!),
         this.budget.chunkDownloadConcurrency,
-        this.requests.signal,
+        batch.signal,
       );
-      if (this.disposed) return;
+      if (batch.signal.aborted) return;
       let missing = 0;
       let bytes = 0;
       for (const outcome of payloads) {
@@ -1409,7 +1450,7 @@ export class ChunkRuntime {
         bytes,
       });
     } catch (error) {
-      if (this.disposed) return;
+      if (batch.signal.aborted) return;
       debugLog('chunk-runtime', 'chunk-batch-error', {
         requested: entries.length,
         error: error instanceof Error ? error.message : String(error),
@@ -1581,6 +1622,10 @@ export class ChunkRuntime {
     this.activity.meshApplications++;
     this.activity.lastProgressAt = performance.now();
     Object.assign(e, this.terrain.replace(e, mesh, version, step));
+    if (this.budget.meshFrameBytes && this.preloadTimer === undefined) {
+      this.frameMeshBytes += e.meshBytes;
+      this.frameMeshCount++;
+    }
     e.displayedUnknownMask = unknownMask;
     this.scheduler.notify({ type: 'meshDisplayed', entry: e, kind: mesh.mode, step, version, now: performance.now() });
     if (mesh.mode === 'lod' && this.scheduler.demandFor(e.key)?.targetStep === 1) this.flushMeshQueue();

@@ -315,7 +315,16 @@ export function meshCoversTarget(entry: ChunkSchedulerEntry, targetStep: LodStep
   return entry.displayed === 'lod' && entry.displayedLodStep > 0 && entry.displayedLodStep <= targetStep;
 }
 
-export function meshSatisfiesTarget(entry: ChunkSchedulerEntry, targetStep: LodStep, disableLod: boolean): boolean {
+export function meshSatisfiesTarget(
+  entry: ChunkSchedulerEntry,
+  targetStep: LodStep,
+  disableLod: boolean,
+  exactLod = false,
+): boolean {
+  // A finer surface can cover the view while its explicit replacement waits
+  // for a slot, but cannot satisfy a request to reclaim its extra detail.
+  if (exactLod && targetStep > 1)
+    return !entry.dirty && !disableLod && entry.displayed === 'lod' && entry.displayedLodStep === targetStep;
   return !entry.dirty && meshCoversTarget(entry, targetStep) && !needsFullDowngrade(entry, targetStep, disableLod);
 }
 
@@ -347,8 +356,16 @@ export function diskCellCount(radius: number): number {
 }
 
 /** Queue dispatch and result acceptance use exactly the same quality predicate. */
-export function meshMatchesTarget(kind: 'full' | 'lod', step: LodStep, target: LodStep, disableLod: boolean): boolean {
-  return kind === 'full' ? step === 1 && target === 1 : !disableLod && target !== 1 && step > 1 && step <= target;
+export function meshMatchesTarget(
+  kind: 'full' | 'lod',
+  step: LodStep,
+  target: LodStep,
+  disableLod: boolean,
+  exactLod = false,
+): boolean {
+  return kind === 'full'
+    ? step === 1 && target === 1
+    : !disableLod && target !== 1 && step > 1 && (exactLod ? step === target : step <= target);
 }
 
 export function isDemandFresh(record: Readonly<ChunkDemand> | undefined, now: number): boolean {

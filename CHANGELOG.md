@@ -22,6 +22,32 @@ All notable changes to Violet Map are documented in this file. Entries follow th
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-30
+
+### Upgrade notes
+
+- In Violet Designer, replace `frame.angle` with `view.orbit` in degrees. The [spatial workflow](renderer/designer/spatial.md) explains how to convert existing views. The standalone renderer still accepts `angle`.
+
+### Added
+
+- The web viewer supports touch flight, anchored pinch zoom and one-handed view switching. Phones and desktops keep separate graphics preferences. Frame diagnostics report active and idle intervals separately.
+- During flight the web viewer prepares the next full-detail chunks using camera velocity and measured load latency. It briefly keeps recently passed models for turns and cancels downloads when the entire batch is obsolete.
+- [Violet Designer](renderer/designer/README.md) can move and bookmark cameras, pick visible surfaces or whole voxels, and project blocks back onto a preview. Anchors, local coordinates, slices, measurements and annotated comparisons connect a picked pixel to an edit. The [Designer skill](.agents/skills/violet-designer/SKILL.md) covers the workflow.
+- Native previews support external WGSL and cached sun shadows. Site inspections check clearance and corridors from the CLI and Starlark. The volume exporter writes dense voxel data to Java worlds and verifies the result.
+
+### Changed
+
+- The viewer chooses terrain detail using screen coverage, camera motion and surface complexity. Mobile profiles limit cache residency and spread background work across frames.
+- Site planning and design fixtures now use Starlark. Node.js drives renderer comparisons and fetches client libraries. The native model audit runs in Rust.
+
+### Fixed
+
+- Native previews render translucent geometry more reliably on Intel integrated graphics.
+- Camera controls switch with the selected view, including input between draws. Leaving the page stops inertial flight. Two-finger panning at a zoom limit keeps the map scale stable.
+- Moving to a distant location releases old chunks without rebuilding them at lower detail. The viewer skips unchanged LOD calculations, shares its column budget across Workers and releases evicted WebGPU buffers and textures explicitly.
+- Mobile flight limits distant Top Map downloads to the render distance plus a coarse margin. Top Map prioritizes visible tiles, skips fully covered tiles before applying its limit and hides the surface immediately when entering a height slice. Orthographic maps preserve per-block colors outside the full-detail disk when detailed tiles are available.
+- Top Map rebuilds only changed patches and their seams as chunks arrive. Distant tiles keep a single draw until coverage changes. Local download contention now gets a short retry, and a failed patch upload no longer stops the render loop.
+
 ## [0.5.1] - 2026-12-27
 
 ### Upgrade notes

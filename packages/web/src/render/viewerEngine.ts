@@ -1,4 +1,5 @@
-import { readViewerCapabilities } from '../runtime/capabilities';
+import { mobileViewer, readViewerCapabilities } from '../runtime/capabilities';
+import { FramePacer, scenePixelRatio, type FrameSettings } from './framePacing';
 import { guardNavigationClose } from '../runtime/keyboardLock';
 import { resolveViewerResourceBudget, type ViewerResourceBudget } from '../scheduling/resourceBudget';
 import { ChunkScene } from './chunkScene';
@@ -54,7 +55,7 @@ export interface CameraPositionRequest {
   seq: number;
 }
 
-export interface ViewerOptions {
+export interface ViewerOptions extends FrameSettings {
   world: string;
   overlayMapId?: string;
   overlaysEnabled?: boolean;
@@ -71,6 +72,7 @@ export interface ViewerOptions {
   timeOfDay: number; // 0=正午, 0.5=午夜
   cameraTarget?: CameraPositionRequest;
   onStats?: (s: ViewerStatsPayload) => void;
+  onFrameStats?: (stats: ReturnType<FramePacer['snapshot']>) => void;
   onDiagnosticSnapshotProvider?: (provider: (() => ViewerDiagnosticSnapshot | null) | null) => void;
 }
 
@@ -90,6 +92,12 @@ export interface ViewerDiagnosticSnapshot {
     devicePixelRatio: number;
   };
   camera: ViewerStatsPayload;
+  frames: ReturnType<FramePacer['snapshot']> & {
+    canvas: [number, number];
+    mobile: boolean;
+    budget: ViewerResourceBudget;
+    settings: FrameSettings;
+  };
   flightInput: ReturnType<FlyControls['inputDiagnostics']>;
   schedulerPreset: SchedulerPreset;
   chunkRuntime: ChunkRuntimeDiagnosticSnapshot | null;
@@ -111,7 +119,8 @@ interface TerrainContext extends Pick<ViewerResources, 'renderRoot' | 'initPaylo
 interface Engine extends TerrainContext, ViewerCameras {
   releaseCloseGuard: () => void;
   display: Display;
-  animation: number;
+  pacing: FramePacer;
+  frameEvents: AbortController;
   activeCamera: ActiveCamera;
   flyControls: FlyControls;
   topPerspectiveControls: TopDownControls;
@@ -137,7 +146,6 @@ interface ViewerControls {
 
 interface FrameState {
   previousTime: number;
-  activeViewMode: ViewMode;
   lastStatsReport: number;
   lastPersist: number;
   lastUrlPersist: number;
@@ -226,7 +234,7 @@ function diagnosticSnapshotForViewer(
   chunks: ChunkRuntime | null,
   stats: ChunkSchedulerStats,
   viewMode: ViewMode,
-  schedulerPreset: SchedulerPreset,
+  props: ViewerOptions,
 ): ViewerDiagnosticSnapshot {
   return {
     schema: 2,
@@ -237,8 +245,15 @@ function diagnosticSnapshotForViewer(
       devicePixelRatio: window.devicePixelRatio,
     },
     camera: statsForCamera(stats, engine.activeCamera, viewMode),
+    frames: {
+      ...engine.pacing.snapshot(),
+      canvas: [engine.display.canvas.width, engine.display.canvas.height],
+      mobile: mobileViewer,
+      budget: engine.budget,
+      settings: { renderScale: props.renderScale, frameRate: props.frameRate, idleThrottle: props.idleThrottle },
+    },
     flightInput: engine.flyControls.inputDiagnostics(),
-    schedulerPreset,
+    schedulerPreset: props.schedulerPreset,
     chunkRuntime: chunks?.diagnosticSnapshot() ?? null,
     topMap: engine.topMap.diagnosticSnapshot(),
     overlays: engine.overlays.diagnosticSnapshot(),
@@ -258,9 +273,9 @@ function dimensionDefinition(dimensions: DimensionMap, dimension: string): Viewe
   return def;
 }
 
-function pixelRatio() {
+function pixelRatio(scale: FrameSettings['renderScale']) {
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-  return Math.min(window.devicePixelRatio, memory !== undefined && memory <= 4 ? 1 : 1.5);
+  return scenePixelRatio(scale, window.devicePixelRatio, mobileViewer, memory);
 }
 
 function createPerspectiveCamera(
@@ -324,9 +339,9 @@ function createControls(domElement: HTMLElement, cameras: ViewerCameras, initial
   return { flyControls, topPerspectiveControls, topOrthographicControls };
 }
 
-async function openCanvas(container: HTMLElement, terrain: TerrainBuffers) {
+async function openCanvas(container: HTMLElement, terrain: TerrainBuffers, scale: FrameSettings['renderScale']) {
   const canvas = document.createElement('canvas');
-  const ratio = pixelRatio();
+  const ratio = pixelRatio(scale);
   canvas.width = Math.max(1, Math.floor(container.clientWidth * ratio));
   canvas.height = Math.max(1, Math.floor(container.clientHeight * ratio));
   canvas.style.width = canvas.style.height = '100%';
@@ -347,13 +362,22 @@ function createEngine(
   const controls = createControls(canvas, cameras, initialView);
   const overlayScene = new OverlayScene(display, createOverlayMediaLoader(decodeOverlayMedia));
   const topMap = new TopMapRuntime(new TopMapScene(display.terrain), terrain.budget.topMapResidentTiles);
+  const pacing = new FramePacer();
+  const frameEvents = new AbortController();
+  const listen = { signal: frameEvents.signal, passive: true };
+  document.addEventListener('visibilitychange', () => pacing.reset(performance.now()), listen);
+  const wake = () => pacing.wake(performance.now());
+  document.addEventListener('keydown', wake, listen);
+  canvas.addEventListener('pointerdown', wake, listen);
+  canvas.addEventListener('wheel', wake, listen);
 
   const engine: Engine = {
     releaseCloseGuard: guardNavigationClose(canvas),
     ...terrain,
     ...cameras,
     display,
-    animation: 0,
+    pacing,
+    frameEvents,
     activeCamera: cameras.perspectiveCamera,
     flyControls: controls.flyControls,
     topPerspectiveControls: controls.topPerspectiveControls,
@@ -369,7 +393,11 @@ function createEngine(
   return engine;
 }
 
-function createResizeHandler(engine: Engine, container: HTMLElement): () => void {
+function createResizeHandler(
+  engine: Engine,
+  container: HTMLElement,
+  scale: () => FrameSettings['renderScale'],
+): () => void {
   return () => {
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
@@ -377,13 +405,15 @@ function createResizeHandler(engine: Engine, container: HTMLElement): () => void
     engine.topPerspectiveControls.resize(width / Math.max(1, height), TOP_ORTHO_HEIGHT);
     resizeTopCamera(engine.topOrthographicCamera, width, height);
     engine.topOrthographicControls.resize(width / Math.max(1, height), TOP_ORTHO_HEIGHT);
-    const ratio = pixelRatio();
+    const ratio = pixelRatio(scale());
+    engine.pacing.wake(performance.now());
     engine.display.resize(width * ratio, height * ratio);
   };
 }
 
 function disposeEngine(engine: Engine) {
-  cancelAnimationFrame(engine.animation);
+  engine.pacing.cancel();
+  engine.frameEvents.abort();
   engine.releaseCloseGuard();
   engine.flyControls.dispose();
   engine.topPerspectiveControls.dispose();
@@ -394,18 +424,16 @@ function disposeEngine(engine: Engine) {
   engine.display.canvas.remove();
 }
 
-function createFrameState(initialViewMode: ViewMode): FrameState {
+function createFrameState(): FrameState {
   return {
     previousTime: performance.now(),
-    activeViewMode: initialViewMode,
     lastStatsReport: 0,
     lastPersist: 0,
     lastUrlPersist: 0,
   };
 }
 
-function syncViewMode(engine: Engine, currentMode: ViewMode, nextMode: ViewMode): ViewMode {
-  if (currentMode === nextMode) return currentMode;
+function syncViewMode(engine: Engine, nextMode: ViewMode) {
   const source = engine.activeCamera;
   if (isTopViewMode(nextMode)) {
     const targetControls =
@@ -417,7 +445,6 @@ function syncViewMode(engine: Engine, currentMode: ViewMode, nextMode: ViewMode)
     engine.activeCamera = engine.perspectiveCamera;
   }
   setControlsEnabled(engine, nextMode);
-  return nextMode;
 }
 
 function updateActiveControls(engine: Engine, viewMode: ViewMode, dt: number) {
@@ -426,22 +453,31 @@ function updateActiveControls(engine: Engine, viewMode: ViewMode, dt: number) {
   else engine.flyControls.update(dt);
 }
 
-function updateChunksAndTopMap(
+function updateTerrain(
   engine: Engine,
   chunks: ChunkRuntime | null,
   props: ViewerOptions,
   capabilities: WorldCapabilities | null,
   now: number,
-): ViewerDimensionDef {
+) {
   const topView = isTopViewMode(props.viewMode);
   const dimDef = dimensionDefinition(engine.dimensions, props.dimension);
   const offlineTopMap = topMapAvailable(capabilities, props.dimension);
 
   engine.topMap.configure(props.world, props.dimension, offlineTopMap);
   const view = captureView(engine.activeCamera, topView, props.topClipRange);
-  chunks?.update(view, now);
-  engine.topMap.update(view, now, chunks ? chunks.displayedChunkKeys() : new Set());
-
+  applyLightingAndFog(engine, chunks, props, dimDef, topView);
+  chunks?.update(view, now, false, {
+    pixelHeight: engine.display.canvas.height,
+    fogFar: engine.display.frame.fogFar,
+    mobile: mobileViewer,
+  });
+  engine.topMap.update(
+    view,
+    now,
+    chunks ? chunks.displayedChunkKeys() : new Set(),
+    mobileViewer && !topView ? engine.display.frame.fogFar : undefined,
+  );
   return dimDef;
 }
 
@@ -502,15 +538,13 @@ function maybePersistActiveView(
 
 function renderFrame({ engine, chunks, latestStats, props, capabilities, state }: FrameContext) {
   const now = performance.now();
-  const dt = Math.min((now - state.previousTime) / 1000, 0.1);
+  const dt = engine.pacing.motionSeconds(now, state.previousTime);
   state.previousTime = now;
   engine.display.frame.ticks = Math.floor(now / 50);
-  state.activeViewMode = syncViewMode(engine, state.activeViewMode, props.viewMode);
   updateActiveControls(engine, props.viewMode, dt);
 
   const topView = isTopViewMode(props.viewMode);
-  const dimDef = updateChunksAndTopMap(engine, chunks, props, capabilities, now);
-  applyLightingAndFog(engine, chunks, props, dimDef, topView);
+  const dimDef = updateTerrain(engine, chunks, props, capabilities, now);
 
   const camera = engine.activeCamera;
   engine.overlays.configure(
@@ -530,7 +564,10 @@ function renderFrame({ engine, chunks, latestStats, props, capabilities, state }
     ambient: Math.max(...engine.display.frame.ambient),
     surfaceMaxY: props.topClipRange.maxY,
   });
-  if (now - state.lastStatsReport > 250) props.onOverlayStatus?.(engine.overlays.diagnosticSnapshot());
+  if (now - state.lastStatsReport > 250) {
+    props.onOverlayStatus?.(engine.overlays.diagnosticSnapshot());
+    props.onFrameStats?.(engine.pacing.snapshot());
+  }
   maybeReportStats(state, now, latestStats, camera, props.viewMode, props.onStats);
   maybePersistActiveView(state, now, engine, camera, props.viewMode);
   engine.display.draw(camera);
@@ -543,7 +580,7 @@ function createChunkRuntime(
 ): ChunkRuntime {
   const dimDef = dimensionDefinition(engine.dimensions, props.dimension);
   return new ChunkRuntime(
-    new ChunkScene(engine.buffers),
+    new ChunkScene(engine.buffers, (cx, cz) => topMap()?.surfaceYAtChunk(cx, cz, true) != null),
     engine.initPayload,
     {
       renderRoot: engine.renderRoot,
@@ -552,6 +589,7 @@ function createChunkRuntime(
       dimension: props.dimension,
       dimensionDef: dimDef,
       topMapSurfaceYAt: (cx, cz) => topMap()?.surfaceYAtChunk(cx, cz) ?? null,
+      surfaceDetailAt: (cx, cz) => topMap()?.surfaceDetailAtChunk(cx, cz) ?? null,
       disableLod: false,
       scheduling: schedulerTuningForPreset(props.schedulerPreset, props.viewDistance, props.lodDistance),
     },
@@ -677,7 +715,7 @@ export class ViewerController {
     // Device selection and shader compilation overlap resource fetches. The
     // canvas stays detached until its verified atlas and sky are installed.
     const buffers = new TerrainBuffers();
-    const pending = openCanvas(this.container, buffers);
+    const pending = openCanvas(this.container, buffers, this.props.renderScale);
     let attached = false;
     try {
       const preparation = Promise.resolve(restoring ?? loadViewerResources(controller.signal)).then((resources) => {
@@ -738,18 +776,37 @@ export class ViewerController {
       this.container.appendChild(engine.display.canvas);
       this.engine = engine;
       attached = true;
-      const resize = createResizeHandler(engine, this.container);
+      const resize = createResizeHandler(engine, this.container, () => this.props.renderScale);
       this.resizeObserver = new ResizeObserver(resize);
       this.resizeObserver.observe(this.container);
-      const state = createFrameState(props.viewMode);
+      const state = createFrameState();
       resize();
       this.syncEngine(null, !!previous);
       const recover = () => {
         // A newer render root already has its own initialization in flight.
         if (generation === this.resourceGeneration) void this.initialize(resources);
       };
-      const tick = () => {
+      const tick = (timestamp: number) => {
         if (this.disposed || engine !== this.engine) return;
+        if (document.hidden) {
+          engine.pacing.schedule(tick);
+          return;
+        }
+        const options = this.props;
+        if (options.idleThrottle || options.frameRate !== 'native') {
+          const busy =
+            options.idleThrottle &&
+            (engine.flyControls.isInteracting() ||
+              engine.topPerspectiveControls.isInteracting() ||
+              engine.topOrthographicControls.isInteracting() ||
+              engine.topMap.loading ||
+              !!this.chunks?.loading ||
+              document.pointerLockElement === engine.display.canvas);
+          if (!engine.pacing.shouldDraw(timestamp, options, busy)) {
+            engine.pacing.schedule(tick);
+            return;
+          }
+        }
         // Recreate all GPU handles and reload resident terrain after device loss.
         if (engine.display.gpu.lost()) {
           recover();
@@ -764,7 +821,8 @@ export class ViewerController {
             capabilities: this.capabilities,
             state,
           });
-          engine.animation = requestAnimationFrame(tick);
+          engine.pacing.record(state.previousTime, performance.now());
+          engine.pacing.schedule(tick);
         } catch (error) {
           if (engine.display.gpu.lost()) {
             recover();
@@ -773,7 +831,7 @@ export class ViewerController {
           if (!this.disposed) this.onError(error instanceof Error ? error.message : String(error));
         }
       };
-      engine.animation = requestAnimationFrame(tick);
+      engine.pacing.schedule(tick);
       this.onReady?.();
     } catch (error) {
       if (this.disposed || generation !== this.resourceGeneration) return;
@@ -822,13 +880,7 @@ export class ViewerController {
   private registerDiagnostics(register: ViewerOptions['onDiagnosticSnapshotProvider']): void {
     register?.(() =>
       this.engine
-        ? diagnosticSnapshotForViewer(
-            this.engine,
-            this.chunks,
-            this.latestStats,
-            this.props.viewMode,
-            this.props.schedulerPreset,
-          )
+        ? diagnosticSnapshotForViewer(this.engine, this.chunks, this.latestStats, this.props.viewMode, this.props)
         : null,
     );
   }
@@ -838,6 +890,15 @@ export class ViewerController {
     if (this.disposed) return;
     const previous = this.props;
     this.props = props;
+    if (this.engine) {
+      // The new controls can receive input before the next capped frame.
+      if (previous.viewMode !== props.viewMode) syncViewMode(this.engine, props.viewMode);
+      if (previous.idleThrottle !== props.idleThrottle || previous.frameRate !== props.frameRate)
+        this.engine.pacing.reset(performance.now());
+      else this.engine.pacing.wake(performance.now());
+      if (previous.renderScale !== props.renderScale)
+        createResizeHandler(this.engine, this.container, () => props.renderScale)();
+    }
     if (previous.world !== props.world || previous.dimension !== props.dimension) this.discardPreparation();
     if (previous.world !== props.world) this.loadWorldMetadata(props.world);
     if (previous.onDiagnosticSnapshotProvider !== props.onDiagnosticSnapshotProvider) {
@@ -845,6 +906,11 @@ export class ViewerController {
       this.registerDiagnostics(props.onDiagnosticSnapshotProvider);
     }
     this.syncEngine(previous);
+  }
+
+  setTouchKey(code: string, down: boolean) {
+    if (down) this.engine?.pacing.wake(performance.now());
+    this.engine?.flyControls.setTouchKey(code, down);
   }
 
   private syncEngine(previous: ViewerOptions | null, restoring = false): void {

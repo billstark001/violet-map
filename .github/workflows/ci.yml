@@ -114,6 +114,8 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: pnpm test:transparency
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - run: pnpm test:mobile
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - name: Build prefixed web and admin sites
         id: prefixed
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}

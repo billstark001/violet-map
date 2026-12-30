@@ -1,6 +1,8 @@
 //! Snapshot-based command host. No GPU or Java process for generation/export.
 mod materials;
+mod overlay;
 mod preview;
+mod spatial;
 use anyhow::{Context, Result, bail, ensure};
 use preview::Preview;
 use serde::Deserialize;
@@ -137,11 +139,13 @@ enum Command {
     Status,
     List,
     Diff {
-        revision: usize,
+        revision: Option<usize>,
+        #[serde(default)]
+        limit: usize,
     },
-    Inspect {
-        at: [i32; 3],
-    },
+    Inspect(spatial::Inspect),
+    Camera(Value),
+    Probe(spatial::Probe),
     Validate {
         query: violet_design::inspect::Inspection,
     },
@@ -193,6 +197,11 @@ enum Command {
     Preview {
         path: Option<PathBuf>,
         frame: Option<Value>,
+        view: Option<Value>,
+        hide: Option<Value>,
+        overlay: Option<overlay::Options>,
+        #[serde(default)]
+        compare: bool,
         #[serde(default)]
         full: bool,
     },
@@ -211,7 +220,8 @@ struct Editor {
     scene: PathBuf,
     components: ComponentCache,
     tools: Tools,
-    prior_tools: Option<Tools>,
+    prior_tools: Option<(Tools, spatial::Anchors)>,
+    spatial: spatial::Spatial,
 }
 
 impl Editor {
@@ -265,7 +275,7 @@ impl Editor {
         let (next, dirty) = self.projection.refresh(&self.base, &d.stack)?;
         let changed = next.diff(&self.base, &self.projection)?.len();
         self.book.publish(d, title)?;
-        self.projection = next;
+        self.install_projection(next, changed);
         Ok(json!({"changed":changed,"recomposed":dirty}))
     }
     fn export(
@@ -313,17 +323,19 @@ impl Editor {
             Begin => {
                 self.book.begin()?;
                 self.preview.begin();
-                self.prior_tools = Some(self.tools.clone());
+                self.prior_tools = Some((self.tools.clone(), self.spatial.anchors.clone()));
+                return Ok(json!({"changed":0,"recomposed":0}));
             }
             Commit { title } => {
                 self.book.commit(title.as_deref().unwrap_or("edit"))?;
                 self.preview.commit();
                 self.prior_tools = None;
+                return Ok(json!({"changed":0,"recomposed":0}));
             }
             Rollback => {
                 self.book.rollback()?;
                 self.preview.rollback(&self.base);
-                self.tools = self.prior_tools.take().unwrap_or_default();
+                (self.tools, self.spatial.anchors) = self.prior_tools.take().unwrap_or_default();
             }
             Undo => self.book.undo()?,
             Redo => self.book.redo()?,
@@ -349,7 +361,7 @@ impl Editor {
                     Ok(())
                 })?;
             }
-            Status => return Ok(json!({})),
+            Status => return Ok(self.spatial.status(self.base.camera.as_ref())),
             History => return Ok(self.book.history()),
             List => {
                 return Ok(json!({"groups":current.stack.groups,
@@ -359,22 +371,10 @@ impl Editor {
             Validate { query } => {
                 return query.on_projection(&self.base, &self.projection);
             }
-            Inspect { at } => {
-                return Ok(
-                    json!({"at":at,"original":self.base.original(at)?,"composed":self.projection.get(&self.base,at)?,
-                "stack":current.stack.layers.iter().filter_map(|l|l.at(&self.base,at).map(|v|json!({"layer":l.name,"group":l.group,"state":v,"visible":!current.stack.hidden(l)}))).collect::<Vec<_>>()}),
-                );
-            }
-            Diff { revision } => {
-                let (old, _) = Projection::default()
-                    .refresh(&self.base, &self.book.revision(revision)?.stack)?;
-                let rows = self.projection.diff(&self.base, &old)?;
-                let mut counts = BTreeMap::<_, usize>::new();
-                for (_, v) in &rows {
-                    *counts.entry(v.split('[').next().unwrap()).or_default() += 1;
-                }
-                return Ok(json!({"changed":rows.len(),"materials":counts}));
-            }
+            Inspect(query) => return self.inspect(query),
+            Camera(options) => return self.camera(options),
+            Probe(query) => return self.probe(query),
+            Diff { revision, limit } => return self.diff(revision, limit),
             Params { values } => return self.regenerate(values),
             Flags {
                 layer,
@@ -507,10 +507,26 @@ impl Editor {
                     bundle,
                 );
             }
-            Preview { path, frame, full } => {
+            Preview {
+                path,
+                frame,
+                full,
+                view,
+                hide,
+                compare,
+                overlay,
+            } => {
                 if let Some(p) = &path {
                     outside(p, &self.scene)?;
                 }
+                ensure!(
+                    frame.as_ref().is_none_or(|f| f.get("angle").is_none()),
+                    "frame.angle was removed, use view.orbit with yaw in degrees"
+                );
+                ensure!(
+                    view.is_none() || frame.as_ref().is_none_or(|f| f.get("camera").is_none()),
+                    "view excludes frame.camera"
+                );
                 let request: violet_renderer::Request =
                     serde_json::from_value(frame.unwrap_or_else(|| json!({})))?;
                 ensure!(
@@ -521,12 +537,16 @@ impl Editor {
                     path.is_none() || request.encode,
                     "path requires PNG encoding"
                 );
-                return self.preview.draw(
-                    &self.base,
-                    &self.projection,
+                return self.show(
                     request,
                     path.as_deref(),
                     full,
+                    spatial::Display {
+                        view,
+                        hide,
+                        compare,
+                        overlay,
+                    },
                 );
             }
         }
@@ -534,7 +554,7 @@ impl Editor {
             .projection
             .refresh(&self.base, &self.book.current().stack)?;
         let changed = next.diff(&self.base, &self.projection)?.len();
-        self.projection = next;
+        self.install_projection(next, changed);
         Ok(json!({"changed":changed,"recomposed":dirty}))
     }
 }
@@ -581,6 +601,7 @@ fn main() -> Result<()> {
         components: ComponentCache::default(),
         tools: Tools::default(),
         prior_tools: None,
+        spatial: spatial::Spatial::default(),
     };
     let mut init = if editor.program.is_some() && (args.project.is_none() || args.params.is_some())
     {
@@ -609,9 +630,8 @@ fn main() -> Result<()> {
             let start = Instant::now();
             // Resolve arbitrary-precision JSON numbers before decoding tagged
             // commands, including fractional waypoints and tolerances.
-            let result = serde_json::from_str::<Value>(&line)
-                .and_then(serde_json::from_value::<Command>)
-                .map_err(anyhow::Error::from)
+            let result = editor
+                .parse_command(&line)
                 .and_then(|cmd| editor.apply(cmd));
             let reply = match result {
                 Ok(v) => {

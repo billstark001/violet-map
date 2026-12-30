@@ -44,6 +44,8 @@ def build():
 
 ## 选区和绘制
 
+在设计器 JSONL 会话中，`camera` 与 `preview` 可对同一套选区取景。用 `probe` 或 `inspect` 保存锚点后，可将画笔中的世界位置写成 `{"anchor":"edge","local":[2,1,0]}`，按选中面右移两格、上移一格。参见[定位与量距](../designer/spatial.md#锚点切片与量距)。Starlark 脚本仍接收绝对坐标。
+
 `region` 可以是命名选区字符串，也可以是含 `type` 的对象。长方体可直接在命令顶层写 `from` 和 `to` 代替 `region`。任一形状都可直接当作绘制命令，例如 `{"op":"sphere","center":[8,8,8],"radius":4,"pattern":"glass"}`。组合时把 `op` 换成 `type`，放进 `region` 内，材质与掩码只写在外层命令上。
 
 | `type` | 字段与行为 |

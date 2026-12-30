@@ -426,11 +426,11 @@ const harness = {
     for (let i = 0; i < colors.length; i += 4) colors.set([32, 224, 64, 255], i);
     const data: PreparedTopMapTile = {
       payload: {
-        size: { blocks: 64, samples: 64, colorSamples: 64, lightSamples: 64 },
+        size: { blocks: 512, samples: 64, colorSamples: 64, lightSamples: 64 },
         origin: { x: 0, z: 0 },
-        sampleStride: 1,
-        colorStride: 1,
-        lightStride: 1,
+        sampleStride: 8,
+        colorStride: 8,
+        lightStride: 8,
         minY: 0,
         approach: 'top',
       } as TopMapTilePayload,
@@ -444,8 +444,11 @@ const harness = {
       top.setEnabled(true);
       top.add('tile', data);
       const frames = [];
-      for (const step of [8, 4, 2, 8]) {
-        top.update('tile', step, '', undefined);
+      const mask = new Uint8Array(128);
+      mask[12] = 8; // touch four patches while leaving the center sample intact
+      for (const step of [8, 4, 2, 2, 8]) {
+        const covered = frames.length === 3;
+        top.update('tile', step, covered ? 'corner' : '', covered ? mask : undefined);
         frames.push({ step, center: pixel(image()), memory: memory() });
       }
       top.setWanted(new Set());

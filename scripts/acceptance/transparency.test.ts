@@ -168,7 +168,39 @@ test(
       assert.equal(frame.status.batches, 1);
       assert.equal(frame.status.transparentDraws, 1);
     }
-    const topMap = await page.evaluate(() => window.transparencyHarness.topMapOwnership());
+    const topMap = await page.evaluate(() => {
+      const harness = window.transparencyHarness;
+      harness.setup('single');
+      // The logical batch count drops even if the WebGPU allocation lives
+      // until GC. Observe eviction before the device itself is torn down.
+      const destroyBuffer = GPUBuffer.prototype.destroy;
+      const destroyTexture = GPUTexture.prototype.destroy;
+      let buffers = 0;
+      let images = 0;
+      GPUBuffer.prototype.destroy = function () {
+        if (this.label === 'map geometry') buffers++;
+        destroyBuffer.call(this);
+      };
+      GPUTexture.prototype.destroy = function () {
+        if (this.label === 'map image') images++;
+        destroyTexture.call(this);
+      };
+      try {
+        harness.empty();
+        const customBuffers = buffers;
+        harness.lod();
+        const reused = harness.lod();
+        const quadBuffers = buffers - customBuffers;
+        return { ...harness.topMapOwnership(), customBuffers, quadBuffers, reused, images };
+      } finally {
+        GPUBuffer.prototype.destroy = destroyBuffer;
+        GPUTexture.prototype.destroy = destroyTexture;
+      }
+    });
+    assert.equal(topMap.customBuffers, 2, 'a custom mesh owns its vertex and index buffers');
+    assert.equal(topMap.quadBuffers, 2, 'two quad meshes must keep their shared index buffer alive');
+    near(topMap.reused, lod, 0);
+    assert.equal(topMap.images, topMap.cycles.length, 'each tile owns one image across all LOD changes');
     for (const cycle of topMap.cycles) {
       for (const frame of cycle.frames) {
         assert.ok(
@@ -176,7 +208,7 @@ test(
           'Top Map terrain disappeared',
         );
         near(frame.center, cycle.frames[0].center, 0);
-        assert.equal(frame.memory.residentBatches, topMap.before.residentBatches + 1);
+        assert.equal(frame.memory.residentBatches, topMap.before.residentBatches + (frame.step === 2 ? 64 : 1));
         assert.equal(frame.memory.textures, topMap.before.textures + 1);
       }
       near(cycle.hidden, [0, 0, 0, 255], 0);

@@ -56,7 +56,10 @@ export class ChunkScene implements ChunkDisplay {
   private topDownView = false;
   private topClipRange: TopClipRange = { minY: WORLD_MIN_Y, maxY: WORLD_MAX_Y };
   private fullDetailKeys: ReadonlySet<string> = new Set();
-  constructor(private readonly display: Pick<TerrainDisplay, 'upload' | 'visible' | 'remove'>) {}
+  constructor(
+    private readonly display: Pick<TerrainDisplay, 'upload' | 'visible' | 'remove'>,
+    private readonly hasDetailedSurface?: (cx: number, cz: number) => boolean,
+  ) {}
   get view() {
     return { topDownView: this.topDownView, topClipRange: this.topClipRange };
   }
@@ -66,9 +69,15 @@ export class ChunkScene implements ChunkDisplay {
   setView(camera: ViewState) {
     const topDownView = camera.mode === 'top';
     const topClipRange = camera.clip;
+    const projectionChanged = this.latestCamera?.projection.kind !== camera.projection.kind;
     this.latestCamera = camera;
     const changed = this.topDownView !== topDownView;
-    if (changed || topClipRange.minY !== this.topClipRange.minY || topClipRange.maxY !== this.topClipRange.maxY) {
+    if (
+      changed ||
+      projectionChanged ||
+      topClipRange.minY !== this.topClipRange.minY ||
+      topClipRange.maxY !== this.topClipRange.maxY
+    ) {
       this.topDownView = topDownView;
       this.topClipRange = topClipRange;
       this.applyTopClipVisibility();
@@ -79,6 +88,7 @@ export class ChunkScene implements ChunkDisplay {
     const detailChanged = this.fullDetailKeys !== fullDetailKeys;
     this.fullDetailKeys = fullDetailKeys;
     if (this.latestCamera) this.updateFullSectionVisibility(this.latestCamera);
+    if (this.topDownView && this.latestCamera?.projection.kind === 'orthographic') this.applyLodTopClip();
     if (detailChanged) {
       for (const section of this.fullSectionIndex.values()) this.updateSpecialVisibility(section);
     }
@@ -104,7 +114,7 @@ export class ChunkScene implements ChunkDisplay {
       else if (mesh.mesh?.positions.length && mesh.mesh.indices.length) {
         entry.meshBytes = meshByteLength(mesh.mesh);
         entry.lod = this.display.upload('lod', mesh.mesh, entry.cx * 16, 0, entry.cz * 16);
-        entry.lodVisible = this.lodVisibleForTopClip();
+        entry.lodVisible = this.lodVisible(entry);
         if (!entry.lodVisible) this.display.visible(entry.lod, false);
       }
     } catch (error) {
@@ -185,8 +195,10 @@ export class ChunkScene implements ChunkDisplay {
     return sectionMaxY > this.topClipRange.minY && sectionMinY < this.topClipRange.maxY;
   }
 
-  private lodVisibleForTopClip(): boolean {
-    return surfaceRepresentationAllowed(this.topDownView ? 'top' : 'perspective', this.topClipRange);
+  private lodVisible(entry: ChunkSceneEntry): boolean {
+    if (!this.topDownView) return true;
+    if (!surfaceRepresentationAllowed('top', this.topClipRange)) return false;
+    return this.latestCamera?.projection.kind !== 'orthographic' || !this.hasDetailedSurface?.(entry.cx, entry.cz);
   }
 
   private applyFullSectionTopClip() {
@@ -196,9 +208,10 @@ export class ChunkScene implements ChunkDisplay {
   }
 
   private applyLodTopClip() {
-    const visible = this.lodVisibleForTopClip();
     for (const e of this.chunks.values()) {
-      if (e.lod === null || e.lodVisible === visible) continue;
+      if (e.lod === null) continue;
+      const visible = this.lodVisible(e);
+      if (e.lodVisible === visible) continue;
       e.lodVisible = visible;
       this.display.visible(e.lod, visible);
       this.invalidateDisplayedChunkKeys();

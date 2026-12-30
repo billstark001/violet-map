@@ -294,7 +294,7 @@ class SparseChunkGrid {
 
   precisionAt(i: number, j: number): number {
     const existing = this.getExistingCell(i, j);
-    return existing === null ? this.cfg.initialPrecision(i, j) : existing.chunk.precision[existing.index];
+    return existing === null ? Math.fround(this.cfg.initialPrecision(i, j)) : existing.chunk.precision[existing.index];
   }
 
   refreshHigherNeighborCount(i: number, j: number): void {
@@ -608,10 +608,13 @@ export class CameraGridTracker {
 
     const { chunk, index } = this.grid.getOrCreateCell(i, j, t);
 
-    if (chunk.precision[index] === precision) return;
+    // Compare in the grid's Float32 representation. Decimal LOD and Top Map
+    // values otherwise trigger a 3×3 neighborhood recount on every tick.
+    const next = Math.fround(precision);
+    if (chunk.precision[index] === next) return;
 
     const oldBase = this.clampSatisfaction(this.cfg.precisionToSatisfaction(chunk.precision[index]));
-    const newBase = this.clampSatisfaction(this.cfg.precisionToSatisfaction(precision));
+    const newBase = this.clampSatisfaction(this.cfg.precisionToSatisfaction(next));
 
     this.realizeBumpInPlace(chunk, index, t);
 
@@ -619,7 +622,7 @@ export class CameraGridTracker {
       chunk.bump[index] += this.cfg.overshootEta * (newBase - oldBase);
     }
 
-    chunk.precision[index] = precision;
+    chunk.precision[index] = next;
     if (this.cfg.usesNeighborSatisfactionPenalty) this.grid.refreshHigherNeighborCountsAround(i, j);
   }
 

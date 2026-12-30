@@ -262,6 +262,12 @@ fn transfer(host: &mut Host, op: &str, a: &mut Args) -> Result<Value> {
     Ok(report)
 }
 
+/// Resolve a preview selection with exactly the same region grammar and
+/// bounds checks as a brush, including the session's named selections.
+pub fn region_points(host: &mut Host, region: Value) -> Result<BTreeSet<[i32; 3]>> {
+    serde_json::from_value::<Region>(region)?.cells(host)
+}
+
 /// Read-only commands may update transient tools, never a document layer.
 /// Invalid commands still need normal validation in apply().
 pub fn read_only(command: &Value) -> bool {

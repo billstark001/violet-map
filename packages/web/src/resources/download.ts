@@ -2,6 +2,7 @@ import { LruCache } from '@violet-map/core/cache';
 import { readLimitedBody } from '@violet-map/core/http';
 import { parseResourceRef, ResourceError, type ResourceRef } from '@violet-map/core/resources';
 import { resolveApiResourceUrl } from '../runtime';
+import { mobileViewer } from '../runtime/capabilities';
 import { joinRequest, type SharedRequest } from './sharedRequest';
 import { resourceCache, type ResourceCache } from './resourceCache';
 
@@ -13,6 +14,13 @@ async function matchesDigest(bytes: Uint8Array<ArrayBuffer>, digest: string) {
 interface DownloadJob extends SharedRequest<Uint8Array<ArrayBuffer>> {
   readonly key: string;
   readonly bytes: number;
+}
+
+/** Local contention that can clear when an in-flight download finishes. */
+export class DownloadBudgetBusyError extends ResourceError {
+  constructor() {
+    super('RESOURCE_BUSY', 'resource download budget exhausted', true);
+  }
 }
 
 /** Shared anonymous, integrity-checked transport. Every failure stays on the selected URL. */
@@ -54,12 +62,10 @@ export class ResourceDownloader {
     }
     if (!pending) {
       const reservation = ref.artifact.bytes + (ref.range?.bytes ?? 0);
-      if (
-        reservation > this.inFlightBytes ||
-        activeBytes > this.inFlightBytes - reservation ||
-        this.pending.size >= this.maxRequests
-      )
+      if (reservation > this.inFlightBytes)
         throw new ResourceError('RESOURCE_BUSY', 'resource download budget exhausted', true);
+      if (activeBytes > this.inFlightBytes - reservation || this.pending.size >= this.maxRequests)
+        throw new DownloadBudgetBusyError();
       const controller = new AbortController();
       const url = ref.url.startsWith('/') ? resolveApiResourceUrl(ref.url) : ref.url;
       const store = this.persistent;
@@ -151,4 +157,4 @@ export class ResourceDownloader {
   }
 }
 
-export const resourceDownloader = new ResourceDownloader();
+export const resourceDownloader = new ResourceDownloader(mobileViewer ? 16 * 1024 ** 2 : undefined);

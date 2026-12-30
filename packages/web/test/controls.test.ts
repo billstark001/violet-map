@@ -35,6 +35,7 @@ class FakeEvents {
 class FakeElement extends FakeEvents {
   isContentEditable = false;
   parentElement: FakeElement | null = null;
+  clientWidth = 200;
   clientHeight = 100;
   tabIndex = -1;
   focusCount = 0;
@@ -45,6 +46,9 @@ class FakeElement extends FakeEvents {
   }
 
   requestPointerLock() {}
+  getBoundingClientRect() {
+    return { left: 24, top: 12, width: this.clientWidth, height: this.clientHeight };
+  }
   focus() {
     this.focusCount++;
   }
@@ -60,7 +64,7 @@ class FakeElement extends FakeEvents {
 }
 
 function lockedFlight(pointerEvents = false) {
-  const previous = { document: globalThis.document, window: globalThis.window };
+  const previous = { document: globalThis.document, window: globalThis.window, HTMLElement: globalThis.HTMLElement };
   const canvas = new FakeElement('CANVAS');
   const document = Object.assign(new FakeEvents(), {
     pointerLockElement: canvas as FakeElement | null,
@@ -71,7 +75,7 @@ function lockedFlight(pointerEvents = false) {
   });
   const window = new FakeEvents();
   if (pointerEvents) Object.assign(window, { PointerEvent: class {} });
-  Object.assign(globalThis, { document, window });
+  Object.assign(globalThis, { document, window, HTMLElement: FakeElement });
   const camera = new PerspectiveCamera();
   const fly = new FlyControls(canvas as unknown as HTMLElement, camera);
   let timeStamp = 0;
@@ -85,6 +89,209 @@ function lockedFlight(pointerEvents = false) {
   };
   return { fly, camera, move, canvas, document, window, dispose };
 }
+
+function touch(canvas: FakeElement, type: string, pointerId: number, clientX = 0, clientY = 0) {
+  canvas.emit(type, { pointerType: 'touch', pointerId, clientX, clientY, target: canvas, button: 0 });
+}
+
+test('touch fallback leaves mouse pointer lock alone, including synthesized clicks on hybrid devices', (t) => {
+  const { fly, camera, canvas, document, dispose } = lockedFlight(true);
+  t.after(dispose);
+  document.exitPointerLock();
+  let locks = 0;
+  canvas.requestPointerLock = () => locks++;
+  touch(canvas, 'pointerdown', 5, 110, 50);
+  assert.ok(fly.isInteracting());
+  touch(canvas, 'pointermove', 5, 140, 70);
+  fly.update(1 / 60);
+  assert.ok(camera.rotation.x < 0 && camera.rotation.y < 0);
+  assert.equal(fly.inputDiagnostics().samples, 0);
+  touch(canvas, 'pointermove', 5, 140, 1000);
+  assert.equal(camera.rotation.x, -Math.PI / 2 + 0.01);
+  touch(canvas, 'pointerup', 5);
+  assert.equal(fly.isInteracting(), false);
+  canvas.emit('click', { pointerType: 'touch' });
+  canvas.emit('click');
+  assert.equal(locks, 0);
+  canvas.emit('pointerdown', { pointerType: 'mouse' });
+  canvas.emit('click');
+  assert.equal(locks, 1);
+});
+
+test('pinching flies along the sight line, two-finger drag pans and contact changes never jump', (t) => {
+  const { fly, camera, canvas, document, window, dispose } = lockedFlight(true);
+  t.after(dispose);
+  document.exitPointerLock();
+  fly.setAngles(Math.PI / 4, Math.PI / 6);
+  fly.update(0);
+  const expected = camera.position.clone().addScaledVector(camera.direction(), 12);
+  touch(canvas, 'pointerdown', 1, 100, 50);
+  touch(canvas, 'pointerdown', 2, 140, 50);
+  touch(canvas, 'pointermove', 1, 80, 50);
+  touch(canvas, 'pointermove', 2, 160, 50);
+  assert.ok(camera.position.distanceTo(expected) < 1e-10);
+  const angle = camera.rotation.clone();
+  touch(canvas, 'pointermove', 1, 100, 60);
+  touch(canvas, 'pointermove', 2, 180, 60);
+  assert.ok(camera.position.x < expected.x && camera.position.y > expected.y);
+  const panned = fly.getView();
+  touch(canvas, 'pointerdown', 3, 10, 20);
+  touch(canvas, 'pointermove', 3, 150, 60);
+  touch(canvas, 'pointerup', 1);
+  touch(canvas, 'pointercancel', 2);
+  touch(canvas, 'pointermove', 3, 150, 60);
+  assert.deepEqual(fly.getView(), panned);
+  touch(canvas, 'pointermove', 3, 153, 60);
+  assert.ok(camera.rotation.y < angle.y && camera.rotation.y > angle.y - 0.1);
+  window.emit('blur');
+  assert.equal(canvas.hasPointerCapture(3), false);
+  assert.equal(fly.isInteracting(), false);
+});
+
+test('held touch directions and physical keys release independently, including blur and mode changes', (t) => {
+  const { fly, camera, canvas, document, window, dispose } = lockedFlight(true);
+  t.after(dispose);
+  document.exitPointerLock();
+  for (const physicalFirst of [true, false]) {
+    fly.setPosition(0, 0, 0);
+    fly.setTouchKey('KeyW', true);
+    document.emit('keydown', { code: 'KeyW', target: canvas });
+    const keyUp = () => document.emit('keyup', { code: 'KeyW', target: canvas });
+    const touchUp = () => fly.setTouchKey('KeyW', false);
+    (physicalFirst ? keyUp : touchUp)();
+    fly.update(1);
+    assert.equal(camera.position.z, -12);
+    (physicalFirst ? touchUp : keyUp)();
+    fly.update(1);
+    assert.equal(camera.position.z, -12);
+    assert.equal(fly.isInteracting(), false);
+  }
+  for (const reset of [
+    () => window.emit('blur'),
+    () => document.emit('visibilitychange'),
+    () => fly.setEnabled(false),
+  ]) {
+    fly.setPosition(0, 0, 0);
+    fly.setTouchKey('KeyD', true);
+    fly.setTouchKey('Space', true);
+    fly.update(1);
+    const position = camera.position.clone();
+    assert.ok(position.x > 0 && position.y > 0 && Math.abs(position.length() - 12) < 1e-10);
+    touch(canvas, 'pointerdown', 10, 100, 20);
+    reset();
+    fly.setEnabled(true);
+    touch(canvas, 'pointermove', 10, 140, 40);
+    fly.update(1);
+    assert.deepEqual(camera.position, position);
+    assert.equal(camera.rotation.x, 0);
+    assert.equal(fly.isInteracting(), false);
+    assert.equal(canvas.hasPointerCapture(10), false);
+  }
+});
+
+test('switching away during inertial flight stops motion before the viewer resumes', (t) => {
+  const { fly, camera, document, window, dispose } = lockedFlight(true);
+  t.after(dispose);
+  fly.setInertiaEnabled(true);
+  for (const leave of [() => window.emit('blur'), () => document.emit('visibilitychange')]) {
+    fly.setTouchKey('KeyW', true);
+    fly.update(0.1);
+    assert.ok(fly.velocity.lengthSq() > 0);
+    const position = camera.position.clone();
+    leave();
+    assert.equal(fly.isInteracting(), false);
+    fly.update(0.1);
+    assert.deepEqual(camera.position, position);
+  }
+});
+
+test('both top views anchor the moving pinch midpoint and resume drag without a jump', (t) => {
+  const { fly, canvas, window, dispose } = lockedFlight(true);
+  t.after(dispose);
+  fly.setEnabled(false);
+  const rect = canvas.getBoundingClientRect();
+  for (const camera of [new OrthographicCamera(-200, 200, 100, -100), new PerspectiveCamera(90, 2)]) {
+    camera.position.set(20, 100, 40);
+    const top = new TopDownControls(canvas as unknown as HTMLElement, camera);
+    const world = (x: number, y: number) => {
+      const units = camera instanceof OrthographicCamera ? 2 / camera.zoom : camera.position.y / 50;
+      return [
+        camera.position.x + units * (x - rect.left - rect.width / 2),
+        camera.position.z + units * (y - rect.top - rect.height / 2),
+      ];
+    };
+    touch(canvas, 'pointerdown', 1, 130, 42);
+    touch(canvas, 'pointerdown', 2, 170, 42);
+    const anchor = world(150, 42);
+    touch(canvas, 'pointermove', 1, 120, 52);
+    touch(canvas, 'pointermove', 2, 200, 52);
+    assert.ok(world(160, 52).every((v, i) => Math.abs(v - anchor[i]) < 1e-10));
+    if (camera instanceof OrthographicCamera) assert.ok(Math.abs(camera.zoom - 2) < 1e-10);
+    else assert.ok(Math.abs(camera.position.y - 50) < 1e-10);
+    touch(canvas, 'lostpointercapture', 1);
+    assert.equal(top.isInteracting(), true);
+    const before = top.getView();
+    touch(canvas, 'pointermove', 2, 205, 58);
+    assert.ok(Math.abs(camera.position.x - before.x + 5) < 1e-10);
+    assert.ok(Math.abs(camera.position.z - before.z + 6) < 1e-10);
+    window.emit('blur');
+    assert.equal(top.isInteracting(), false);
+    assert.equal(canvas.hasPointerCapture(2), false);
+    touch(canvas, 'pointerdown', 3);
+    top.dispose();
+    assert.equal(canvas.hasPointerCapture(3), false);
+  }
+});
+
+test('pinch anchoring survives zoom limits, coincident fingers and loss of visibility', (t) => {
+  const { fly, canvas, document, dispose } = lockedFlight(true);
+  fly.setEnabled(false);
+  const camera = new OrthographicCamera(-200, 200, 100, -100);
+  camera.zoom = 30;
+  const top = new TopDownControls(canvas as unknown as HTMLElement, camera);
+  t.after(() => {
+    top.dispose();
+    dispose();
+  });
+  touch(canvas, 'pointerdown', 1, 150, 62);
+  touch(canvas, 'pointerdown', 2, 190, 62);
+  touch(canvas, 'pointermove', 2, 210, 62);
+  assert.equal(camera.zoom, 32);
+  // Canvas center X = 124. Pair midpoint moved from 170 to 180.
+  assert.ok(Math.abs(camera.position.x + (56 * 2) / 32 - (46 * 2) / 30) < 1e-10);
+  touch(canvas, 'pointermove', 2, 150, 62);
+  touch(canvas, 'pointermove', 2, 120, 62);
+  assert.ok(Object.values(top.getView()).every(Number.isFinite));
+  document.emit('visibilitychange');
+  assert.equal(top.isInteracting(), false);
+  assert.equal(canvas.hasPointerCapture(1) || canvas.hasPointerCapture(2), false);
+});
+
+test('a two-finger pan at a zoom limit preserves scale and a replacement finger starts a fresh pinch', (t) => {
+  const { fly, canvas, dispose } = lockedFlight(true);
+  t.after(dispose);
+  fly.setEnabled(false);
+  for (const camera of [new OrthographicCamera(-200, 200, 100, -100), new PerspectiveCamera(90, 2)]) {
+    camera.zoom = camera instanceof OrthographicCamera ? 32 : 1;
+    camera.position.y = 32;
+    const top = new TopDownControls(canvas as unknown as HTMLElement, camera);
+    const start = top.getView();
+    // The browser delivers the left finger first, briefly widening the pair.
+    touch(canvas, 'pointerdown', 1, 100, 50);
+    touch(canvas, 'pointerdown', 2, 180, 50);
+    touch(canvas, 'pointermove', 1, 80, 50);
+    touch(canvas, 'pointermove', 2, 160, 50);
+    assert.equal(top.getView().zoom, start.zoom);
+    assert.ok(Math.abs(camera.position.x - 20 * (camera instanceof OrthographicCamera ? 2 / 32 : 32 / 50)) < 1e-10);
+    // A third finger takes over after the current pair has hit the zoom limit.
+    touch(canvas, 'pointermove', 1, 40, 50);
+    touch(canvas, 'pointerdown', 3, 100, 50);
+    touch(canvas, 'pointerup', 1);
+    touch(canvas, 'pointermove', 3, 130, 50);
+    assert.equal(top.getView().zoom, start.zoom / 2);
+    top.dispose();
+  }
+});
 
 test('flight at either pitch limit resists spin and reverses without drift or stored overshoot', (t) => {
   const { fly, camera, move, dispose } = lockedFlight();

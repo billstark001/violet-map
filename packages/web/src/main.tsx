@@ -3,7 +3,7 @@ import { effect, untracked } from '@preact/signals';
 import { initializeRuntime, showStartupError } from './runtime';
 import { ViewerController } from './render/viewerEngine';
 import { prepareDisplay } from './render/display';
-import { startViewerState, viewerError, viewerOptions, viewerReady } from './state/viewer';
+import { bindTouchKeys, startViewerState, viewerError, viewerOptions, viewerReady } from './state/viewer';
 import { initializeDiagnostics } from './state/diagnostics';
 import App from './App';
 import './base.css';
@@ -19,6 +19,7 @@ void initializeRuntime()
     const stopState = startViewerState();
     initializeDiagnostics();
     let controller: ViewerController | null = null;
+    bindTouchKeys((code, down) => controller?.setTouchKey(code, down));
     const stopOptions = effect(() => {
       const options = viewerOptions.value;
       untracked(() => {
@@ -44,6 +45,7 @@ void initializeRuntime()
     });
     render(<App />, root);
     import.meta.hot?.dispose(() => {
+      bindTouchKeys();
       stopOptions();
       controller?.dispose();
       stopState();

@@ -1,7 +1,8 @@
 import { Compass } from './Compass';
 import { t } from './i18n';
-import { settings, stats, viewerError } from './state/viewer';
+import { mobileViewer, settings, stats, viewerError } from './state/viewer';
 import { DiagnosticsPanel } from './ui/DiagnosticsPanel';
+import { TouchControls } from './ui/TouchControls';
 import { ViewerPanel } from './ui/ViewerPanel';
 import styles from './App.module.css';
 
@@ -29,9 +30,10 @@ function ViewerError() {
  * mounted independently in main.tsx and coordinated through signals. */
 export default function App() {
   return (
-    <div className={styles.app}>
+    <div className={styles.app} data-mobile-viewer={mobileViewer || undefined}>
       <ViewerPanel />
       <DiagnosticsPanel />
+      {mobileViewer && <TouchControls />}
       <CameraHud />
       <ViewerError />
     </div>

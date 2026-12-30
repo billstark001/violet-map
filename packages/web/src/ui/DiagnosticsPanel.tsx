@@ -1,5 +1,13 @@
 import { t } from '../i18n';
-import { cacheStats, diagnosticCollapsed, settings, stats } from '../state/viewer';
+import {
+  cacheStats,
+  diagnosticCollapsed,
+  settings,
+  stats,
+  frameStats,
+  idleFrames,
+  mobileViewer,
+} from '../state/viewer';
 import { formatBytes, formatMs, formatTime } from '../format';
 import { Panel } from './Panel';
 import controls from './controls.module.css';
@@ -10,6 +18,7 @@ export function DiagnosticsPanel() {
   if (detail === 'off') return null;
   const collapsed = diagnosticCollapsed.value;
   const value = stats.value;
+  const frame = !collapsed && (mobileViewer || detail === 'detailed') ? frameStats.value : null;
   const standard = detail === 'standard' || detail === 'detailed';
   return (
     <Panel
@@ -22,6 +31,12 @@ export function DiagnosticsPanel() {
       toggleLabel={t(collapsed ? 'expandDiagnostics' : 'collapseDiagnostics')}
     >
       <div className={styles.badges}>
+        {frame && frame.samples > 0 && (
+          <span className={controls.badge} data-color="green">
+            {idleFrames.value ? t('idleFrames') + ' ' : ''}
+            {Math.round(frame.fps)} FPS · P95 {formatMs(frame.p95Ms)}
+          </span>
+        )}
         <span className={controls.badge}>XYZ {value.pos.map((coordinate) => coordinate.toFixed(0)).join(' / ')}</span>
         <span className={controls.badge} data-color="green">
           {t('lodChunks', { rendered: value.lodRendered, ready: value.lodReady })}

@@ -16,7 +16,7 @@ use violet_core::{
 };
 use violet_design::{Base, Projection, state_text};
 use violet_gpu::gpu::{Gpu, Style};
-use violet_renderer::{Request, discovery::Discovery, render, validate_frame};
+use violet_renderer::{Request, discovery::Discovery, render_pixels, validate_frame};
 
 use crate::materials::Resident;
 
@@ -32,6 +32,11 @@ pub struct Preview {
     current: Option<Resident>,
 }
 impl Preview {
+    pub fn displayed(&self) -> Result<(&Scene, &Projection)> {
+        let resident = self.current.as_ref().context("render a preview first")?;
+        Ok((&resident.world, &resident.last))
+    }
+
     pub fn new(
         scene: PathBuf,
         packs: Vec<PathBuf>,
@@ -134,7 +139,7 @@ impl Preview {
         request: Request,
         path: Option<&Path>,
         full: bool,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Vec<u8>)> {
         let start = Instant::now();
         let rebuild = self.current.is_none();
         let mut fresh = if rebuild {
@@ -176,13 +181,13 @@ impl Preview {
         plan.ids = resident.dirty(dirty, rebuild || full);
         let mesh = Instant::now();
         plan.start = mesh;
-        let frame = render(
+        let frame = render_pixels(
             &resident.world,
             &mut resident.gpu,
             plan,
             path.and_then(Path::to_str),
         );
-        let frame = match frame {
+        let (frame, pixels) = match frame {
             Ok(f) => f,
             Err(e) => {
                 // A failed readback must not leave a stale "last" projection.
@@ -206,6 +211,6 @@ impl Preview {
             self.opened_in_transaction = self.transaction;
             self.current = Some(fresh);
         }
-        Ok(metadata)
+        Ok((metadata, pixels))
     }
 }

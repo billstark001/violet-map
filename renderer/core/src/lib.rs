@@ -10,6 +10,7 @@ pub mod mca;
 pub mod mesher;
 pub mod model;
 pub mod pack;
+pub use mesher::pick;
 pub mod plan;
 pub mod resources;
 pub mod sample;

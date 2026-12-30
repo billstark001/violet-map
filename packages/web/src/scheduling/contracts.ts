@@ -1,4 +1,5 @@
 import type { ViewState } from '../view/state';
+import type { SurfaceDetail } from '../view/topMapSurface';
 
 import type { LodStep, MeshTaskKind } from '../view/terrain';
 
@@ -73,6 +74,9 @@ export interface MeshTask extends ChunkPriority {
 }
 
 export interface ChunkCandidate extends ChunkPriority {
+  refinement?: boolean;
+  exactLod?: boolean;
+  predicted?: boolean;
   key: string;
   cx: number;
   cz: number;
@@ -105,6 +109,9 @@ export interface ChunkSchedulerEntry {
 }
 
 export interface ChunkDemand {
+  readonly refinement?: boolean;
+  readonly exactLod?: boolean;
+  readonly predicted?: boolean;
   readonly key: string;
   readonly cx: number;
   readonly cz: number;
@@ -140,6 +147,8 @@ export type SchedulerAction =
   | { type: 'dropChunk'; key: string };
 
 export interface SchedulerTickInput {
+  viewport?: { pixelHeight: number; mobile: boolean; fogFar: number };
+  surfaceDetailAt?: (cx: number, cz: number) => SurfaceDetail | null;
   view: ViewState;
   now: number;
   options: ChunkSchedulerOptions;
@@ -163,6 +172,8 @@ export interface SchedulerTickResult {
 }
 
 export interface SchedulerWorkInput {
+  /** Remaining starts for optional work this frame. Holes and repairs bypass it. */
+  refinementSlots?: number;
   now: number;
   activeHashBatches: number;
   activeFetchBatches: number;

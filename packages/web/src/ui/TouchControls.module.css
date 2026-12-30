@@ -1,0 +1,61 @@
+.mode {
+  position: absolute;
+  top: var(--edge-top);
+  left: calc(var(--edge-left) + 54px);
+  max-width: calc(100vw - var(--edge-left) - var(--edge-right) - 122px);
+  pointer-events: auto;
+}
+.mode label > span {
+  position: absolute;
+  clip-path: inset(50%);
+  height: 1px;
+}
+[data-mobile-viewer] .mode select {
+  height: 46px;
+  padding-inline: 12px 8px;
+  border: var(--hud-border);
+  background: var(--hud-fill);
+  border-radius: 13px;
+  font-size: 14px;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.move,
+.lift {
+  position: absolute;
+  bottom: var(--edge-bottom);
+  display: grid;
+  gap: 6px;
+}
+.move {
+  left: var(--edge-left);
+  grid-template-columns: repeat(3, auto);
+}
+.move button:first-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+.lift {
+  right: var(--edge-right);
+}
+.key {
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  width: clamp(46px, 13vmin, 62px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: var(--hud-border);
+  border-radius: 15px;
+  background: rgba(8, 13, 24, 0.66);
+  color: #f8fafc;
+  box-shadow: 0 1px 5px #0003;
+}
+.key[data-held] {
+  background: #a1e5b5;
+  color: #123b26;
+}

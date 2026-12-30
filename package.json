@@ -1,6 +1,6 @@
 {
   "name": "@violet-map/workspace",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "workspaces": [
     "packages/*",
@@ -16,6 +16,7 @@
     "test:production": "node --test scripts/acceptance/production.test.mjs",
     "test:containers": "docker compose -p violet-acceptance -f compose.production.yaml build && node --test scripts/acceptance/containers.test.mjs",
     "test:frontend": "tsx --conditions=development --test scripts/acceptance/frontend.test.ts scripts/acceptance/resource-delivery.test.ts scripts/acceptance/admin.test.ts",
+    "test:mobile": "tsx --conditions=development --test scripts/acceptance/mobile.test.ts",
     "dev": "pnpm run dev:light",
     "dev:light": "pnpm --filter=@violet-map/server --filter=@violet-map/web --parallel -r run dev",
     "dev:full": "pnpm --filter=@violet-map/server --filter=@violet-map/web --filter=@violet-map/admin --parallel -r run dev",
@@ -42,6 +43,7 @@
     "bench:resources": "tsx --conditions=development scripts/bench/resources.ts",
     "bench:renderer": "node scripts/bench/renderer.mjs",
     "bench:loading": "node scripts/bench/chunk-loading.mjs",
+    "bench:mobile": "node scripts/bench/mobile-viewer.mjs",
     "test:resources:backends": "docker build -f scripts/acceptance/Dockerfile.minio -t violet-acceptance-minio:source-2025-10-15 . && node --test scripts/acceptance/resources-backends.test.mjs",
     "bench:resources:baseline": "tsx --conditions=development scripts/bench/resources-baseline.ts"
   },

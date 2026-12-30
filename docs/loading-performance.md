@@ -1,18 +1,111 @@
 # Chunk loading performance and recovery
 
-[Back to README](../README.md)
+[Back to README](../README.md) · [Terrain detail at altitude](#terrain-detail-at-altitude) · [Mobile diagnostics](#mobile-rendering-and-diagnostics) · [Flight prediction](#predictive-flight) · [Real-world checks](#repeatable-real-world-check)
 
-The viewer keeps a bounded set of chunks selected by camera importance. Completed terrain remains eligible for admission; finishing a mesh does not replace its place with another incomplete chunk. The configured view distance guarantees complete block models in a direction-independent disk, including special models. All scheduling profiles preserve that disk and reserve enough tracked capacity for it. Outside it, LOD targets use the original upgrade thresholds with downgrade hysteresis; satisfaction gaps only order work and cannot lower the promised quality. Unchanged tracker precision skips neighbor recounts, and the scheduler requests only the rankings it consumes.
+The viewer keeps a bounded set of chunks selected by camera importance. Completed terrain remains eligible for admission. The configured view distance guarantees complete block models in a direction-independent disk, including special models. All scheduling profiles reserve enough capacity for that disk. Outside it, the scheduler can prepare chunks ahead of the camera and add detail to visible terrain. Different thresholds for upgrading and downgrading help prevent repeated rebuilds near a boundary.
 
-Mesh jobs have separate cache lookup, waiting and Worker execution stages. Only dispatched Worker jobs occupy execution slots. A cache hit uses known content digests without requiring decoded NBT residency. Actual jobs pin their neighboring columns until completion; count and estimated byte budgets release unpinned, satisfied columns. A repeated decode of identical content does not dirty surrounding terrain. The default maximum is 384 tracked chunks (larger explicit view distances reserve at least their full-detail disk); estimated Worker residency is bounded at 128, 256 or 384 MiB according to reported device memory. In-flight dependencies can temporarily exceed that target.
+Mesh jobs have separate cache lookup, waiting and Worker execution stages. Only dispatched Worker jobs occupy execution slots. A cache hit uses known content digests without requiring decoded NBT residency. Jobs pin their neighboring columns until completion. The viewer releases unpinned, satisfied columns according to count and estimated byte budgets. A repeated decode of identical content leaves surrounding terrain unchanged. The default tracking targets are 256 chunks on mobile and 384 on desktop. Larger view distances reserve at least the full-detail disk. Desktop Worker memory targets are 128, 256 or 384 MiB according to reported device memory. In-flight dependencies can temporarily exceed those targets.
 
-The browser has one `getCachedMesh`/`putCachedMesh` API for full and LOD geometry. Disposable IndexedDB schema 9 separates geometry from small usage records. Memory retention is 32 MiB/64 entries and disk retention is 192 MiB/1,000 entries. Writes have a 32 MiB/32-operation admission bound. Opening and reading have 150 ms deadlines, and write transactions have a 1-second deadline. Storage failures become cache misses or discarded writes. Both request and transaction failures are observed, including deadline aborts. Cache work never holds a Worker slot.
+The browser has one `getCachedMesh`/`putCachedMesh` API for full and LOD geometry. Disposable IndexedDB schema 10 separates geometry from small usage records. Desktop memory retention is 32 MiB/64 entries and disk retention is 192 MiB/1,000 entries. Desktop writes have a 32 MiB/32-operation admission bound. Opening and reading have 150 ms deadlines, and write transactions have a 1-second deadline. Storage failures become cache misses or discarded writes. Both request and transaction failures are observed, including deadline aborts. Cache work never holds a Worker slot.
 
 Transient resolve/body failures retry with exponential backoff from 250 ms to 30 seconds, preserving displayed meshes. Absent chunks and integrity errors remain distinct. Queued reads stay retryable until a request actually starts. Worker errors, message decode errors and 30-second execution/decode stalls rebuild the pool, settle outstanding jobs and restore missing inputs. Disposal cancels requests and timers. Diagnostics expose retries, terminal errors, cache waits, estimated resident bytes, actual Worker loads, restart count and cumulative dispatch/application counts.
 
+## Terrain detail at altitude
+
+In perspective flight with LOD enabled, the viewer starts checking screen coverage at 56 blocks above the estimated local surface. The check stays active until clearance drops below 48 blocks. The scheduler projects chunk bounds into the drawing buffer and ranks visible terrain by screen area, position, fog and pixels per block. When a verified Top Map tile is already resident, its height range and color edges help distinguish detailed surfaces such as roofs and narrow roads from flat ground.
+
+While the camera moves, the scheduler favors filling visible gaps. After 260 ms of little movement it can request more fine LOD meshes. After 850 ms it can also request full geometry for up to 32 additional columns on mobile or 28 on desktop. These requests use the existing tracking budget. The viewer starts up to two optional mesh replacements between draws on mobile and four on desktop. A brief turn can retain a refined mesh for 1.25 seconds. If its inputs have been evicted, the scheduler avoids downloading them again just to lower the detail.
+
+To check this behavior, pause at altitude in perspective view, then turn away and return. The full-mesh count can rise after stopping even at a fixed view distance. Check the individual coordinates in the full-detail disk when diagnosing a hole. The [projection](../packages/web/test/viewportProjection.test.ts), [detail](../packages/web/test/viewportDetail.test.ts) and [replacement](../packages/web/test/meshRefinement.test.ts) tests run with `pnpm test`.
+
+## Mobile rendering and diagnostics
+
+The [mobile profile](viewer-and-assets.md#touch-navigation) uses one mesh Worker by default. Each Worker keeps a separate copy of decoded columns. The pool shares a target of 96 MiB and 192 copies on devices reporting up to 4 GiB or no memory value, and 160 MiB and 384 copies elsewhere. Satisfied, unpinned columns become eligible for eviction after 650 ms. The viewer pauses admission of new mesh jobs until the next draw after eight mesh applications or a burst of 1 MiB of geometry on the smaller tier and 2 MiB on the larger tier. Dispatched jobs can finish. The full-detail disk and special models follow the same rules as on desktop.
+
+Mobile flight requests Top Map tiles intersecting the square around the render distance, plus one tile of padding. The padding uses the coarsest mesh for distant silhouettes in fog. Up to six extra tiles can remain for a quick return within the device cap. Both overhead views use the projected viewport and prioritize visible tiles over the panning margin. In orthographic mode, verified per-block surface tiles can hide coarse LOD colors while the full-detail disk stays visible. A diagnostic reading such as `LOD 0/207` can therefore mean all 207 meshes are ready for a view switch. A height slice disables both surface representations immediately.
+
+The mobile in-memory mesh cache and pending writes each have a 12 MiB budget. Downloaded bodies use a 16 MiB memory cache. Disk cache limits stay the same.
+
+The mobile diagnostics drawer and detailed desktop diagnostics show FPS and P95 frame interval. The downloaded snapshot includes `frames.active` and `frames.resting`, each holding statistics for up to 180 drawn intervals. They exclude time in the background and the first interval across a mode transition. `cpuSubmitMsAvg` measures work on the main thread through draw submission. It excludes any remaining GPU execution. The idle limit takes effect after 1.2 seconds without input or active terrain work. At 15 FPS, intervals longer than 50 ms are expected.
+
+Run `pnpm test:mobile` after building the viewer to check touch and desktop controls on a small synthetic world. For a local performance comparison, serve both production builds against the same world and pass identical starting views. Choose populated terrain with distant LOD and a complete near disk.
+
+```sh
+node scripts/bench/mobile-viewer.mjs --before 'http://127.0.0.1:3300/?world=demo&x=49&y=104&z=59' \
+  --after 'http://127.0.0.1:3301/?world=demo&x=49&y=104&z=59' --runs 2
+```
+
+Each round alternates build order, with a fresh browser context for each sample. The report in `LOCAL_mobile_bench/results.json` records first surface acquisition, the first full-mesh count reaching the configured disk size, queue drain, HTTP errors and intervals between WebGPU canvas acquisitions at rest, while holding the speed modifier and during forward flight. Counts alone cannot prove per-chunk coverage. Use the real-world check below for that. Touch emulation runs on the host CPU and GPU. Repeat on the target phone to assess heat, power and sustained speed.
+
+### Sample village comparison against 0.5.1
+
+On 27 December 2026, Chrome 159 on Windows loaded a local sample village at (49, 104, 59) facing (26, 68, 22). Two rounds alternated the 0.5.1 and mobile viewer builds. Both used the same local API, with `RESOURCES_CACHE_METADATA_BYTES=33554432` for the comparison. All eight samples completed without HTTP failures. The table gives arithmetic means of each pair of runs, including the mean of their individual P95 intervals.
+
+| Metric                           | 0.5.1 touch | Mobile profile | 0.5.1 desktop | Desktop after |
+| -------------------------------- | ----------: | -------------: | ------------: | ------------: |
+| Scene pixels                     |  585 × 1266 |      390 × 844 |    1360 × 800 |    1360 × 800 |
+| First full-mesh count target (s) |        3.39 |           1.26 |          2.78 |          2.84 |
+| Queue drain (s)                  |        5.55 |           2.95 |          5.18 |          5.19 |
+| Displayed meshes (MiB)           |         106 |             20 |           106 |           106 |
+| Settled Worker estimate (MiB)    |         384 |            160 |           384 |           384 |
+| Active fixed view (FPS)          |       124.8 |           29.9 |         100.7 |         103.5 |
+| Forward flight (FPS)             |       124.8 |           30.0 |         100.3 |          98.3 |
+| Forward flight P95 (ms)          |        14.6 |           44.0 |          19.1 |          18.6 |
+| Idle (FPS)                       |       127.7 |           15.0 |          99.4 |         103.5 |
+
+The touch viewport was 390 × 844 CSS pixels at device pixel ratio 2.75. The reduced full-detail radius and additional LOD distance account for much of the mobile savings. These measurements characterize a lighter workload on the same host GPU. They cannot predict frame rate on a phone. Desktop render settings stayed constant. One desktop flight interval exceeded 50 ms in the new build and none did in the baseline. Two rounds give limited evidence about small timing differences.
+
+In an earlier run with the local sync server's default 8 MiB metadata cache, the mobile queue took about 18 seconds to drain. A follow-up snapshot showed four distant chunks waiting for retries after HTTP 503 responses, with all 52 full meshes visible. Only the local test server's metadata cache was enlarged for the table. Check for retries before attributing long queue times to the renderer.
+
+### Top Map coverage and local updates
+
+On 29 December 2026, two local production builds read the same published map at the village camera above in fresh Chrome touch contexts. The mobile perspective limit reduced resident tiles from 93 to 16 and the sum of `topMap.residentTiles[].meshBytes` from 147.2 MiB to 37.4 MiB. Both snapshots had all 49 full-detail disk coordinates, 52 full meshes including the sight line, 204 LOD meshes and 256 chunk range responses. The tile counter measures packed mesh data. Textures, the GPU vertex layout, shared indices and frame buffers have separate costs. Load times varied with retries and host activity.
+
+A second flight test exposed a larger cost. As full and LOD columns arrived, the same 16 tiles needed 88 geometry builds. Rebuilding 72 existing meshes at unchanged resolution took 3.20 seconds of main-thread time in that cold load.
+
+The viewer now splits detailed 512-block tiles into 64-block patches. Coarser tiles stay in one draw until coverage needs to change, then use 128-block patches. Patches keep the original texture and tile coordinates. The XOR of two occupancy masks locates changed chunks. A two-cell margin covers wall, shading and boundary dependencies. The builder reads one extra row and column on each side, adds skirts only on outer edges and stages all replacements before releasing old handles. Initial construction and resolution changes can still take a long frame. Local download contention backs off for 250–1,000 ms with a single probe. Failed network or integrity checks keep the normal 12-second tile cooldown.
+
+### Predictive flight
+
+The scheduler samples horizontal motion independently of camera heading. It estimates P90 time from hash dispatch to first mesh display over up to 48 completed entries and adds one scheduling interval. It projects 240–800 ms ahead, capped at three chunks. Stopping, switching to an overhead view or jumping resets extrapolation. The full disk and sight line still take priority. Predictions compete for existing slots and are limited to the smallest of the available capacity, one twelfth of the tracked limit and 40 columns.
+
+On reversal the viewer can reuse clean full meshes for another 520 ms. The return set is capped at one twelfth of the tracked limit and cannot renew itself at rest. A jump beyond the active radius retires obsolete demands immediately. Only the last departing member can cancel a batch. Mixed batches still deliver live members, with identity checks for entries that left and re-entered.
+
+Run `pnpm exec tsx --conditions=development scripts/bench/chunk-flight.ts` on both revisions with the same script. It drives the real scheduler with a fixed 80 ms tick, flat terrain, deterministic I/O and Worker completion times, and a speed of 48 blocks/s. The movement rows cover forward motion, strafing and reversal. A separate 4,096-block jump on both axes tests recovery, followed by four seconds of rest. The simulated path excludes mesh cache hits, neighbor repairs and GPU work.
+
+| Movement metric                                    | Phone before | Phone after | Desktop before | Desktop after |
+| -------------------------------------------------- | -----------: | ----------: | -------------: | ------------: |
+| Full mesh ready on disk entry                      |       43/234 |     230/234 |          7/442 |       407/442 |
+| Visible samples missing a full mesh                |       58/731 |       0/731 |      490/7,093 |       5/7,093 |
+| Body reads                                         |          341 |         299 |            401 |           393 |
+| Repeated reads                                     |           91 |          78 |            135 |           116 |
+| Mesh applications                                  |          838 |         743 |            850 |           777 |
+| Evictions before first display after fetch started |            4 |           1 |             17 |            13 |
+
+Both profiles reached complete coverage after the jump with no additional reads, evictions or mesh applications during rest. Pinned jobs can briefly exceed the tracked target. In the desktop run the peak was 385 entries against a 384 target on both revisions.
+
+### Browser comparison against `8e58c78`
+
+On 29 December 2026, two runs per version used fresh Chrome contexts, the published village from the earlier comparison, and the same perspective camera and settings. The second run reversed the build and device order. The production builds used the live API and CDN. Each flight held fast movement for 3.5 seconds forward and 3.5 seconds backward. Intervals were measured between WebGPU surface acquisitions. The loading window ended when the full disk count was reached and chunk queues drained. The separate screenshot check also waited for all wanted tiles. Slow frames can change the distance covered, so the fixed path above is the more useful comparison for cache reuse.
+
+| P95 frame interval in ms, both runs |        Before |       After |
+| ----------------------------------- | ------------: | ----------: |
+| Phone viewport, loading             | 155.4 / 204.2 | 45.8 / 48.1 |
+| Phone viewport, forward             | 216.8 / 207.8 | 49.1 / 51.6 |
+| Phone viewport, reverse             | 464.4 / 232.9 | 50.9 / 49.5 |
+| Desktop, loading                    |  160.9 / 87.9 | 35.4 / 35.0 |
+| Desktop, forward                    |  166.7 / 94.5 | 42.7 / 44.0 |
+| Desktop, reverse                    | 259.8 / 173.1 | 63.9 / 53.0 |
+
+The intermediate build with patching alone recorded forward P95 intervals of 53.4 ms and 38.4 ms on the phone and desktop viewports respectively. The prediction test measures earlier detail delivery. These samples cannot establish an additional frame rate improvement from prediction alone. Network latency and retries varied. Cold loads still included isolated long frames, with a phone viewport P99 as high as 395 ms. These tests used desktop hardware, including for the 390 × 844 touch viewport.
+
+Full disk coverage remained 49/49 on the phone viewport and 197/197 on desktop in perspective and orthographic views. Separate checks froze the animated texture tick and excluded UI controls. After all 256 or 384 meshes settled, both phone samples matched at every one of 231,660 pixels. Of 552,000 desktop pixels, six differed in perspective and one in orthographic view. No seam was visible. Unit tests compare the packed attributes and winding of every quad across patch boundaries. WebGPU tests verify handle ownership through mask, resolution and visibility changes.
+
+Next, measure whether scheduling initial patch construction across frames can reduce cold-load spikes without delaying the first visible surface. Compare actual GPU vertex and texture bytes alongside Worker memory. In orthographic views, investigate deferring coarse meshes hidden behind detailed tiles while keeping neighbor inputs and fast fallback on camera switches.
+
 ## Returning to a map
 
-Settings offers independent controls for downloaded resources (`resourceCacheEnabled`) and generated terrain meshes (`idbCacheEnabled`). Both default to on. Disabling either preserves its saved entries. Each has its own clear button. The URL parameters override saved preferences for the current visit. To test without either persistent cache, use `?resourceCacheEnabled=false&idbCacheEnabled=false`. The browser's HTTP cache and the viewer's 32 MiB in-memory download cache remain independent.
+Settings offers independent controls for downloaded resources (`resourceCacheEnabled`) and generated terrain meshes (`idbCacheEnabled`). Both default to on. Disabling either preserves its saved entries. Each has its own clear button. The URL parameters override saved preferences for the current visit. To test without either persistent cache, use `?resourceCacheEnabled=false&idbCacheEnabled=false`. The browser's HTTP cache and the viewer's in-memory download cache remain independent. The latter holds up to 16 MiB on mobile and 32 MiB on desktop.
 
 The viewer still checks the active view and obtains current references. Given a reference, the shared downloader checks memory, then IndexedDB, then the selected server or public URL. Model bundles, game data, atlas manifests and images, sky textures, colormaps, raw chunks, Top Map tiles and overlay media use this path. A changed URL can reuse identical bytes. The key includes SHA-256, size, MIME type and format. Each disk hit must pass size and SHA-256 checks. Corrupt entries are discarded and only verified downloads are saved. View heads and delivery leases stay outside this store. A reload still needs the service to identify the current resources.
 
@@ -46,7 +139,7 @@ With `--views`, it also switches through orthographic top view, a height slice e
 
 Success requires full-model terrain throughout the default eight-chunk full-detail disk (or explicit source absence), visible terrain, no terminal errors, no pending retries/cache waits/Worker work or active resolve/body batches, bounded tracking, and no growth in chunk dispatches, mesh requests, mesh applications or retries during the stationary interval. Worker faults must rebuild the pool and settle again. Injected failures and retryable resource admission/lease rejections may recover; other HTTP failures, browser errors or console errors fail the run. The script closes its isolated browser even on failure; the operator remains responsible for stopping the test server.
 
-`report.json`, live samples, diagnostic snapshots and before/after screenshots are written beneath `--out`. Keep these ignored local artifacts when diagnosing a failure. Check device-restored screenshots as well as the counters. Run `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm boundary:check`, `pnpm test:frontend`, `pnpm test:transparency` and `pnpm test:overlays` for the matching automated coverage. Small synthetic rendering acceptance checks correctness and ownership; it does not establish large-world GPU throughput.
+`report.json`, live samples, diagnostic snapshots and before/after screenshots are written beneath `--out`. Keep these ignored local artifacts when diagnosing a failure. Check device-restored screenshots as well as the counters. The [workspace validation guide](development.md#validation) lists the matching automated checks, including `pnpm test:mobile` and `pnpm test:transparency`. Synthetic scenes check correctness and resource ownership. Assess large-world throughput on the target hardware with representative terrain.
 
 Network totals count encoded HTTP response bodies separately from the viewer's decoded NBT counter. Artifact totals recognize the server resource and public CAS URL layouts; custom CDN layouts remain included in overall totals. `--profile` saves a Chromium CPU profile, performance metrics and animation-frame intervals (FPS and median/P95/P99) for the stationary interval. Profiling adds measurement overhead; CPU samples are not GPU timings, and animation-frame intervals measure browser presentation cadence rather than individual GPU pass time. Compare sequential runs with the same complete resources and no competing validation workloads.
 

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { PerspectiveCamera } from '../src/render/camera.js';
 import { ChunkScheduler } from '../src/scheduling/chunkScheduler.js';
 import { type ChunkSchedulerEntry } from '../src/scheduling/contracts.js';
+import { testView } from './helpers/scheduling.js';
 
 test('scheduler presets keep finite radii for invalid distance settings', () => {
   for (const preset of ['potato', 'low', 'medium', 'high', 'extreme'] as const) {
@@ -13,6 +14,43 @@ test('scheduler presets keep finite radii for invalid distance settings', () => 
     assert.ok(Number.isFinite(tuning.activeRadiusChunks));
     assert.ok(Number.isFinite(tuning.distanceInverseSquareRadiusChunks));
   }
+});
+
+test('a camera jump retires old full meshes without first rebuilding them at lower detail', () => {
+  const scheduler = new ChunkScheduler();
+  const entries = new Map<string, ChunkSchedulerEntry>();
+  const options = { scheduling: schedulerTuningForPreset('low', 4, 8) };
+  const tick = (x: number, now: number) =>
+    scheduler.tick({
+      view: { ...testView, position: { ...testView.position, x } },
+      now,
+      options,
+      entries,
+      keyFor: (cx, cz) => `${cx},${cz}`,
+    });
+  for (const action of tick(0, 1000).actions) {
+    if (action.type !== 'wantChunk' || scheduler.demandFor(action.key)?.targetStep !== 1) continue;
+    entries.set(action.key, {
+      key: action.key,
+      cx: action.cx,
+      cz: action.cz,
+      state: 'stored',
+      workerPins: 0,
+      displayed: 'full',
+      displayedLodStep: 0,
+      displayedVersion: 1,
+      dirty: false,
+      pendingFull: false,
+      pendingLod: false,
+      pendingLodStep: 0,
+    });
+  }
+  assert.ok(entries.size >= 49);
+  tick(0, 1100);
+  const moved = tick(10000, 1200);
+  for (const key of entries.keys()) assert.ok(!moved.keepKeys.has(key), `kept old chunk ${key}`);
+  assert.deepEqual(scheduler.diagnosticSnapshot(1200, entries).queues.mesh, []);
+  assert.equal(tick(10000, 1700).evictedCount, entries.size);
 });
 
 test('a capacity-limited stationary view admits a stable set instead of evicting completed terrain forever', () => {

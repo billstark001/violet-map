@@ -2181,8 +2181,10 @@ name = "violet-designer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "blake3",
  "flate2",
+ "glam",
  "serde",
  "serde_json",
  "starlark",

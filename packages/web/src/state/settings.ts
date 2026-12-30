@@ -7,13 +7,23 @@ import {
   type TopClipRange,
 } from '../view/worldGeometry';
 import type { ViewMode } from '../render/viewerEngine';
+import { FRAME_RATES, RENDER_SCALES, type FrameSettings } from '../render/framePacing';
 import { SCHEDULER_PRESETS, type SchedulerPreset } from '../scheduling/profiles';
 
 export type DiagnosticDetail = 'off' | 'simple' | 'standard' | 'detailed';
 
 export const SETTINGS_STORAGE_KEY = 'violet-map:settings';
+export const mobileDefaults = {
+  viewDistance: 4,
+  lodDistance: 8,
+  schedulerPreset: 'low',
+  renderScale: 'auto',
+  frameRate: '30',
+  idleThrottle: true,
+} as const satisfies Partial<ViewerSettings>;
+const profileKeys = Object.keys(mobileDefaults);
 
-export interface ViewerSettings {
+export interface ViewerSettings extends FrameSettings {
   world: string;
   overlayMapId: string;
   overlaysEnabled: boolean;
@@ -47,7 +57,7 @@ export function defaultTopClipRange(dimension: string): TopClipRange {
 
 /** Query overrides are session-local. Saved values retain their existing keys
  * and per-dimension clip ranges; unavailable or malformed storage is harmless. */
-export function createSettingsStore(search: string, storage: SettingsStorage | null) {
+export function createSettingsStore(search: string, storage: SettingsStorage | null, mobile = false) {
   const params = new URLSearchParams(search);
   const read = () => {
     try {
@@ -57,6 +67,22 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
     }
   };
   const saved = read();
+  const defaults = mobile
+    ? mobileDefaults
+    : ({
+        viewDistance: 8,
+        lodDistance: 12,
+        schedulerPreset: 'medium',
+        renderScale: 'auto',
+        frameRate: 'native',
+        idleThrottle: false,
+      } as const);
+  // Earlier versions persisted desktop defaults even on the first phone visit.
+  // Keep world, language and other preferences shared across input profiles.
+  if (mobile) {
+    const profile = record(saved.mobile);
+    for (const key of profileKeys) saved[key] = profile[key];
+  }
   const string = (key: string, fallback: string) =>
     params.get(key) ?? (typeof saved[key] === 'string' ? saved[key] : fallback);
   const bool = (key: string, fallback: boolean) => {
@@ -103,8 +129,11 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
     overlayMapId: string('overlayMapId', ''),
     overlaysEnabled: bool('overlaysEnabled', true),
     dimension,
-    viewDistance: number('viewDistance', 8, 2, 32),
-    lodDistance: number('lodDistance', 12, 0, 128),
+    viewDistance: number('viewDistance', defaults.viewDistance, 2, 32),
+    lodDistance: number('lodDistance', defaults.lodDistance, 0, 128),
+    renderScale: choice('renderScale', defaults.renderScale, RENDER_SCALES),
+    frameRate: choice('frameRate', defaults.frameRate, FRAME_RATES),
+    idleThrottle: bool('idleThrottle', defaults.idleThrottle),
     fastMoveMultiplier: number('fastMoveMultiplier', 4, 1, 16),
     alwaysFast: bool('alwaysFast', false),
     inertiaEnabled: bool('inertiaEnabled', false),
@@ -113,7 +142,7 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
     timeOfDay: number('timeOfDay', 0, 0, 1),
     debugLoggingEnabled: bool('debugLoggingEnabled', false),
     diagnosticDetail: choice('diagnosticDetail', 'standard', ['off', 'simple', 'standard', 'detailed']),
-    schedulerPreset: choice('schedulerPreset', 'medium', SCHEDULER_PRESETS),
+    schedulerPreset: choice('schedulerPreset', defaults.schedulerPreset, SCHEDULER_PRESETS),
     idbCacheEnabled: bool('idbCacheEnabled', true),
     resourceCacheEnabled: bool('resourceCacheEnabled', true),
   });
@@ -135,10 +164,12 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
       const value = state.value;
       const previous = read();
       const next = { ...previous };
+      const profile = mobile ? (next.mobile = record(previous.mobile)) : next;
       for (const [key, field] of Object.entries(value)) {
         if (key === 'topClipRange' || params.has(key)) continue;
         if (key === 'world' && !value.world && !worldsLoaded) continue;
-        if (key === 'world' && !value.world) delete next.world;
+        if (profileKeys.includes(key)) profile[key] = field;
+        else if (key === 'world' && !value.world) delete next.world;
         else next[key] = field;
       }
       if (!params.has('topClipMinY') && !params.has('topClipMaxY'))

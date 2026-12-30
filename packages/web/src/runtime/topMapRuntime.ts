@@ -1,9 +1,12 @@
 import { TOP_MAP_MISSING_HEIGHT, TOP_MAP_TILE_BLOCKS, type PreparedTopMapTile } from '@violet-map/core/formats/top-map';
 import type { ViewState } from '../view/state';
+import { sampleSurfaceDetail, type SurfaceDetail } from '../view/topMapSurface';
+import { CHUNK_SIZE_BLOCKS } from '../view/worldGeometry';
 import { TOP_MAP_MANIFEST_RETRY_MS } from '../scheduling/topMapPolicy';
 import { fetchTopMapManifest, fetchTopMapTile } from '../api';
 import { debugLog } from '../logger';
 import { resourceClient } from '../resources/client';
+import { DownloadBudgetBusyError } from '../resources/download';
 import type { TopMapDisplay } from './topMapDisplay';
 import type { TopMapSourceRegion } from '../resources/topMapManifest';
 import { TopMapScheduler } from '../scheduling/topMapScheduler';
@@ -32,6 +35,7 @@ export interface TopMapDiagnosticSnapshot {
 
 export class TopMapRuntime {
   private readonly tiles = new Map<string, PreparedTopMapTile>();
+  private readonly surfaceDetails = new WeakMap<PreparedTopMapTile, (SurfaceDetail | null | undefined)[]>();
   private readonly tileRequests = new Map<string, AbortController>();
   private readonly unsubscribe: () => void;
   private world = '';
@@ -47,6 +51,10 @@ export class TopMapRuntime {
   private sourceScope = '';
 
   private readonly scheduler: TopMapScheduler;
+
+  get loading() {
+    return this.manifestAbort !== null || this.tileRequests.size > 0;
+  }
 
   constructor(
     private readonly display: TopMapDisplay,
@@ -93,7 +101,7 @@ export class TopMapRuntime {
     if (topMapEnabled) void this.loadManifest(world, dimension, this.manifestSeq);
   }
 
-  update(viewState: ViewState, now: number, onlineChunks: ReadonlySet<string>) {
+  update(viewState: ViewState, now: number, onlineChunks: ReadonlySet<string>, perspectiveRadiusBlocks?: number) {
     if (this.disposed) return;
     const topMapAllowed = this.topMapEnabled && (!this.manifestLoaded || this.regions.size > 0);
     if (!topMapAllowed || !this.world) {
@@ -108,6 +116,7 @@ export class TopMapRuntime {
     }
     const plan = this.scheduler.plan({
       view: viewState,
+      perspectiveRadiusBlocks,
       now,
       regions: this.regions,
       pending: new Set(this.tileRequests.keys()),
@@ -120,8 +129,18 @@ export class TopMapRuntime {
       this.tileRequests.get(key)!.abort();
       this.tileRequests.delete(key);
     }
-    for (const demand of plan.wanted.values())
-      if (this.tiles.has(demand.key)) this.display.update(demand.key, demand.step, demand.coverageKey, demand.mask);
+    for (const demand of plan.wanted.values()) {
+      if (!this.tiles.has(demand.key)) continue;
+      try {
+        this.display.update(demand.key, demand.step, demand.coverageKey, demand.mask);
+      } catch (error) {
+        // A rolled-back mask may no longer cover the current view. Fall
+        // back to chunk geometry and let this tile retry like a new upload.
+        this.removeTile(demand.key);
+        this.failedTiles.set(demand.key, now);
+        debugLog('top-map', 'tile-error', { key: demand.key, error });
+      }
+    }
     this.display.setWanted(new Set(plan.wanted.keys()));
     for (const key of plan.evict) this.removeTile(key);
     for (const demand of plan.load) void this.loadTile(demand.rx, demand.rz, demand.key);
@@ -144,15 +163,46 @@ export class TopMapRuntime {
     this.display.dispose();
   }
 
-  surfaceYAtChunk(cx: number, cz: number): number | null {
+  /** Only sample verified residents. Replacing or evicting a tile retires
+   * its hints automatically, including cached misses. */
+  surfaceDetailAtChunk(cx: number, cz: number): SurfaceDetail | null {
     if (!this.manifestLoaded) return null;
-    const blocksPerChunk = 16;
-    const worldX = cx * blocksPerChunk + blocksPerChunk / 2;
-    const worldZ = cz * blocksPerChunk + blocksPerChunk / 2;
-    const rx = Math.floor(worldX / TOP_MAP_TILE_BLOCKS);
-    const rz = Math.floor(worldZ / TOP_MAP_TILE_BLOCKS);
+    const side = TOP_MAP_TILE_BLOCKS / CHUNK_SIZE_BLOCKS;
+    const rx = Math.floor(cx / side);
+    const rz = Math.floor(cz / side);
     const tile = this.tiles.get(`${rx},${rz}`);
     if (!tile) return null;
+    const x = cx - rx * side;
+    const z = cz - rz * side;
+    const index = z * side + x;
+    let hints = this.surfaceDetails.get(tile);
+    if (!hints) {
+      hints = new Array(side * side);
+      this.surfaceDetails.set(tile, hints);
+    }
+    const cached = hints[index];
+    if (cached !== undefined) return cached;
+    const detail = sampleSurfaceDetail(tile, x * CHUNK_SIZE_BLOCKS, z * CHUNK_SIZE_BLOCKS);
+    hints[index] = detail;
+    return detail;
+  }
+
+  surfaceYAtChunk(cx: number, cz: number, requireDetailed = false): number | null {
+    if (!this.manifestLoaded) return null;
+    const worldX = (cx + 0.5) * CHUNK_SIZE_BLOCKS;
+    const worldZ = (cz + 0.5) * CHUNK_SIZE_BLOCKS;
+    const rx = Math.floor(worldX / TOP_MAP_TILE_BLOCKS);
+    const rz = Math.floor(worldZ / TOP_MAP_TILE_BLOCKS);
+    const key = `${rx},${rz}`;
+    const tile = this.tiles.get(key);
+    if (!tile) return null;
+    // Height hints may use retained tiles. Only a current per-block
+    // surface can replace coarse colors in an orthographic view.
+    if (
+      requireDetailed &&
+      (tile.payload.approach !== 'top' || tile.payload.colorStride !== 1 || !this.scheduler.demandFor(key))
+    )
+      return null;
 
     const localX = worldX - tile.payload.origin.x;
     const localZ = worldZ - tile.payload.origin.z;
@@ -263,6 +313,11 @@ export class TopMapRuntime {
     } catch (error) {
       if (isAbortError(error) || abort.signal.aborted || this.tileRequests.get(key) !== abort) return;
       if (this.disposed || world !== this.world || dimension !== this.dimension) return;
+      if (error instanceof DownloadBudgetBusyError) {
+        this.scheduler.downloadBusy(performance.now());
+        debugLog('top-map', 'tile-deferred', { key, rx, rz });
+        return;
+      }
       this.failedTiles.set(key, performance.now());
       debugLog('top-map', 'tile-error', { key, rx, rz, error: error instanceof Error ? error.message : String(error) });
     } finally {

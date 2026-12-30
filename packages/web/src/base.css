@@ -26,6 +26,11 @@ body,
   position: absolute;
   inset: 0;
 }
+#viewport canvas {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 #root {
   position: relative;
   pointer-events: none;

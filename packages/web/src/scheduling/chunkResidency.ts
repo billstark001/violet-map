@@ -47,6 +47,7 @@ export function selectResidencyReleases(input: {
   let bytes = resident.reduce((sum, entry) => sum + entry.estimatedColumnBytes * entry.workerCopies, 0);
   let count = resident.length;
   const limit = workerResidentColumnLimit(input.budget, input.workers);
+  if (count <= limit && bytes <= input.budget.workerBytes) return { workerKeys: [...workerKeys], meshKeys };
   const compare = (a: WorkerResidencyEntry, b: WorkerResidencyEntry) => {
     const ad = input.demandFor(a.key),
       bd = input.demandFor(b.key);

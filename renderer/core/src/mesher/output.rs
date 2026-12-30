@@ -16,7 +16,7 @@ pub(super) struct Surface {
 
 // The vertex shader expands the normalized section coordinate, using
 // the shared per-instance section origin. -1..17 allows overhanging models.
-fn pack_position(value: f32) -> u16 {
+pub(super) fn pack_position(value: f32) -> u16 {
     ((f64::from(value) + 1.) * (65535. / 18.) + 0.5) as u16
 }
 
