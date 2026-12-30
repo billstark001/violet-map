@@ -101,6 +101,7 @@ def build():
 | `check` | 可选 `connected`、`limit` 和 `strict`。返回 `errors`、`warnings`、`issues` 及统计。`strict` 只影响命令行退出条件，脚本可自行判断警告。 |
 | `walk` | `points` 为有序的脚部坐标。可选 `minY`、`maxY`、`radius` 和 `path`。设置 `maxStep`、`minClearance`、`allowJump` 或 `width` 可按楼梯朝向检查通行条件。检查 `reachable` 和各段 `segments`。 |
 | `corridor` | `points` 为带状区域的轴线。可选 `width`、`height`、`tolerance`、`layers`、`flatEnds`、`errorsOnly`。检查 `failures` 和 `samples`。 |
+| `structure` | 用 `from` 和 `to` 指定应当填实的范围。也可用 `bearingDepth` 检查水平梁两端，或用 `sealedFrom` 检查封闭空间。检查 `failures` 和 `issues`，详见[结构检查](../cli/inspect.md#检查结构连续性与封闭性)。 |
 | `batch` | `queries` 为名称到查询的字典。只需合成一次，返回同名报告字典。 |
 
 `inspect` 返回检查结果，输入无效才抛出错误。若希望检查失败时直接中止生成，可用 `assert_walkable(start,end,via=[],radius=0,min_y=None,max_y=None,path=False,max_step=None,min_clearance=None,allow_jump=None,width=None)`、`assert_clearance(points,width=1,height=2,tolerance=0.5,flat_ends=False)` 或 `assert_supported(connected=False,strict=False,limit=40)`。这些函数成功时也会返回报告。参见[带横梁的通道](examples/crossing.star)。把检查放在缓存组件外，避免复用过时结果。

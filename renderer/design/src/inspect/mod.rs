@@ -9,6 +9,7 @@ use std::{cell::Cell, collections::BTreeMap};
 pub mod check;
 pub mod corridor;
 mod input;
+pub mod structure;
 #[cfg(test)]
 mod tests;
 pub mod walk;
@@ -43,6 +44,7 @@ pub enum Inspection {
     Check(check::Options),
     Walk(walk::Options),
     Corridor(corridor::Options),
+    Structure(structure::Options),
     Batch {
         queries: BTreeMap<String, Inspection>,
     },
@@ -54,6 +56,7 @@ impl Inspection {
             Self::Check(options) => check::inspect(site, *options),
             Self::Walk(options) => walk::inspect(site, options.clone()),
             Self::Corridor(options) => corridor::inspect(site, options.clone()),
+            Self::Structure(options) => structure::inspect(site, options),
             Self::Batch { queries } => {
                 anyhow::ensure!(!queries.is_empty(), "no inspection queries");
                 let mut reports = serde_json::Map::new();
@@ -78,7 +81,7 @@ impl Inspection {
                 report["errors"] == 0 && (!options.strict || report["warnings"] == 0)
             }
             Self::Walk(_) => report["reachable"] == true,
-            Self::Corridor(_) => report["failures"] == 0,
+            Self::Corridor(_) | Self::Structure(_) => report["failures"] == 0,
             Self::Batch { queries } => queries
                 .iter()
                 .all(|(key, query)| query.passed(&report[key])),

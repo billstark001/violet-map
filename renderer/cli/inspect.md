@@ -49,6 +49,24 @@ $plan = "$work/plan.json"
 
 `--layers` 保留同一列的其他层面，`--errors-only` 只保留失败样本。`grade` 表示找不到容差内的支承面，`obstruction` 表示上方有障碍，`outside` 表示所需空间超出选区。`ceiling` 为空表示扫描至选区顶部，净高只给出已知下限。检查复用寻路的碰撞近似，不模拟跳跃轨迹。
 
+## 检查结构连续性与封闭性
+
+`structure` 读取合成后的方块，可用于下方的 `batch`、Designer 的 `validate.query` 和 Starlark 的 `inspect`。坐标为含两端的整数方块范围。示例中各项检查彼此独立。
+
+```json
+{
+  "backing": {"op":"structure","from":[51,54,311],"to":[51,60,349]},
+  "lintel": {"op":"structure","from":[52,60,313],"to":[75,60,313],"bearingDepth":6},
+  "closed": {"op":"structure","from":[10,50,10],"to":[16,56,16],"sealedFrom":[13,52,13],"limit":8}
+}
+```
+
+- 默认检查范围内每格能否同时提供上下支撑，列出 `discontinuity`。用薄片查衬墙、路基或墙背，一次只选应当填实的部分，避开设计好的窗洞与楼梯。
+- `bearingDepth` 为正时，选区须为沿 X 或 Z 的单格粗水平梁。另查两端各向下指定格数的承托，缺失时报告 `missing_bearing`。
+- `sealedFrom` 从指定的开放格沿六个面扩展，报告能抵达的边界格 `open_boundary`，在边界停止。范围要包含围护层。空气、流体、打开的门和部分装饰物视作可穿过，斜角相邻不连通。此模式与梁端检查互斥。门洞或通风口也会被报告。墙背孤立空槽应直接查衬层。
+
+读取 `checked`、`failures`、`issues` 和 `omitted`。`limit` 默认 40，0 显示全部，不影响失败计数。选区加承托最多 1,048,576 格。方块级近似只描述指定的几何关系，无法模拟荷载、流体更新或复杂模型内部的通道。
+
 ## 批量检查
 
 `batch` 共用输入、叠加层和分页缓存。`--queries` 接收以自选名称为键的 JSON 文件，`-` 表示标准输入。每个值都使用 [Starlark 检查](../designer/script.md#检查合成结果)的查询格式。任一检查失败时，仍会给出其他检查的报告。非法查询使整次调用报错。

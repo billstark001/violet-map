@@ -157,6 +157,7 @@ fn check_walk_corridor_and_verify_share_a_read_only_overlay() -> Result<()> {
         0,
     )?;
     let queries = json!({
+        "lintel":{"op":"structure","from":[-1,0,1],"to":[1,0,1],"limit":1},
         "steps":{"op":"walk","points":[[-1,-1,1],[0,-1.5,1],[1,-1,1]]},
         "head":{"op":"corridor","points":[[-1,-1,1],[1,-1,1]],"errorsOnly":true,"layers":true,"tolerance":0.5}
     });
@@ -173,6 +174,10 @@ fn check_walk_corridor_and_verify_share_a_read_only_overlay() -> Result<()> {
         1,
     )?;
     assert_eq!(batch["head"], section);
+    assert_eq!(batch["lintel"]["checked"], 3);
+    assert_eq!(batch["lintel"]["failures"], 2);
+    assert_eq!(batch["lintel"]["omitted"], 1);
+    assert_eq!(batch["lintel"]["issues"][0]["at"], json!([-1, 0, 1]));
     assert_eq!(batch["steps"]["reachable"], false);
     assert_eq!(fs::read(grid.0.join("blocks.bin"))?, blocks);
     Ok(())
