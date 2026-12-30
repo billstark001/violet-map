@@ -31,6 +31,21 @@ Use the returned `result.frameId` and coordinates from your own image. Only the 
 - In the same `probe`, use `blocks` for integer cells or `points` for exact world positions. Check `occluded` and the sampled `coverage`. A center can be obscured even if part of the block is visible. Reframe if the feature spans only a few pixels.
 - `camera` computes a pose without rendering. Use `preview.view` for the same controls plus a new image. `"view":{}` keeps the current pose. Omitting `view` and `frame.camera` returns to the snapshot pose. Use `move.forward` for level travel and `move.dolly` along the sightline. Turn angles are degrees. See [camera](../../../renderer/designer/camera.md) and [spatial API](../../../renderer/designer/spatial.md).
 
+## Establish dimensions and materials
+
+- Pick fixed references first, such as the track pair, bridge deck, door sill or retained wall. Measure both ends and each change of section. For inclusive block indices the center is `(min + max + 1) / 2`. A span of even width straddles an integer plane. Keep the two middle cells for a centered double ridge, stair or doorway. Derive wall faces, bearings, eaves and roof pitches from this same plane.
+- Use `inspect.measure` on the composed selection. Filter out unrelated ornament. Compare matching sections with `by` and `relativeTo`. Check `selected`, `intervals`, `gaps`, `offset` and `truncated`. A null reference means there is no matching sample. A good overall center can hide a local shift. Compare left and right overhangs at the gables, junctions and inner corners as well.
+
+```jsonl
+{"op":"inspect","measure":{"axis":"x","from":[55,55,319],"to":[72,55,337],"mask":{"blocks":["rail","*_rail"]},"by":"z","relativeTo":64}}
+{"op":"inspect","measure":{"axis":"x","region":{"type":"layer","name":"hall.roof"},"by":"z","relativeTo":{"region":{"type":"layer","name":"hall.walls"}}}}
+```
+
+- Sample a finished neighboring bay for materials, spacing, fixtures and stair orientation. Put logs at posts, trusses and bearing beams, orient their axes along the span, and carry loads to a footing. Use planks for wall panels, floors and soffits. Use slabs or stairs for trim. Check exposed end grain and avoid cutting a column to add a window.
+- Keep repeated supports consistent from footing to shaft. Choose one finish for each structural role and reserve accents for joints, brackets or trim. In Chengnan's underground station, use polished deepslate for the piers and blackstone for decorative details. After a material change, compare the count of the entire material family with the requested finish inside the affected area.
+- Survey **feet heights** at both verges, thresholds, turns and road junctions. Keep landings flat and ease height changes with half steps or correctly facing stairs across the full walking width. Blend shoulders into terrain and support the pavement underneath. Check doors, drainage, leaves and lighting after grading.
+- Slice through retaining walls, bridge ends and tunnel mouths. Mark intentional voids, utilities, water, vents and access routes. Finish the back of each wall against rock, the floor underside and the ceiling junction. Extend shallow fills until they meet sound terrain. Bridge deep caves on piers. Protect tracks, power, switches and headroom throughout.
+
 ## Make and verify a bounded edit
 
 ```jsonl
@@ -51,6 +66,19 @@ An anchor freezes one block and a face basis. `{"anchor":"edge","local":[2,1,0]}
 {"op":"preview","view":{"focus":{"region":{"type":"changes"},"direction":"southWest","coverage":0.5}},"path":"changes.png"}
 ```
 
-Examine close-ups and a wider view. Check stair orientation, trim continuity, seams, clearance and unwanted overwrites. Use [validation](../../../renderer/cli/inspect.md) for support, route and corridor checks. Read the actual counts and reachability. A successful command can report a failed inspection.
+## Acceptance checks
 
-Commit a verified draft or roll it back. A failed command leaves the previous valid draft intact. `save` writes a new project and `export` writes a new plan. Neither happens automatically on exit. Use [apply](../../../renderer/cli/apply.md) only when the task calls for a new save copy, then verify the readback. Report what was actually rendered and checked, including remaining uncertainty at occluded or tiny features.
+Adapt these examples to surveyed coordinates and saved poses. Use [validation](../../../renderer/cli/inspect.md) on the final composition.
+
+```jsonl
+{"op":"validate","query":{"op":"batch","queries":{"fixtures":{"op":"check","connected":true,"strict":true},"beam":{"op":"structure","from":[52,60,313],"to":[75,60,313],"bearingDepth":6},"backing":{"op":"structure","from":[51,54,311],"to":[51,60,349]},"aisle":{"op":"walk","points":[[53,55,311],[53,55,349]],"width":2,"maxStep":0.5,"allowJump":false,"minClearance":3,"path":true}}}}
+{"op":"preview","compare":true,"views":[{"view":{"from":"review"},"path":"front.png"},{"view":{"from":"review","orbit":{"yaw":90}},"path":"side.png"}]}
+```
+
+1. Re-measure axes and sections after composing all layers. Run `structure` on solid strips behind walls, along foundations and under rails. Use `bearingDepth` on a straight horizontal beam with posts at both ends. For an enclosed room, include its shell in the box and use `sealedFrom` with an interior cell. It checks six-connected openings to the boundary. It cannot see an isolated cavity behind an intact wall.
+2. Test continuous routes in both directions with intermediate waypoints. Check `walk.reachable`, actual feet positions and the returned path for detours. Use `corridor` for an exact strip, including junctions and flat ends. Check each lane of a wide stair. Review `failures`, `errors`, `warnings` and omitted issues even when the command succeeds.
+3. Compare fixed views at pedestrian height from each approach, across the centerline, from above and below, and behind the facade with a cutaway. Use `preview.views` for up to 16 separate PNGs. Each starts from the initial camera. Probe the last frame or render a chosen view again. Recheck stair direction, eaves, shadowed seams, attachments and protected features. Repeat after corrections.
+
+Commit a verified draft or roll it back. A failed edit leaves the previous valid draft intact. `save` writes a new project and `export` writes a new plan. Neither happens automatically on exit. Export a bundle for rollback and inspect its reverse-state report.
+
+Use [apply](../../../renderer/cli/apply.md) for a staged output. For an authorized incremental save update, work from current backups of the affected region files and required metadata. Keep the world closed, check the session lock and recheck live hashes before replacement. Reject stale inputs. Verify the staged result, replace only the authorized files, then read back changes and untouched chunks independently. Keep original backups. Report the exact scope, images, checks and any limits of static verification.
