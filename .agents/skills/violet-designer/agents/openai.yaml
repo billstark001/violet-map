@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Violet Designer'
+  short_description: 'Build and inspect Minecraft scenes with Violet Designer'
+  default_prompt: 'Use $violet-designer to inspect a Minecraft scene, refine the build, and verify the result.'

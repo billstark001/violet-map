@@ -4,6 +4,8 @@
 
 [示例](examples/README.md) · [Starlark 接口](script.md) · [画笔、场与选择器](../design/brushes.md) · [方案检查与回读](../cli/inspect.md) · [实测](../bench/design.md) · [写入新存档](../cli/apply.md)
 
+[从预览定位到落笔](spatial.md) · [相机](camera.md) · [局部标注](overlay.md) · [会馆拾取精度实测](../bench/hall-view.md) · [英文 Agent Skill](../../.agents/skills/violet-designer/SKILL.md)
+
 ## 快速开始
 
 在 `renderer/` 下使用 PowerShell 7。街区示例依赖匹配的原始地形和既有建筑，已有 `results/district/original` 可跳过准备快照。如果只想验证脚本，可运行 [离线回归测试](examples/README.md#验证)，无需存档或客户端。目标文件和目录应位于存档外。请用与存档匹配的客户端 JAR。示例使用 26.3。
@@ -25,6 +27,19 @@ New-Item -ItemType Directory results/workshop -ErrorAction Stop
 ```
 
 `--scene` 指向含 `scene.json`、`cells.bin` 和 `atlas.png` 的目录。省略 `--script` 可以手工设计或检查已有工程。第一次生成也可以传 `--params '{"hall_roof":"brick"}'`。启动和每条命令各输出一行 JSON，输入结束即退出。成功时检查 `state`、`result` 和 `elapsedMs`，出错时检查 `ok:false` 和 `error`。脚本和依赖的指纹随工程保存，重开时不自动执行脚本。第一次改参数会重新计算构件缓存。
+
+## 观察和定位
+
+`camera` 计算并保存机位。`preview` 传 `view` 可以在同一条命令里移动和出图。`probe` 把任意像素查回方块，也能将世界坐标投影到图像。下面从会馆西北侧观察屋顶，保存机位，给中心附近的方块编号，再从原机位靠近两格。
+
+```jsonl
+{"op":"preview","view":{"focus":{"region":{"type":"layer","name":"hall.roof"},"direction":"northWest"}},"path":"results/workshop/roof.png"}
+{"op":"camera","save":"review"}
+{"op":"probe","frameId":1,"pixels":[[480,360]],"overlay":{"radius":24,"zoom":8},"path":"results/workshop/detail.png"}
+{"op":"preview","view":{"from":"review","move":{"dolly":2}},"path":"results/workshop/near.png"}
+```
+
+将 `frameId` 换成对应预览成功返回的值，设计变化后先重新出图。原图像素从左上角的零开始。`"view":{}` 沿用当前机位，完全省略 `view` 和 `frame.camera` 时回到快照机位。旧的设计器 `frame.angle` 已整合到 `view.orbit`，角度换算、切片、锚点、剖切和对照见[空间接口](spatial.md)。
 
 ## 在会馆试改屋面
 

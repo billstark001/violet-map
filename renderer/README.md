@@ -1,5 +1,7 @@
 # Violet Renderer
 
+设计建筑时可用 [Designer 机位、像素拾取和锚点](designer/spatial.md) 在预览与世界坐标之间转换。下文的独立原生渲染器仍使用 `mode` 协议，设计器使用 `op` 协议。
+
 Rust + wgpu 离屏预览。一个进程从本地 Java 存档和客户端 JAR 直接出 PNG，也可以常驻，按 JSON 命令切换建筑、编辑和换机位。原生程序的构建和运行都无需 Node、npm、浏览器、Java 运行时或地图服务。源码构建使用本仓库的声明式配置，运行时可单独分发可执行文件。
 
 [工作区拆分与浏览器实测](bench/workspace.md) · [Vulkan 启动与常驻切换实测](bench/resident.md) · [直接读档耗时、剔除与兼容性](bench/native.md) · [原 JS 和 Rust 画面对照](bench/real-world.md) · [基准方法](bench/README.md)
