@@ -6,6 +6,7 @@ use flate2::{
 };
 use std::{
     fs,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 use valence_nbt::{Compound, List, Value, compound, to_binary};
@@ -82,10 +83,13 @@ const EXCLUDED: [&str; 6] = [
 
 impl Fixture {
     fn new() -> Result<Self> {
+        // Parallel tests can start in the same clock tick on Windows.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = env::temp_dir().join(format!(
-            "violet-apply-{}-{}",
+            "violet-apply-{}-{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&root)?;
         let scratch = Self(root);
