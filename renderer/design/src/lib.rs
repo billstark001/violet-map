@@ -78,6 +78,7 @@ fn snapshot_entities(doc: &Value) -> Result<HashSet<Point>> {
 
 #[derive(Debug)]
 pub struct Base {
+    pub camera: Option<violet_core::camera::Camera>,
     pub origin: Point,
     pub size: [usize; 3],
     pub fingerprint: String,
@@ -107,6 +108,9 @@ impl Base {
         hash.update(&raw);
         hash.update(&cells);
         Ok(Self {
+            camera: doc
+                .get("camera")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
             origin,
             size,
             data_version: world_version(&doc)?,
@@ -119,6 +123,7 @@ impl Base {
     pub fn blank(origin: Point, size: [usize; 3]) -> Result<Self> {
         volume(origin, size)?;
         Ok(Self {
+            camera: None,
             origin,
             size,
             data_version: None,
@@ -219,6 +224,9 @@ pub fn inside(group: &str, parent: &str) -> bool {
             .is_some_and(|tail| tail.starts_with('/'))
 }
 impl Stack {
+    pub fn is_protected(&self, base: &Base, p: Point) -> bool {
+        base.protected.contains(&p) || self.protected(p).is_some()
+    }
     pub fn hidden(&self, l: &Layer) -> bool {
         l.flags.hidden
             || self
@@ -385,7 +393,7 @@ impl Host {
         self.base.original(p)
     }
     pub fn is_protected(&self, p: Point) -> bool {
-        self.base.protected.contains(&p) || self.stack.protected(p).is_some()
+        self.stack.is_protected(&self.base, p)
     }
     pub fn protect(&mut self, label: &str, a: Point, b: Point) -> Result<()> {
         ensure!(

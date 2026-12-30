@@ -19,7 +19,7 @@ use violet_gpu::{
     gpu,
 };
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Request {
     pub mode: String,
@@ -68,9 +68,17 @@ pub struct Frame {
     pub output: Option<String>,
 }
 
-fn encode_png(rgba: &[u8]) -> Result<Vec<u8>> {
+/// Encode unpadded, row-major RGBA8 pixels, including cropped preview panels.
+pub fn encode_rgba(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+    let size = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4));
+    ensure!(
+        !rgba.is_empty() && size == Some(rgba.len()),
+        "expected {width} x {height} RGBA8 pixels"
+    );
     let mut bytes = Vec::with_capacity(160 * 1024);
-    let mut encoder = png::Encoder::new(&mut bytes, WIDTH, HEIGHT);
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_compression(png::Compression::Fastest);
@@ -98,21 +106,22 @@ pub fn prepare(world: &mut Scene, request: Request) -> Result<Plan> {
     Ok(plan)
 }
 
-// Validate camera and lighting before any editing or GPU work.
-pub fn validate_frame(world: &Scene, request: Request) -> Result<Plan> {
+/// Validate explicit views before changing the resident scene.
+pub fn frame_matrices(camera: &Camera, request: &Request) -> Result<[[f32; 16]; 2]> {
     ensure!(request.angle.is_finite(), "Camera angle must be finite");
-    let start = Instant::now();
     ensure!(
         request.ambient.is_none_or(|a| (0.0..=1.0).contains(&a))
             && (0.0..=1.0).contains(&request.sky_darken),
         "ambient and skyDarken must be in [0,1]"
     );
+    camera.matrices(f64::from(WIDTH) / f64::from(HEIGHT))
+}
+
+pub fn validate_frame(world: &Scene, request: Request) -> Result<Plan> {
+    let start = Instant::now();
     let matrices = match &request.camera {
-        Some(camera) => camera.matrices(f64::from(WIDTH) / f64::from(HEIGHT))?,
-        None => world
-            .camera
-            .rotated(request.angle)
-            .matrices(f64::from(WIDTH) / f64::from(HEIGHT))?,
+        Some(camera) => frame_matrices(camera, &request)?,
+        None => frame_matrices(&world.camera.rotated(request.angle), &request)?,
     };
     Ok(Plan {
         request,
@@ -123,6 +132,16 @@ pub fn validate_frame(world: &Scene, request: Request) -> Result<Plan> {
 }
 
 pub fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> Result<Frame> {
+    render_pixels(world, gpu, plan, path).map(|(frame, _)| frame)
+}
+
+/// Return the same readback used by `render` without a second submission or PNG decode.
+pub fn render_pixels(
+    world: &Scene,
+    gpu: &mut Gpu,
+    plan: Plan,
+    path: Option<&str>,
+) -> Result<(Frame, Vec<u8>)> {
     let Plan {
         request,
         start,
@@ -148,7 +167,7 @@ pub fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> R
     let pixels = gpu.pixels(submission)?;
     let read = Instant::now();
     let output = if request.encode {
-        let png = encode_png(&pixels)?;
+        let png = encode_rgba(&pixels, WIDTH, HEIGHT)?;
         if let Some(file) = path {
             output::write_png(std::path::Path::new(file), &png)
                 .with_context(|| format!("Writing {file}"))?;
@@ -172,11 +191,27 @@ pub fn render(world: &Scene, gpu: &mut Gpu, plan: Plan, path: Option<&str>) -> R
         read_encode: ms(submitted, end),
         total: ms(start, end),
     };
-    Ok(Frame {
+    let frame = Frame {
         mode: request.mode,
         dirty,
         times,
         draws,
         output,
-    })
+    };
+    Ok((frame, pixels))
+}
+
+#[test]
+fn encode_cropped_rgba() -> Result<()> {
+    let rgba = [12, 34, 56, 255, 0, 0, 0, 0];
+    let png = encode_rgba(&rgba, 1, 2)?;
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;
+    let mut result = [0; 8];
+    let info = reader.next_frame(&mut result)?;
+    assert_eq!((info.width, info.height), (1, 2));
+    assert_eq!(result, rgba);
+    assert!(encode_rgba(&[], 0, 1).is_err());
+    assert!(encode_rgba(&rgba, 1, 1).is_err());
+    assert!(encode_rgba(&rgba, u32::MAX, u32::MAX).is_err());
+    Ok(())
 }
