@@ -4,6 +4,7 @@ mod fluid;
 mod geometry;
 mod light;
 mod output;
+pub mod pick;
 mod visibility;
 
 use crate::model::{Quad, Variant};
@@ -12,6 +13,18 @@ use crate::world::SectionMesh;
 use geometry::{covers, cube_face, exterior};
 use light::{DELTA, Point, Shading};
 use output::{Greedy, Surface, normalize_uv};
+
+/// Keep ownership until the last step. GPU meshes can merge neighboring
+/// cubes, while a ray query needs the source cell even for overhanging models.
+trait SurfaceSink {
+    fn emit(&mut self, surface: Surface, local: [f32; 3], at: Option<[i32; 3]>);
+}
+
+impl SurfaceSink for SectionMesh {
+    fn emit(&mut self, surface: Surface, local: [f32; 3], _: Option<[i32; 3]>) {
+        surface.append(self, local);
+    }
+}
 
 fn constant_tint(quad: &Quad) -> [f32; 3] {
     if quad.color == [255; 3] {
@@ -196,7 +209,13 @@ impl<'a> Neighborhood<'a> {
         })
     }
 
-    fn emit_block(&self, out: &mut SectionMesh, greedy: &mut Greedy, cell: usize, xyz: [usize; 3]) {
+    fn emit_block(
+        &self,
+        out: &mut impl SurfaceSink,
+        mut greedy: Option<&mut Greedy>,
+        cell: usize,
+        xyz: [usize; 3],
+    ) {
         let entry = self.entry(cell);
         let world = std::array::from_fn(|i| self.origin[i] + xyz[i] as i32);
         let local = xyz.map(|c| c as f32);
@@ -231,7 +250,10 @@ impl<'a> Neighborhood<'a> {
                 constant_tint(q)
             };
             let shading = self.shading(q, cell, world, tint, true);
-            if order.is_some() && shading == [shading[0]; 4] {
+            if let Some(greedy) = greedy.as_deref_mut()
+                && order.is_some()
+                && shading == [shading[0]; 4]
+            {
                 greedy.add(q.face, xyz, q.texture, shading[0]);
                 continue;
             }
@@ -241,19 +263,22 @@ impl<'a> Neighborhood<'a> {
                 } else {
                     state.layer
                 };
-            Surface {
-                layer,
-                texture: q.texture,
-                positions: q.positions,
-                uv: normalize_uv(q.uvs, q.uv_scale),
-                shading,
-                tiled: false,
-            }
-            .append(out, local);
+            out.emit(
+                Surface {
+                    layer,
+                    texture: q.texture,
+                    positions: q.positions,
+                    uv: normalize_uv(q.uvs, q.uv_scale),
+                    shading,
+                    tiled: false,
+                },
+                local,
+                Some(world),
+            );
         }
     }
 
-    fn instances(&self, out: &mut SectionMesh) {
+    fn instances(&self, out: &mut impl SurfaceSink) {
         for instance in &self.scene.instances {
             let local = std::array::from_fn(|i| instance.position[i] - self.origin[i] as f32);
             if !local.iter().all(|v| (0.0..16.0).contains(v)) {
@@ -270,15 +295,18 @@ impl<'a> Neighborhood<'a> {
             for q in &instance.quads {
                 // The scene loader positions each model and clears block
                 // culling. Independent instances always use flat lighting.
-                Surface {
-                    layer: instance.layer,
-                    texture: q.texture,
-                    positions: q.positions,
-                    uv: normalize_uv(q.uvs, q.uv_scale),
-                    shading: self.shading(q, cell, world, constant_tint(q), false),
-                    tiled: false,
-                }
-                .append(out, local);
+                out.emit(
+                    Surface {
+                        layer: instance.layer,
+                        texture: q.texture,
+                        positions: q.positions,
+                        uv: normalize_uv(q.uvs, q.uv_scale),
+                        shading: self.shading(q, cell, world, constant_tint(q), false),
+                        tiled: false,
+                    },
+                    local,
+                    instance.block.map(|_| world),
+                );
             }
         }
     }
@@ -304,29 +332,8 @@ pub fn mesh_layers(
 ) -> (SectionMesh, SectionMesh) {
     let view = Neighborhood::new(scene, origin);
     let mut out = SectionMesh::default();
-    let mut open = [0u16; 256];
     let mut greedy = Greedy::new();
-    for (index, passable) in open.iter_mut().enumerate() {
-        let (y, z) = (index >> 4, index & 15);
-        let r = (y + 1) * 18 + z + 1;
-        let row = view.rows[r];
-        *passable = !(row.solid >> 1) as u16;
-        // Skip air and fully enclosed opaque blocks before model selection.
-        // Occluding hosts with a fluid still have to run the fluid renderer.
-        let buried = row.full
-            & (row.solid << 1)
-            & (row.solid >> 1)
-            & view.rows[r - 18].solid
-            & view.rows[r + 18].solid
-            & view.rows[r - 1].solid
-            & view.rows[r + 1].solid;
-        let mut active = ((row.occupied & !buried) >> 1) as u16;
-        while active != 0 {
-            let x = active.trailing_zeros() as usize;
-            active &= active - 1;
-            view.emit_block(&mut out, &mut greedy, 18 * r + 1 + x, [x, y, z]);
-        }
-    }
+    let open = view.blocks(&mut out, Some(&mut greedy));
     greedy.flush(&mut out);
     let mut objects = SectionMesh::default();
     view.instances(if split_instances {
@@ -336,6 +343,34 @@ pub fn mesh_layers(
     });
     out.visibility = visibility::mask(open);
     (out, objects)
+}
+
+impl Neighborhood<'_> {
+    fn blocks(&self, out: &mut impl SurfaceSink, mut greedy: Option<&mut Greedy>) -> [u16; 256] {
+        let mut open = [0u16; 256];
+        for (index, passable) in open.iter_mut().enumerate() {
+            let (y, z) = (index >> 4, index & 15);
+            let r = (y + 1) * 18 + z + 1;
+            let row = self.rows[r];
+            *passable = !(row.solid >> 1) as u16;
+            // Skip air and fully enclosed opaque blocks before model selection.
+            // Occluding hosts with a fluid still have to run the fluid renderer.
+            let buried = row.full
+                & (row.solid << 1)
+                & (row.solid >> 1)
+                & self.rows[r - 18].solid
+                & self.rows[r + 18].solid
+                & self.rows[r - 1].solid
+                & self.rows[r + 1].solid;
+            let mut active = ((row.occupied & !buried) >> 1) as u16;
+            while active != 0 {
+                let x = active.trailing_zeros() as usize;
+                active &= active - 1;
+                self.emit_block(out, greedy.as_deref_mut(), 18 * r + 1 + x, [x, y, z]);
+            }
+        }
+        open
+    }
 }
 
 #[cfg(test)]

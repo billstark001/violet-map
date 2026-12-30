@@ -1,7 +1,9 @@
 //! Liquid surfaces use the resolved fluid in each voxel, independently of
 //! any model occupying the same space. Matches FluidRenderer's X/Z stencil.
+#[cfg(test)]
+use super::SectionMesh;
 use super::{
-    DELTA, Neighborhood, SectionMesh, Shading, Surface,
+    DELTA, Neighborhood, Shading, Surface, SurfaceSink,
     geometry::{CORNERS, UV},
     normalize_uv,
 };
@@ -54,7 +56,7 @@ impl Neighborhood<'_> {
 
     pub(super) fn emit_fluid(
         &self,
-        out: &mut SectionMesh,
+        out: &mut impl SurfaceSink,
         cell: usize,
         local: [f32; 3],
         world: [i32; 3],
@@ -115,15 +117,18 @@ impl Neighborhood<'_> {
                 let shading = [Shading::flat(tint, brightness, light); 4];
                 uv = normalize_uv(uv, [16.; 2]);
                 let mut append = |positions, uv| {
-                    Surface {
-                        layer: fluid.layer,
-                        texture,
-                        positions,
-                        uv,
-                        shading,
-                        tiled: false,
-                    }
-                    .append(out, local);
+                    out.emit(
+                        Surface {
+                            layer: fluid.layer,
+                            texture,
+                            positions,
+                            uv,
+                            shading,
+                            tiled: false,
+                        },
+                        local,
+                        Some(world),
+                    );
                 };
                 append(positions, uv);
                 if reverse {
