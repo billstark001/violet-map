@@ -5,13 +5,14 @@ description: Build, edit and verify Minecraft architecture or terrain with this 
 
 # Violet Designer
 
-Work from the repository's `renderer/` directory. Run `cargo build --release --locked -p violet-designer` when the executable is missing or predates the source. Use `target/release/violet-designer` (`.exe` on Windows). The renderer workspace has its own toolchain and lockfile.
+Use a compatible Violet Designer executable. A GitHub Release binary, an installed copy or a local build can all work. Check that the chosen version supports the project format and commands you need. Adapt the example commands and paths to your setup.
 
 ## Start a design session
 
-- Use a snapshot directory with `scene.json`, `cells.bin` and, for rendering, `atlas.png`. For a Java save, first use [survey](../../../renderer/cli/survey.md) and [snapshot preparation](../../../renderer/designer/README.md). Keep outputs outside the save and snapshot. The cropped district test fixture lacks real render assets.
+- Reuse a snapshot when the source revision, dimension, region and rendering assets match. It needs `scene.json`, `cells.bin` and, for rendering, `atlas.png`. If preparing one from a Java save, use [survey](../../../renderer/cli/survey.md) and [snapshot preparation](../../../renderer/designer/README.md) to capture the area needed for the edit and its checks. The cropped district test fixture lacks real render assets.
+- Keep outputs outside the save, snapshot and build directories. Resolve the example PNG paths inside a scratch directory dedicated to this session. Reuse the same preview filenames across revisions unless you need a comparison. Keep final views and editable work separately.
 - Launch `violet-designer --scene SNAPSHOT --serve`. Add `--script FILE.star` to generate a design, `--project FILE.violet` to reopen one, and `--jar CLIENT.jar` when previewing materials absent from the snapshot. Reopening pins the script fingerprint. Use the same script for parameter changes.
-- Keep one process open. Read the startup line and then send one JSON request per line, consuming each reply. In Node, [client.mjs](../../../renderer/designer/client.mjs) provides `serve([exe,...args])`, `ask(editor,cmd)` and `close()`. Inspect `ok`, `state`, `result` and errors. Prefer PNG paths to data URLs. The commands below assume a writable output directory.
+- Keep one process open. Read the startup line and then send one JSON request per line, consuming each reply. In Node, [client.mjs](../../../renderer/designer/client.mjs) provides `serve([exe,...args])`, `ask(editor,cmd)` and `close()`. Inspect `ok`, `state`, `result` and errors. Prefer PNG paths to data URLs.
 - Use `list` for layers and `status` for session tools. Block coordinates are absolute integer `[x,y,z]`. East is +X, up +Y, south +Z. For continuous positions, add 0.5 per axis to aim at a cell center. Some district helper functions take X, Z, ground Y.
 
 ## Locate the work before editing
@@ -79,6 +80,12 @@ Adapt these examples to surveyed coordinates and saved poses. Use [validation](.
 2. Test continuous routes in both directions with intermediate waypoints. Check `walk.reachable`, actual feet positions and the returned path for detours. Use `corridor` for an exact strip, including junctions and flat ends. Check each lane of a wide stair. Review `failures`, `errors`, `warnings` and omitted issues even when the command succeeds.
 3. Compare fixed views at pedestrian height from each approach, across the centerline, from above and below, and behind the facade with a cutaway. Use `preview.views` for up to 16 separate PNGs. Each starts from the initial camera. Probe the last frame or render a chosen view again. Recheck stair direction, eaves, shadowed seams, attachments and protected features. Repeat after corrections.
 
-Commit a verified draft or roll it back. A failed edit leaves the previous valid draft intact. `save` writes a new project and `export` writes a new plan. Neither happens automatically on exit. Export a bundle for rollback and inspect its reverse-state report.
+## Save and finish
+
+Commit a verified draft or roll it back. A failed edit leaves the previous valid draft intact. `save` writes a new project and `export` writes a new plan. Neither happens automatically on exit. Export and retain a rollback bundle for the accepted design and inspect its reverse-state report.
+
+Keep the exact snapshot, script and imported modules, matching resource packs and any custom inputs needed to reopen and regenerate the project. A `.violet` file records fingerprints but does not embed those dependencies. When archiving, preserve their relative paths and verify the project opens with the archived inputs before retiring any working copies.
 
 Use [apply](../../../renderer/cli/apply.md) for a staged output. For an authorized incremental save update, work from current backups of the affected region files and required metadata. Keep the world closed, check the session lock and recheck live hashes before replacement. Reject stale inputs. Verify the staged result, replace only the authorized files, then read back changes and untouched chunks independently. Keep original backups. Report the exact scope, images, checks and any limits of static verification.
+
+Close the session when finished. Rolling back a draft leaves exported files on disk. Remove only disposable previews, test exports and other scratch files created by this session once no one needs them. Preserve anything used by other tasks or needed for review, recovery or future edits.

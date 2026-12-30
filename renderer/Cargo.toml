@@ -28,6 +28,15 @@ serde_json = { version = "1", features = ["preserve_order"] }
 rayon = "1"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "dx12", "metal", "wgsl"] }
 
+# Keep source locations in local backtraces and omit debug data for dependencies.
+# The test profile inherits the dev settings, including incremental compilation.
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+debug = false
+
 # Remove the native CLI symbol table without changing library/debug builds.
 [profile.release.package.violet-renderer]
 strip = "symbols"
