@@ -395,4 +395,59 @@ impl Palette {
             )
         })
     }
+
+    /// Project one exposed voxel on a vertical wall. Thin decorations are
+    /// transparent to the search. Unknown solids stop it without adding paint.
+    pub(crate) fn wall_layer(
+        &self,
+        scene: &Scene,
+        p: [i32; 3],
+        dir: usize,
+    ) -> Option<(f64, Option<Rgb>)> {
+        let id = scene.cells[scene.index(p)?].state as usize;
+        let shape = self.shapes[id]?;
+        let coverage = shape.max - shape.min;
+        let state = &scene.states[id];
+        let profile = &self.profiles[id];
+        if shape.has_fluid() && profile.blend.is_none() {
+            return Some((coverage, Some(profile.surface.resolve(scene, id, p))));
+        }
+        // RGB averages exclude invisible texels. Using that color as a
+        // solid wall turns a transparent window into a bright opaque panel.
+        // Continue to its backing, and leave unsupported panes unpainted.
+        if !shape.has_fluid()
+            && (state.layer == Layer::Translucent || state.cull_same)
+            && profile.alpha[1].is_some_and(|alpha| alpha < 0.5)
+        {
+            return None;
+        }
+        let mut paint: Option<Rgb> = None;
+        if let Some(model) = state.variants.first() {
+            for q in model.quads.iter().filter(|q| q.face == dir) {
+                let Some(rgba) = self.average(q.texture) else {
+                    continue;
+                };
+                if Some(q.texture) == self.missing || rgba[3] == 0. {
+                    continue;
+                }
+                let color = Paint(
+                    multiply(rgb(rgba), q.color.map(|c| f64::from(c) / 255.)),
+                    if q.tint >= 0 { Tint::State } else { Tint::None },
+                )
+                .resolve(scene, id, p);
+                // For example the grass fringe overlays an untinted dirt face.
+                paint = Some(match paint {
+                    None => color,
+                    Some(base) => std::array::from_fn(|k| base[k] + (color[k] - base[k]) * rgba[3]),
+                });
+            }
+        }
+        if let (Some(model), Some(blend)) = (paint, &profile.blend) {
+            let liquid = blend.liquid.resolve(scene, id, p);
+            paint = Some(std::array::from_fn(|k| {
+                model[k] + (liquid[k] - model[k]) * blend.weights[dir]
+            }));
+        }
+        Some((coverage, paint))
+    }
 }

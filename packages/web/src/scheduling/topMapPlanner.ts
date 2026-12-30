@@ -1,3 +1,4 @@
+import { horizontalFrustum } from './viewportProjection';
 import type { ViewState } from '../view/state';
 import { TOP_MAP_MAX_RADIUS_BLOCKS } from './topMapPolicy';
 import { TOP_MAP_TILE_BLOCKS } from '@violet-map/core/formats/top-map';
@@ -41,6 +42,7 @@ function* candidateRegionCoords(
 export interface TopMapPlanInput {
   bounds: RegionBounds;
   viewport?: { width: number; height: number };
+  flight?: (x: number, z: number) => 'visible' | 'margin' | null;
   coverage?: ReadonlyMap<string, TileCoverage>;
   cameraX: number;
   cameraZ: number;
@@ -48,6 +50,32 @@ export interface TopMapPlanInput {
   limit: number;
   mode: 'perspective' | 'top';
   zoom: number;
+}
+
+/** Conservative horizontal cone. A steep view can see ground in every
+ * direction. Use the closest point on a tile for the circular range test. */
+export function flightTileVisibility(view: ViewState, radius: number, aheadX: number, aheadZ: number) {
+  const { position, projection } = view;
+  if (projection.kind !== 'perspective') return;
+  const half = TOP_MAP_TILE_BLOCKS / 2;
+  const inView = horizontalFrustum(view, half);
+  const nearest = (x: number, z: number) =>
+    Math.hypot(Math.max(0, Math.abs(x) - half), Math.max(0, Math.abs(z) - half));
+  return (x: number, z: number) => {
+    const dx = x - position.x,
+      dz = z - position.z;
+    const distance = nearest(dx, dz);
+    if (distance <= radius && (!inView || inView(dx, dz))) return 'visible' as const;
+    // Retain the immediate neighborhood for reversals. Only prefetch beyond
+    // it at the frustum edges or along the actual direction of translation.
+    if (
+      distance <= Math.min(radius, half) ||
+      (distance <= radius + 64 && (!inView || inView(dx, dz, 64))) ||
+      (distance > radius && nearest(dx - aheadX, dz - aheadZ) <= radius)
+    )
+      return 'margin' as const;
+    return null;
+  };
 }
 
 /** Geometry-independent demand: clipped, ranked and bounded before any IO or GPU allocation. */
@@ -63,12 +91,19 @@ export function planTopMapTiles(regions: ReadonlyMap<string, RegionCoordinate>, 
     if (distance + halfDiagonal > maxDistance) continue;
     // The padded search area includes an extra tile for panning. On a
     // narrow screen these can be nearer than tiles at the visible ends.
+    const flight = input.flight?.(x, z);
+    if (flight === null) continue;
     const visible =
-      !input.viewport ||
-      (Math.abs(x - input.cameraX) * 2 < input.viewport.width + TOP_MAP_TILE_BLOCKS &&
-        Math.abs(z - input.cameraZ) * 2 < input.viewport.height + TOP_MAP_TILE_BLOCKS);
+      flight !== undefined
+        ? flight === 'visible'
+        : !input.viewport ||
+          (Math.abs(x - input.cameraX) * 2 < input.viewport.width + TOP_MAP_TILE_BLOCKS &&
+            Math.abs(z - input.cameraZ) * 2 < input.viewport.height + TOP_MAP_TILE_BLOCKS);
     // Beyond the cylindrical fog cutoff only the silhouette can contribute.
-    const step = !visible && input.mode === 'perspective' ? 8 : topMapLodStep(distance, input.mode, input.zoom);
+    const step =
+      !visible && input.mode === 'perspective' && (!flight || distance > TOP_MAP_TILE_BLOCKS)
+        ? 8
+        : topMapLodStep(distance, input.mode, input.zoom);
     candidates.push({ ...region, visible, distance, step });
   }
   candidates.sort(

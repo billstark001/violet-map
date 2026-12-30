@@ -1,5 +1,6 @@
 import { canonicalJson, ResourceError } from '@violet-map/core/resources';
 import { sha256 } from '@violet-map/storage';
+import { deflateSync } from 'node:zlib';
 import type { WorldSource } from './sources/worldChunks.js';
 
 // The v6 wire format stays compatible. Invalidate both tile actions and
@@ -49,12 +50,17 @@ export async function prepareTopMapRegion(
       const chunk = chunks[index] ?? null;
       if (chunk) dependencies.set(offset + index, chunk.terrainDigest);
       if (chunk && columns) {
-        inputBytes += chunk.data.byteLength;
+        // Dense, filtered worlds routinely exceed 64 MiB of raw NBT in a
+        // single region. Keep large TAG_Compound records compressed between
+        // the two passes. The Rust sampler accepts both raw and zlib payloads.
+        const data =
+          chunk.data[0] === 10 && chunk.data.byteLength > 48 * 1024
+            ? deflateSync(chunk.data, { level: 1 })
+            : chunk.data;
+        inputBytes += data.byteLength;
         if (inputBytes > 64 * 1024 ** 2)
           throw new ResourceError('RESOURCE_BUSY', 'topmap region exceeds terrain input budget');
-        // Keep precisely the bytes used for this digest. The renderer can
-        // decode each column once, after the cache check, and release it.
-        entries.set(`${cx},${cz}`, { cx, cz, data: chunk.data });
+        entries.set(`${cx},${cz}`, { cx, cz, data });
       }
     }
   }
@@ -66,7 +72,14 @@ export function topMapAction(terrain: string, environment: string, parameters: u
 }
 
 export function topMapParameters(
-  top: { sampleStride: number; colorStride: number; lightStride: number; approach: string; lightMode: string },
+  top: {
+    sampleStride: number;
+    colorStride: number;
+    lightStride: number;
+    approach: string;
+    lightMode: string;
+    wallColors?: boolean;
+  },
   hasSkyLight: boolean,
 ) {
   return {
@@ -75,6 +88,8 @@ export function topMapParameters(
     lightStride: top.lightStride,
     approach: top.approach,
     lightMode: top.lightMode,
+    // Keep all v6 action keys stable. Bump this only when D changes.
+    ...(top.wallColors ? { wallColors: 'rgb565le-v2' } : {}),
     hasSkyLight,
   };
 }

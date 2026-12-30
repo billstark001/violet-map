@@ -354,6 +354,7 @@ export function createProgram(): Command {
     .option('--sample-stride <blocks>', 'height sample stride', integer)
     .option('--color-stride <blocks>', 'color sample stride', integer)
     .option('--light-stride <blocks>', 'light sample stride', integer)
+    .option('--wall-colors', 'sample exposed walls and write Top Map v7 tiles')
     .addOption(new Option('--approach <direction>', 'surface sampling direction').choices(['top', 'bottom']))
     .addOption(new Option('--light-mode <mode>', 'light baking mode').choices(['stored-first', 'rebake']))
     .option('--no-sky', 'disable sky light');
@@ -380,6 +381,8 @@ export function createProgram(): Command {
       .requiredOption('--from <dir>', 'stable local Java save')
       .requiredOption('--world <name>', 'published world name')
       .option('--top-map', 'enable surface tiles for every dimension and keep them updated on subsequent publishes')
+      .option('--wall-colors', 'enable Top Map v7 wall colors for this world on this and subsequent publishes')
+      .option('--no-wall-colors', 'switch this world back to Top Map v6')
       .requiredOption('--server-config <file>', 'offline snapshot publisher configuration'),
     async (options) => {
       const { publishWorld } = await import('./commands/worldPublish.js');

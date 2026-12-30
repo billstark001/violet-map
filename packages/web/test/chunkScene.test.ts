@@ -16,6 +16,26 @@ const mesh = {
 };
 const entry = { key: 'chunk', cx: -2, cz: 3, surfaceY: 64 };
 
+test('tile coverage snapshots survive replacements and change only when visible membership changes', () => {
+  const scene = new ChunkScene(new RecordingDisplay());
+  scene.replace(entry, { mode: 'lod', mesh }, 1, 8);
+  const old = scene.displayedChunkKeys();
+  scene.replace(entry, { mode: 'lod', mesh }, 2, 2);
+  assert.equal(scene.displayedChunkKeys(), old);
+  scene.remove(entry.key);
+  scene.replace(entry, { mode: 'lod', mesh }, 3, 4);
+  assert.equal(scene.displayedChunkKeys(), old);
+  const other = { ...entry, key: 'second', cx: 10 };
+  scene.replace(other, { mode: 'lod', mesh }, 4, 8);
+  scene.remove(entry.key);
+  const next = scene.displayedChunkKeys();
+  assert.deepEqual([...old], ['-2,3']);
+  assert.deepEqual([...next], ['10,3']);
+  scene.dispose();
+  assert.equal(scene.displayedChunkKeys().size, 0);
+  assert.deepEqual([...next], ['10,3']);
+});
+
 test('an orthographic map uses per-block surface color only where a tile is available', () => {
   const gpu = new RecordingDisplay();
   let available = false;

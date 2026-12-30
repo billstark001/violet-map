@@ -10,6 +10,7 @@ import { RESOURCE_LOAD_TIMEOUT_MS } from '../scheduling/resourcePolicy';
 import { schedulerTuningForPreset, type SchedulerPreset } from '../scheduling/profiles';
 import { type WorldCapabilities } from '@violet-map/core/contracts';
 import { environmentAt } from './environment';
+import { resolveTerrainView, type ResolvedTerrainView, type TerrainViewSettings } from '../view/terrainView';
 import type { BiomeMap, DimensionMap } from '@violet-map/core/domain';
 import { ResourceError } from '@violet-map/core/resources';
 
@@ -63,6 +64,8 @@ export interface ViewerOptions extends FrameSettings {
   dimension: string;
   viewDistance: number;
   lodDistance: number;
+  terrainView: TerrainViewSettings;
+  onTerrainView?: (value: ResolvedTerrainView) => void;
   schedulerPreset: SchedulerPreset;
   fastMoveMultiplier: number;
   alwaysFast: boolean;
@@ -105,6 +108,9 @@ export interface ViewerDiagnosticSnapshot {
   overlays: OverlayDiagnosticSnapshot;
   transparency: TransparencyDiagnosticSnapshot;
   sky: SkyDiagnosticSnapshot;
+  terrainView?: ResolvedTerrainView;
+  biomeSamples?: ReturnType<typeof environmentAt>['biomeSamples'];
+  gpuTiming: ReturnType<Display['timingSnapshot']>;
 }
 
 type ViewerDimensionDef = DimensionMap[string];
@@ -130,6 +136,9 @@ interface Engine extends TerrainContext, ViewerCameras {
   overlayScene: OverlayScene;
   sky: SkyDiagnosticSnapshot;
   biomes: BiomeMap;
+  terrainView?: ResolvedTerrainView;
+  biomeSamples?: ReturnType<typeof environmentAt>['biomeSamples'];
+  lodPolicy: 'budget' | 'project' | 'surface';
 }
 
 interface ViewerCameras {
@@ -252,6 +261,9 @@ function diagnosticSnapshotForViewer(
       budget: engine.budget,
       settings: { renderScale: props.renderScale, frameRate: props.frameRate, idleThrottle: props.idleThrottle },
     },
+    terrainView: engine.terrainView,
+    biomeSamples: engine.biomeSamples,
+    gpuTiming: engine.display.timingSnapshot(),
     flightInput: engine.flyControls.inputDiagnostics(),
     schedulerPreset: props.schedulerPreset,
     chunkRuntime: chunks?.diagnosticSnapshot() ?? null,
@@ -361,7 +373,17 @@ function createEngine(
   const sky = display.setSky(resources.sky);
   const controls = createControls(canvas, cameras, initialView);
   const overlayScene = new OverlayScene(display, createOverlayMediaLoader(decodeOverlayMedia));
-  const topMap = new TopMapRuntime(new TopMapScene(display.terrain), terrain.budget.topMapResidentTiles);
+  const params = new URLSearchParams(window.location.search);
+  const policy = params.get('lodPolicy');
+  display.frame.debugSources = params.get('terrainDebug') === 'source';
+  display.measureQueue = params.get('terrainDebug') === 'timings';
+  const topMap = new TopMapRuntime(
+    new TopMapScene(display.terrain, {
+      cardinalLighting: params.get('wallLight') === 'cardinal',
+      useWallColors: params.get('wallColor') !== 'a',
+    }),
+    terrain.budget.topMapResidentTiles,
+  );
   const pacing = new FramePacer();
   const frameEvents = new AbortController();
   const listen = { signal: frameEvents.signal, passive: true };
@@ -383,6 +405,7 @@ function createEngine(
     topPerspectiveControls: controls.topPerspectiveControls,
     topOrthographicControls: controls.topOrthographicControls,
     topMap,
+    lodPolicy: policy === 'budget' || policy === 'project' ? policy : 'surface',
     overlays: new OverlayRuntime(overlayScene, overlayTransport),
     overlayScene,
     sky,
@@ -466,42 +489,49 @@ function updateTerrain(
 
   engine.topMap.configure(props.world, props.dimension, offlineTopMap);
   const view = captureView(engine.activeCamera, topView, props.topClipRange);
-  applyLightingAndFog(engine, chunks, props, dimDef, topView);
+  const environment = environmentAt(
+    dimDef,
+    engine.biomes,
+    topView ? null : chunks,
+    engine.activeCamera.position,
+    props.timeOfDay,
+  );
+  const limit = engine.budget.topMapResidentTiles;
+  const terrain = resolveTerrainView(props.terrainView, {
+    activeRadiusChunks: chunks?.activeRadiusChunks ?? props.terrainView.onlineRadius,
+    horizonCapChunks: limit <= 48 ? 80 : limit <= 72 ? 96 : 128,
+    hasTopMap: offlineTopMap && engine.topMap.available,
+    topView,
+    wet: environment.wet,
+    envFogNear: environment.envFogNear,
+    envFogFar: environment.envFogFar,
+  });
+  engine.terrainView = terrain;
+  engine.biomeSamples = environment.biomeSamples;
+  const frame = engine.display.frame;
+  Object.assign(frame, environment);
+  frame.envFogNear = terrain.envFog.enabled ? terrain.envFog.near : 0;
+  frame.envFogFar = terrain.envFog.enabled ? terrain.envFog.far : 0;
+  frame.fogNear = terrain.edgeFog.enabled ? terrain.edgeFog.near : 0;
+  frame.fogFar = terrain.edgeFog.enabled ? terrain.edgeFog.far : 0;
+  frame.terrainRadius = topView ? 0 : terrain.coverageBlocks;
+  if (topView || frame.debugSources) frame.skyVisible = false;
+  if (frame.debugSources) frame.clear = [0, 0, 1];
   chunks?.update(view, now, false, {
     pixelHeight: engine.display.canvas.height,
-    fogFar: engine.display.frame.fogFar,
+    fogFar: terrain.coverageBlocks,
+    terrain,
+    lodPolicy: engine.lodPolicy,
     mobile: mobileViewer,
+    outerMeshBytes: engine.budget.workerBytes / 4,
   });
   engine.topMap.update(
     view,
     now,
     chunks ? chunks.displayedChunkKeys() : new Set(),
-    mobileViewer && !topView ? engine.display.frame.fogFar : undefined,
+    topView ? undefined : terrain.visibleBlocks,
   );
   return dimDef;
-}
-
-function applyLightingAndFog(
-  engine: Engine,
-  chunks: ChunkRuntime | null,
-  props: ViewerOptions,
-  dimDef: ViewerDimensionDef,
-  topView: boolean,
-) {
-  const frame = engine.display.frame;
-  const requested = props.viewDistance + props.lodDistance;
-  const distance = Math.min(requested, chunks?.activeRadiusChunks ?? requested) * 16;
-  Object.assign(
-    frame,
-    environmentAt(dimDef, engine.biomes, topView ? null : chunks, engine.activeCamera.position, props.timeOfDay),
-  );
-  frame.fogFar = distance;
-  frame.fogNear = distance - Math.min(64, Math.max(4, distance / 10));
-  if (topView) {
-    frame.skyVisible = false;
-    frame.envFogNear = frame.fogNear = 1e7;
-    frame.envFogFar = frame.fogFar = 2e7;
-  }
 }
 
 function getPersistableView(engine: Engine, camera: ActiveCamera, viewMode: ViewMode): FlyView {
@@ -565,6 +595,11 @@ function renderFrame({ engine, chunks, latestStats, props, capabilities, state }
     surfaceMaxY: props.topClipRange.maxY,
   });
   if (now - state.lastStatsReport > 250) {
+    if (engine.terrainView)
+      props.onTerrainView?.({
+        ...engine.terrainView,
+        tiles: engine.terrainView.hasTopMap && !topView ? engine.topMap.visibleCoverage() : undefined,
+      });
     props.onOverlayStatus?.(engine.overlays.diagnosticSnapshot());
     props.onFrameStats?.(engine.pacing.snapshot());
   }
@@ -589,6 +624,7 @@ function createChunkRuntime(
       dimension: props.dimension,
       dimensionDef: dimDef,
       topMapSurfaceYAt: (cx, cz) => topMap()?.surfaceYAtChunk(cx, cz) ?? null,
+      hasSurface: (cx, cz) => topMap()?.canReplaceLod(cx, cz) ?? false,
       surfaceDetailAt: (cx, cz) => topMap()?.surfaceDetailAtChunk(cx, cz) ?? null,
       disableLod: false,
       scheduling: schedulerTuningForPreset(props.schedulerPreset, props.viewDistance, props.lodDistance),

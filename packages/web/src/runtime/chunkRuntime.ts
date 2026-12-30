@@ -1,6 +1,7 @@
 import {
   chunkRetryDelayMs,
   chunkWorkIdle,
+  meshCoversTarget,
   workerProgressExpired,
   MESH_PREPARATIONS_PER_WORKER,
 } from '../scheduling/chunkPolicy';
@@ -76,6 +77,9 @@ export interface ChunkEntryDiagnosticSnapshot {
   workerReadyCount: number;
   workerPins: number;
   meshBytes: number;
+  visible: boolean;
+  upgrades: number;
+  downgrades: number;
   demand: Readonly<ChunkDemand> | null;
   tracker: import('../scheduling/contracts').SchedulerCellDiagnostic | null;
   precision: number | null;
@@ -106,7 +110,15 @@ export interface ChunkRuntimeDiagnosticSnapshot {
     oldestTaskMs: number;
     restarts: number;
   };
+  terrain: {
+    resident: Record<string, number>;
+    visible: Record<string, number>;
+    fullGaps: Array<[number, number]>;
+    outerMeshBytes: number;
+  };
   activity: {
+    discardedMeshes: number;
+    installMs: number;
     chunkDispatches: number;
     meshRequests: number;
     meshApplications: number;
@@ -125,6 +137,8 @@ export interface ChunkRuntimeDiagnosticSnapshot {
 type IoQueueKind = 'hash' | 'fetch';
 
 interface ChunkEntry extends ChunkSchedulerEntry, ChunkDisplayState {
+  upgrades?: number;
+  downgrades?: number;
   ioRequest?: ChunkIoBatch;
   bypassMeshCache?: boolean;
   retryAttempts: number;
@@ -166,6 +180,7 @@ export interface ChunkRuntimeOptions {
   /** When true, chunk scheduling never requests LOD meshes; only full meshes are generated/displayed. */
   disableLod?: boolean;
   topMapSurfaceYAt?: (cx: number, cz: number) => number | null;
+  hasSurface?: SchedulerTickInput['hasSurface'];
   surfaceDetailAt?: SchedulerTickInput['surfaceDetailAt'];
   /** Optional camera-grid tracker tuning. */
   scheduling?: ChunkSchedulingTuning;
@@ -197,7 +212,15 @@ export class ChunkRuntime {
   private versionCounter = 0;
   private lastStatsReport = -Infinity;
   private chunkBytesDecoded = 0;
-  private activity = { chunkDispatches: 0, meshRequests: 0, meshApplications: 0, retries: 0, lastProgressAt: 0 };
+  private activity = {
+    discardedMeshes: 0,
+    installMs: 0,
+    chunkDispatches: 0,
+    meshRequests: 0,
+    meshApplications: 0,
+    retries: 0,
+    lastProgressAt: 0,
+  };
   private fullCacheHits = 0;
   private fullCacheMisses = 0;
   private lodCacheHits = 0;
@@ -368,7 +391,7 @@ export class ChunkRuntime {
         if (e.state !== 'absent') markedAbsent++;
         this.markUnavailable(e, 'absent', true);
       }
-      if (markedAbsent > 0) this.scheduler.clear();
+      if (markedAbsent > 0) this.scheduler.clear(this.chunks);
       debugLog('chunk-runtime', 'coverage-loaded', {
         world: this.opts.world,
         dimension: this.opts.dimension,
@@ -439,6 +462,9 @@ export class ChunkRuntime {
           workerReadyCount: this.workerReadyCount(entry),
           workerPins: entry.workerPins,
           meshBytes: entry.meshBytes,
+          visible: this.terrain.hasVisibleMesh(entry.key),
+          upgrades: entry.upgrades ?? 0,
+          downgrades: entry.downgrades ?? 0,
           demand: this.scheduler.demandFor(entry.key) ?? null,
           tracker,
           precision: tracker?.precision ?? null,
@@ -449,7 +475,29 @@ export class ChunkRuntime {
         };
       });
 
+    const scheduling = this.scheduler.diagnosticSnapshot(now, this.chunks);
+    const { cx, cz } = scheduling.center;
+    const radius = scheduling.fullDetailRadiusChunks;
+    const counts = () => ({ full: 0, lod2: 0, lod4: 0, lod8: 0 }) as Record<string, number>;
+    const resident = counts(),
+      visible = counts();
+    const fullGaps: Array<[number, number]> = [];
+    let outerMeshBytes = 0;
+    for (const chunk of chunks) {
+      if (chunk.displayed === 'none') continue;
+      const kind = chunk.displayed === 'full' ? 'full' : 'lod' + chunk.displayedLodStep;
+      resident[kind]++;
+      if (chunk.visible) visible[kind]++;
+      if ((chunk.cx - cx) ** 2 + (chunk.cz - cz) ** 2 > radius ** 2) outerMeshBytes += chunk.meshBytes;
+    }
+    for (let x = cx - radius; x <= cx + radius; x++)
+      for (let z = cz - radius; z <= cz + radius; z++) {
+        if ((x - cx) ** 2 + (z - cz) ** 2 > radius ** 2 || this.hasChunkSourceAt(x, z) === false) continue;
+        const entry = this.chunks.get(this.key(x, z));
+        if (entry?.state !== 'absent' && (entry?.displayed !== 'full' || entry.dirty)) fullGaps.push([x, z]);
+      }
     return {
+      terrain: { resident, visible, fullGaps, outerMeshBytes },
       schema: 2,
       capturedAt: new Date().toISOString(),
       world: `${this.opts.sourceScope}:${this.opts.world}`,
@@ -457,7 +505,7 @@ export class ChunkRuntime {
       renderKey: buildRenderKey(this.opts.renderRoot),
       topDownView: this.terrain.view.topDownView,
       topClipRange: { ...this.terrain.view.topClipRange },
-      scheduling: this.scheduler.diagnosticSnapshot(now, this.chunks),
+      scheduling,
       stats: { ...stats, diagnostics: [...stats.diagnostics] },
       workers: {
         count: this.workers.length,
@@ -568,6 +616,7 @@ export class ChunkRuntime {
       now,
       viewport: this.viewport,
       surfaceDetailAt: this.opts.surfaceDetailAt,
+      hasSurface: this.opts.hasSurface,
       options: this.schedulerOptions(),
       keyFor: (cx, cz) => this.key(cx, cz),
 
@@ -679,7 +728,12 @@ export class ChunkRuntime {
           this.finishMeshJob(version);
           continue;
         }
-        job.state = { phase: this.ensureNeighborhoodWorkerData(job.entry, now) ? 'ready' : 'waiting-input' };
+        const phase = this.ensureNeighborhoodWorkerData(job.entry, now, job.step);
+        if (phase === 'withdraw') {
+          this.finishMeshJob(version);
+          continue;
+        }
+        job.state = { phase };
       }
       const dispatch = this.scheduler.dispatchWorkers({
         now,
@@ -696,6 +750,7 @@ export class ChunkRuntime {
           })),
       });
       for (const version of dispatch.discard) {
+        this.activity.discardedMeshes++;
         this.finishMeshJob(version);
       }
       for (const { task, workerIndex } of dispatch.start)
@@ -793,12 +848,13 @@ export class ChunkRuntime {
     return version;
   }
 
-  private recoverMissingWorkerInput(e: ChunkEntry) {
-    this.scheduler.notify({ type: 'dependencyNeeded', centerKey: e.key, key: e.key, now: performance.now() });
+  private recoverMissingWorkerInput(e: ChunkEntry, step: LodStep) {
     if (e.state === 'stored') {
       e.workerReadyMask = 0;
       e.state = 'hashed';
     }
+    if (!e.dirty && step > 1 && meshCoversTarget(e, step)) return;
+    this.scheduler.notify({ type: 'dependencyNeeded', centerKey: e.key, key: e.key, now: performance.now() });
     if (e.state === 'checking') this.queueIo('hash', e.key);
     else if (e.state === 'hashed') this.queueIo('fetch', e.key);
     else if (e.state === 'fetching') this.flushIoQueue('fetch');
@@ -962,16 +1018,19 @@ export class ChunkRuntime {
     );
   }
 
-  private ensureNeighborhoodWorkerData(e: ChunkEntry, now: number): boolean {
+  private ensureNeighborhoodWorkerData(
+    e: ChunkEntry,
+    now: number,
+    step: LodStep,
+  ): 'ready' | 'waiting-input' | 'withdraw' {
     let ready = true;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const n = this.chunks.get(this.key(e.cx + dx, e.cz + dz));
         if (!n || n.state === 'absent' || n.state === 'error') continue;
         if (!this.neighborNeedsWorkerData(e, n)) continue;
-        // Residency can change between planning and a cache miss. Let
-        // the next tick withdraw the downgrade instead of reloading its halo.
-        if (n.state !== 'stored' && !e.dirty && this.scheduler.demandFor(e.key)?.exactLod) return false;
+        // Residency can change between planning and a cache miss.
+        if (n.state !== 'stored' && !e.dirty && step > 1 && meshCoversTarget(e, step)) return 'withdraw';
         this.keepWorkerData(n, now);
         if (n.state === 'stored') continue;
         ready = false;
@@ -980,7 +1039,7 @@ export class ChunkRuntime {
         else if (n.state === 'hashed') this.queueIo('fetch', n.key);
       }
     }
-    return ready;
+    return ready ? 'ready' : 'waiting-input';
   }
 
   // #endregion
@@ -1062,7 +1121,9 @@ export class ChunkRuntime {
 
   private flushIoQueue(kind: IoQueueKind) {
     if (this.disposed || !this.workers.length || this.stagingFull()) return;
-    while (true) {
+    // Mesh completions also wake both I/O queues. Avoid walking workers and
+    // pruning hundreds of demands when this queue has no work or retry.
+    while (this.scheduler.hasQueuedIo(kind)) {
       const now = performance.now();
       const work = this.scheduler.nextWork({
         now,
@@ -1301,6 +1362,7 @@ export class ChunkRuntime {
     this.checking++;
     const started = performance.now();
     const opId = this.metrics.begin('hashFetch', `${entries.length} hashes`);
+    let resolved = false;
     try {
       const seen = new Set<string>();
       const payloads = await resolveChunks(
@@ -1312,9 +1374,12 @@ export class ChunkRuntime {
       if (batch.signal.aborted) return;
       let missing = 0;
       for (const payload of payloads) {
-        seen.add(this.key(payload.cx, payload.cz));
+        const key = this.key(payload.cx, payload.cz);
+        seen.add(key);
         if (payload.missing) missing++;
-        if (batch.current(this.key(payload.cx, payload.cz), this.chunks)) this.handleFetchedResolution(payload);
+        if (!batch.current(key, this.chunks)) continue;
+        this.handleFetchedResolution(payload);
+        if (!payload.missing) resolved = true;
       }
       for (const e of entries) {
         if (!seen.has(e.key) && batch.current(e.key, this.chunks)) this.markUnavailable(e, 'absent', true);
@@ -1335,6 +1400,9 @@ export class ChunkRuntime {
       batch.release();
       this.checking--;
       this.flushIoQueue('hash');
+      // The first batch has no pending mesh callback to wake the queue.
+      // Start cache lookups now instead of waiting for the next view tick.
+      if (resolved && !this.meshJobs.size) this.flushMeshQueue();
     }
   }
 
@@ -1541,7 +1609,7 @@ export class ChunkRuntime {
         if (!job) return;
         const { entry: e, cacheParts, dirtyToken } = job;
         if (msg.profile?.missingInput) {
-          this.recoverMissingWorkerInput(e);
+          this.recoverMissingWorkerInput(e, 1);
           return;
         }
         if (e.state !== 'stored') {
@@ -1565,6 +1633,7 @@ export class ChunkRuntime {
             },
           ).catch(() => {});
         if (!shouldDisplay) {
+          this.activity.discardedMeshes++;
           this.rescheduleStoredIfFresh(e);
           this.reportStats();
           return;
@@ -1586,7 +1655,7 @@ export class ChunkRuntime {
         const step = msg.step as LodStep;
         if (msg.version < e.displayedVersion) return;
         if (msg.profile?.missingInput) {
-          this.recoverMissingWorkerInput(e);
+          this.recoverMissingWorkerInput(e, step);
           return;
         }
         if (e.state !== 'stored') {
@@ -1606,6 +1675,7 @@ export class ChunkRuntime {
             { mode: 'lod', mesh: msg.mesh, column: { surfaceY: e.surfaceY, biome: e.biome, climate: e.climate } },
           ).catch(() => {});
         if (!shouldDisplay) {
+          this.activity.discardedMeshes++;
           this.rescheduleStoredIfFresh(e);
           this.reportStats();
           return;
@@ -1621,7 +1691,11 @@ export class ChunkRuntime {
   private applyMesh(e: ChunkEntry, mesh: TerrainMesh, version: number, step: LodStep, unknownMask = 0) {
     this.activity.meshApplications++;
     this.activity.lastProgressAt = performance.now();
+    const oldStep = e.displayed === 'full' ? 1 : e.displayedLodStep;
     Object.assign(e, this.terrain.replace(e, mesh, version, step));
+    this.activity.installMs += performance.now() - this.activity.lastProgressAt;
+    if (oldStep && step < oldStep) e.upgrades = (e.upgrades ?? 0) + 1;
+    if (oldStep && step > oldStep) e.downgrades = (e.downgrades ?? 0) + 1;
     if (this.budget.meshFrameBytes && this.preloadTimer === undefined) {
       this.frameMeshBytes += e.meshBytes;
       this.frameMeshCount++;

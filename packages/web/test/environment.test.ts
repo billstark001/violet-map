@@ -25,6 +25,67 @@ test('the ceiling biome does not replace three-dimensional Nether fog', () => {
   assert.deepEqual(rgb(valley.ambient), [48, 40, 33]);
   assert.deepEqual(rgb(environmentAt(nether, biomes, null, camera, 0).fogColor), [51, 8, 8]);
   assert.equal(valley.skyVisible, false);
+  const ceiling = environmentAt(nether, biomes, source, { ...camera, y: 180 }, 0);
+  assert.deepEqual(rgb(ceiling.fogColor), [0, 0, 0], 'an explicit plains ID survives unknown provenance');
+  assert.equal(ceiling.biomeSamples.unknown, 216);
+});
+
+test('nearest Y stays in one quart line, breaks ties downward and retires with the snapshot', () => {
+  const palette = ['minecraft:soul_sand_valley', 'minecraft:nether_wastes'];
+  const row = (code: string) => code.repeat(16);
+  let grid = {
+    palette,
+    samples: row(' ') + row('!') + row(' ').repeat(5) + row('"') + row(' ').repeat(3) + row(' '),
+    minY: -32,
+    water: '',
+    biomesGenerated: true,
+  };
+  const source = { climateAt: () => grid };
+  const at = (y: number) => environmentAt(nether, biomes, source, { ...camera, y }, 0);
+  assert.deepEqual(rgb(at(-70).fogColor), [27, 71, 69]);
+  assert.deepEqual(rgb(at(64).fogColor), [51, 8, 8]);
+  // Row 4 is equidistant from 1 and 7. Row 5 goes upward. Their midpoint
+  // gives exactly equal weight to both sides after smoothing.
+  const tie = at(-12);
+  assert.deepEqual(rgb(tie.fogColor), [39, 40, 39]);
+  assert.equal(tie.biomeSamples.missing, 180);
+  assert.equal(tie.biomeSamples.valid, 36);
+  grid = { ...grid, samples: row('"') + row(' ').repeat(11) };
+  assert.deepEqual(rgb(at(-70).fogColor), [51, 8, 8]);
+});
+
+test('empty vertical lines use only known neighboring weights, with default as a last resort', () => {
+  const absent = { minY: 0, samples: ' '.repeat(64), palette: [], water: '', biomesGenerated: false };
+  const valley = { minY: 0, samples: '', palette: ['minecraft:soul_sand_valley'], water: '', biomesGenerated: true };
+  const pos = { ...camera, x: 0 };
+  const at = (other: typeof valley | undefined) =>
+    environmentAt(nether, biomes, { climateAt: (cx) => (cx < 0 ? absent : other) }, pos, 0);
+  assert.deepEqual(rgb(at(valley).fogColor), [27, 71, 69]);
+  assert.deepEqual(at(valley).biomeSamples, { valid: 108, unknown: 0, missing: 108, unavailable: 0 });
+  assert.deepEqual(rgb(at(undefined).fogColor), [51, 8, 8]);
+  assert.deepEqual(at(undefined).biomeSamples, { valid: 0, unknown: 0, missing: 108, unavailable: 108 });
+  const partial = { ...valley, samples: '  ! '.repeat(16) };
+  assert.deepEqual(rgb(at(partial).fogColor), [27, 71, 69]);
+  assert.equal(at(partial).biomeSamples.valid, 36);
+});
+
+test('valid black fog and water runs are independent of generation stage and missing samples', () => {
+  const black = 'test:black';
+  const custom = { ...biomes, [black]: { ...biomes['minecraft:plains'], effects: { fog_color: 0 } } };
+  const valid = { minY: 64, samples: '', palette: [black], water: '', biomesGenerated: true };
+  const missing = {
+    minY: 64,
+    samples: ' '.repeat(64),
+    palette: [],
+    water: String.fromCharCode(32, 8 * 4096 + 8 * 16 + 8, 33),
+    biomesGenerated: false,
+  };
+  assert.deepEqual(rgb(environmentAt(nether, custom, { climateAt: () => valid }, camera, 0).fogColor), [0, 0, 0]);
+  const at = (y: number) => environmentAt(overworld, custom, { climateAt: () => missing }, { ...camera, y }, 0);
+  assert.equal(at(64.5).wet, true);
+  assert.equal(at(64.95).wet, false);
+  assert.deepEqual(rgb(at(64.5).fogColor), [5, 5, 51]);
+  assert.equal(at(64.5).biomeSamples.missing, 216);
 });
 
 test('spatial sampling blends adjacent columns across negative world coordinates', () => {
@@ -79,15 +140,25 @@ test('column-local palette accumulation agrees with direct 6×6×6 fog sampling'
   };
   for (const y of [-30, -5.2, 3.1, 20]) {
     const pos = { x: -1.5, y, z: 0.7 };
-    let valleyWeight = 0;
+    let valleyWeight = 0,
+      total = 0;
     for (const a of axis(pos.x))
       for (const b of axis(y))
         for (const c of axis(pos.z)) {
           const col = source.climateAt(Math.floor(a.cell / 4), Math.floor(c.cell / 4));
           const row = Math.max(0, Math.min(7, b.cell + 4));
-          const slot = row * 16 + (c.cell & 3) * 4 + (a.cell & 3);
-          if (col === uniform || col?.samples[slot] === '!') valleyWeight += a.weight * b.weight * c.weight;
+          if (!col) continue;
+          const xz = (c.cell & 3) * 4 + (a.cell & 3);
+          let value = col === uniform ? '!' : ' ';
+          for (let d = 0; d < 8 && value === ' '; d++) {
+            value = col.samples[(row - d) * 16 + xz] ?? ' ';
+            if (value === ' ') value = col.samples[(row + d) * 16 + xz] ?? ' ';
+          }
+          if (value === ' ') continue;
+          total += a.weight * b.weight * c.weight;
+          if (value === '!') valleyWeight += a.weight * b.weight * c.weight;
         }
+    valleyWeight /= total;
     const red = environmentAt(nether, biomes, source, pos, 0).fogColor[0] * 255;
     assert.ok(Math.abs(red - (27 * valleyWeight + 51 * (1 - valleyWeight))) < 1e-9);
   }

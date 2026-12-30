@@ -3,7 +3,7 @@ import { CHUNK_SIZE_BLOCKS } from '../view/worldGeometry';
 import type { TopMapDisplay, TopMapTileDisplay } from '../runtime/topMapDisplay';
 import { meshByteLength } from '../view/meshBuffers';
 import type { TerrainDisplay } from './display';
-import { buildTopMapMesh } from './topMapMesh';
+import { buildTopMapMesh, type TopMapMaterialOptions } from './topMapMesh';
 
 interface Patch {
   id: number;
@@ -31,28 +31,38 @@ function patchSizeFor(tile: Tile, step: number, covered: boolean): number {
   return covered || (tile.step === step && tile.patchSize < size) ? 128 : size;
 }
 
-function changedPatches(tile: Tile, size: number, step: number, mask?: Uint8Array) {
+function changedPatches(tile: Tile, size: number, step: number, mask: Uint8Array | undefined, useWallColors: boolean) {
   const width = tile.data.payload.size.blocks / size;
   if (tile.step !== step || tile.patchSize !== size || width === 1)
     return Array.from({ length: width * width }, (_, i) => i);
 
   const changed = new Set<number>();
   const columns = TOP_MAP_TILE_BLOCKS / CHUNK_SIZE_BLOCKS;
-  // An exposed wall reads its neighbor, and that cell's seam decision
-  // reads one further neighbor. The mask is local even at negative origins.
-  const pad = 2 * step;
+  // A changed chunk affects its own patch and only direct neighbors
+  // that emit offline faces. An online cell next to an offline one
+  // always counts as a seam, regardless of its other neighbors.
+  const span = size / CHUNK_SIZE_BLOCKS;
+  // With just one height sample, boundary and interior heights are
+  // identical. Only a baked wall color can change on the other side.
+  const seamChanges = step > tile.data.payload.sampleStride || (useWallColors && tile.data.payload.walls !== undefined);
+  function markNeighbor(index: number, patch: number) {
+    // If this neighbor just went online, its own bit marks it dirty.
+    if (!mask || !(mask[index >> 3] & (1 << (index & 7)))) changed.add(patch);
+  }
   for (let byte = 0; byte < (columns * columns) / 8; byte++) {
     let diff = (tile.mask?.[byte] ?? 0) ^ (mask?.[byte] ?? 0);
     while (diff) {
       const index = byte * 8 + 31 - Math.clz32(diff & -diff);
       diff &= diff - 1;
-      const x = (index % columns) * CHUNK_SIZE_BLOCKS;
-      const z = Math.floor(index / columns) * CHUNK_SIZE_BLOCKS;
-      const x0 = Math.max(0, Math.floor((x - pad) / size));
-      const z0 = Math.max(0, Math.floor((z - pad) / size));
-      const x1 = Math.min(width, Math.ceil((x + CHUNK_SIZE_BLOCKS + pad) / size));
-      const z1 = Math.min(width, Math.ceil((z + CHUNK_SIZE_BLOCKS + pad) / size));
-      for (let row = z0; row < z1; row++) for (let col = x0; col < x1; col++) changed.add(row * width + col);
+      const x = index % columns;
+      const z = Math.floor(index / columns);
+      const patch = Math.floor(z / span) * width + Math.floor(x / span);
+      changed.add(patch);
+      if (!seamChanges) continue;
+      if (x && x % span === 0) markNeighbor(index - 1, patch - 1);
+      if (x + 1 < columns && (x + 1) % span === 0) markNeighbor(index + 1, patch + 1);
+      if (z && z % span === 0) markNeighbor(index - columns, patch - width);
+      if (z + 1 < columns && (z + 1) % span === 0) markNeighbor(index + columns, patch + width);
     }
   }
   return changed;
@@ -65,6 +75,7 @@ export class TopMapScene implements TopMapDisplay {
 
   constructor(
     private readonly display: Pick<TerrainDisplay, 'upload' | 'visible' | 'remove' | 'texture' | 'removeTexture'>,
+    private readonly material: TopMapMaterialOptions = {},
   ) {}
 
   setEnabled(enabled: boolean) {
@@ -97,7 +108,7 @@ export class TopMapScene implements TopMapDisplay {
     const size = patchSizeFor(tile, step, !!mask);
     const width = tile.data.payload.size.blocks / size;
     const { x, z } = tile.data.payload.origin;
-    const dirty = changedPatches(tile, size, step, mask);
+    const dirty = changedPatches(tile, size, step, mask, this.material.useWallColors !== false);
     const replacements = new Map<number, Patch>();
     // Stage a complete change before retiring any old handles. A rejected
     // upload must not leave a gap or leak the other patches from this pass.
@@ -105,7 +116,7 @@ export class TopMapScene implements TopMapDisplay {
       for (const index of dirty) {
         const patch =
           width === 1 ? undefined : { x: (index % width) * size, z: Math.floor(index / width) * size, size };
-        const mesh = buildTopMapMesh(tile.data, { step, onlineChunkMask: mask, patch });
+        const mesh = buildTopMapMesh(tile.data, { ...this.material, step, onlineChunkMask: mask, patch });
         if (!mesh) continue;
         const id = this.display.upload('top', mesh, x, 0, z, tile.texture);
         replacements.set(index, { id, bytes: meshByteLength(mesh) });

@@ -2,7 +2,7 @@ import { surfaceRepresentationAllowed } from '../view/representation';
 import { TOP_MAP_TILE_BLOCKS } from '@violet-map/core/formats/top-map';
 import type { ViewState } from '../view/state';
 import { buildTileCoverage, type TileCoverage, type RegionCoordinate } from '../view/topMapCoverage';
-import { planTopMapTiles, topMapViewMetrics } from './topMapPlanner';
+import { flightTileVisibility, planTopMapTiles, topMapViewMetrics } from './topMapPlanner';
 import { resourceLoadRetryDelayMs } from './resourcePolicy';
 import {
   TOP_MAP_MAX_BUSY_RETRY_MS,
@@ -15,6 +15,7 @@ import {
 
 export interface TopMapDemand extends RegionCoordinate {
   step: number;
+  visible: boolean;
   coverageKey: string;
   mask: Uint8Array | undefined;
 }
@@ -36,6 +37,18 @@ export class TopMapScheduler {
   private busyAttempts = 0;
   private surfaceAllowed = false;
   private perspectiveRadius?: number;
+  private previous?: { x: number; z: number; now: number };
+  private gaps = { missing: 0, overBudget: 0, visible: 0 };
+
+  diagnostics() {
+    let waiting = 0,
+      maskedColumns = 0;
+    for (const [key, demand] of this.wanted) {
+      if (demand.visible && !this.resident.has(key)) waiting++;
+      if (demand.coverageKey) maskedColumns += demand.coverageKey.split('.').length;
+    }
+    return { ...this.gaps, waiting, maskedColumns };
+  }
 
   constructor(private readonly residentLimit: number) {
     if (!Number.isSafeInteger(residentLimit) || residentLimit < 1)
@@ -77,8 +90,15 @@ export class TopMapScheduler {
     this.resident.clear();
     this.coverage.clear();
     this.coverageSource = null;
+    this.previous = undefined;
+    this.gaps = { missing: 0, overBudget: 0, visible: 0 };
     this.lastUpdate = -Infinity;
     this.busyRetryAt = this.busyAttempts = 0;
+  }
+
+  private lostCoverage(current: ReadonlySet<string>) {
+    if (this.coverageSource) for (const key of this.coverageSource) if (!current.has(key)) return true;
+    return false;
   }
 
   plan(input: {
@@ -95,9 +115,13 @@ export class TopMapScheduler {
     if (
       allowed === this.surfaceAllowed &&
       radius === this.perspectiveRadius &&
-      // When an orthographic tile takes over from a coarse mesh the old
-      // coverage mask must be removed before the same frame is drawn.
-      !(allowed && input.view.projection.kind === 'orthographic' && this.coverageSource !== input.onlineChunks) &&
+      // Restore a tile immediately on removal. An arriving online mesh can
+      // overlap briefly, so batch additions to avoid remeshing every frame.
+      !(
+        allowed &&
+        this.coverageSource !== input.onlineChunks &&
+        (input.view.projection.kind === 'orthographic' || this.lostCoverage(input.onlineChunks))
+      ) &&
       input.now - this.lastUpdate < TOP_MAP_UPDATE_INTERVAL_MS
     )
       return null;
@@ -111,6 +135,17 @@ export class TopMapScheduler {
     const view = topMapViewMetrics(input.view, radius);
     const radiusX = view.width / 2 + TOP_MAP_TILE_BLOCKS,
       radiusZ = view.height / 2 + TOP_MAP_TILE_BLOCKS;
+    const { x, z } = input.view.position;
+    const prev = this.previous;
+    const dt = prev ? input.now - prev.now : 0;
+    const lead = dt > 0 && dt < 600 ? 400 / dt : 0;
+    const ahead = (delta: number) => Math.max(-128, Math.min(128, delta * lead));
+    const flight =
+      radius === undefined
+        ? undefined
+        : flightTileVisibility(input.view, radius, ahead(x - (prev?.x ?? x)), ahead(z - (prev?.z ?? z)));
+    this.previous = flight ? { x, z, now: input.now } : undefined;
+    const limitTiles = Math.min(TOP_MAP_MAX_WANTED_TILES, this.residentLimit);
     const candidates = allowed
       ? planTopMapTiles(input.regions, {
           bounds: {
@@ -120,17 +155,41 @@ export class TopMapScheduler {
             maxRz: Math.floor((input.view.position.z + radiusZ) / TOP_MAP_TILE_BLOCKS),
           },
           viewport: view,
+          flight,
           coverage: this.coverage,
           cameraX: input.view.position.x,
           cameraZ: input.view.position.z,
           maxDistanceBlocks: TOP_MAP_MAX_RADIUS_BLOCKS,
-          limit: Math.min(TOP_MAP_MAX_WANTED_TILES, this.residentLimit),
+          limit: flight ? Infinity : limitTiles,
           mode: input.view.mode,
           zoom: view.zoom,
         })
       : [];
+    const visible = candidates.filter((c) => c.visible).length;
+    let missing = 0;
+    if (flight && radius !== undefined) {
+      for (
+        let rx = Math.floor((x - radius) / TOP_MAP_TILE_BLOCKS);
+        rx <= Math.floor((x + radius) / TOP_MAP_TILE_BLOCKS);
+        rx++
+      )
+        for (
+          let rz = Math.floor((z - radius) / TOP_MAP_TILE_BLOCKS);
+          rz <= Math.floor((z + radius) / TOP_MAP_TILE_BLOCKS);
+          rz++
+        ) {
+          const key = rx + ',' + rz;
+          if (
+            !input.regions.has(key) &&
+            this.coverage.get(key)?.key !== '*' &&
+            flight((rx + 0.5) * TOP_MAP_TILE_BLOCKS, (rz + 0.5) * TOP_MAP_TILE_BLOCKS) === 'visible'
+          )
+            missing++;
+        }
+    }
+    this.gaps = { missing, overBudget: Math.max(0, visible - limitTiles), visible };
     this.wanted = new Map();
-    for (const candidate of candidates) {
+    for (const candidate of candidates.slice(0, limitTiles)) {
       const coverage = this.coverage.get(candidate.key);
       this.wanted.set(candidate.key, { ...candidate, coverageKey: coverage ? coverage.key : '', mask: coverage?.mask });
       if (this.resident.has(candidate.key)) this.resident.set(candidate.key, input.now);

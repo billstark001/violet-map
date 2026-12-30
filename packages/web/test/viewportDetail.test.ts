@@ -153,3 +153,78 @@ test('paid detail survives a brief turn, then downgrades only while data is resi
   neighbor.state = 'stored';
   assert.equal(plan(5500, true).targetStep, 8);
 });
+
+test('street view at F12 allocates a bounded outer ring and only replaces coarse columns with verified surfaces', () => {
+  const input = flight(false);
+  input.options.scheduling = schedulerTuningForPreset('medium', 12, 8);
+  input.view = { ...input.view, position: { x: 8, y: 89, z: 8 }, direction: { x: 0, y: -0.1, z: -1 } };
+  input.viewport = { ...input.viewport!, lodPolicy: 'surface' };
+  const plan = (hasSurface: boolean) => {
+    const planner = new ChunkViewPlanner();
+    const frame = planner.plan({ ...input, hasSurface: () => hasSurface });
+    for (const key of frame.fullDetailKeys) assert.equal(frame.demands.find((c) => c.key === key)?.targetStep, 1);
+    assert.equal(frame.fullDetailKeys.size, 441);
+    return planner.targets;
+  };
+  const pending = plan(false),
+    verified = plan(true);
+  assert.equal(pending.outerSlots, 128);
+  assert.ok(pending.lod2 > 0 && pending.lod2 <= 24);
+  assert.ok(pending.lod4 > 0 && pending.lod8 > 0);
+  assert.equal(pending.tileInstead, 0);
+  assert.equal(verified.tileInstead, pending.lod8);
+  assert.equal(verified.lod2, pending.lod2);
+  assert.equal(verified.lod4, pending.lod4);
+  input.view = { ...input.view, position: { x: 8, y: 32, z: 8 } };
+  assert.equal(plan(true).tileInstead, 0, 'terrain above the camera cannot replace a volumetric mesh');
+  input.viewport.outerMeshBytes = 0;
+  const constrained = plan(false);
+  assert.equal(constrained.full, 441);
+  assert.equal(constrained.overBudget, 128);
+});
+
+test('all profiles respect a short explicit online radius and retain the full disk', () => {
+  for (const preset of ['potato', 'low', 'medium', 'high', 'extreme'] as const) {
+    const input = flight(false);
+    input.options.scheduling = schedulerTuningForPreset(preset, 3, 0);
+    const planner = new ChunkViewPlanner();
+    const plan = planner.plan(input);
+    assert.equal(plan.fullDetailKeys.size, 29);
+    assert.equal(planner.config.activeRadiusChunks, 3);
+    assert.equal(planner.config.nearPresenceRadiusChunks, 3);
+  }
+});
+
+test('each plan samples a column once and rechecks missing and newly available sources next tick', () => {
+  const input = flight(false);
+  const planner = new ChunkViewPlanner();
+  const cx = -1_800_000;
+  const cz = 1_500_000;
+  input.view = { ...input.view, position: { x: cx * 16, y: 192, z: cz * 16 + 15.9 } };
+  const key = (i: number, j: number) => 'map|custom:dim|' + i + ',' + j;
+  for (const present of [null, false, true]) {
+    const keys = new Set<string>();
+    const info = new Set<string>();
+    input.keyFor = (i, j) => {
+      const k = key(i, j);
+      assert.ok(!keys.has(k), 'duplicate key ' + k);
+      keys.add(k);
+      return k;
+    };
+    input.cellInfoFor = (i, j) => {
+      const k = key(i, j);
+      assert.ok(!info.has(k), 'duplicate sample ' + k);
+      info.add(k);
+      return present === null ? null : { hasChunkSource: present, topMapSurfaceY: 70 };
+    };
+    input.now += 100;
+    const plan = planner.plan(input);
+    assert.ok(info.has(key(cx, cz)));
+    assert.equal(plan.fullDetailKeys.size, 197);
+    assert.equal(
+      plan.demands.some((d) => d.key === key(cx, cz)),
+      present !== false,
+    );
+    for (const demand of plan.demands) assert.equal(demand.key, key(demand.cx, demand.cz));
+  }
+});

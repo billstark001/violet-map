@@ -85,6 +85,10 @@ export class ChunkScheduler {
     return this.viewPlanner.diagnosticCell(cx, cz);
   }
 
+  hasQueuedIo(kind: 'hash' | 'fetch'): boolean {
+    return (kind === 'hash' ? this.hashQueue : this.fetchQueue).size > 0;
+  }
+
   queueStats(entries: ReadonlyMap<string, ChunkSchedulerEntry>, now: number): SchedulerQueueStats {
     return {
       hashQueued: this.hashQueue.size,
@@ -97,6 +101,7 @@ export class ChunkScheduler {
   diagnosticSnapshot(now: number, entries: ReadonlyMap<string, ChunkSchedulerEntry>): ChunkSchedulerDiagnosticSnapshot {
     return {
       capturedAt: now,
+      targets: this.viewPlanner.targets,
       attention: this.viewPlanner.attentionStats,
       center: { ...this.viewPlanner.center },
       activeRadiusChunks: this.viewPlanner.config.activeRadiusChunks,
@@ -114,12 +119,24 @@ export class ChunkScheduler {
     };
   }
 
-  clear() {
-    this.demands.clear();
+  // Coverage can arrive after the first frame. Reset attention and queued
+  // work, but keep tracked inputs addressable for subsequent halo reads.
+  clear(tracked?: ReadonlyMap<string, ChunkSchedulerEntry>) {
+    if (tracked) {
+      for (const demand of this.demands.values()) this.retainInput(demand, tracked.get(demand.key));
+    } else this.demands.clear();
     this.hashQueue.clear();
     this.fetchQueue.clear();
     this.protectedKeys = new Set();
     this.viewPlanner.clear();
+  }
+
+  private retainInput(demand: ChunkDemand, entry: ChunkSchedulerEntry | undefined) {
+    if (!entry || entry.state === 'absent' || entry.state === 'error') {
+      this.demands.delete(demand.key);
+      return;
+    }
+    this.demands.set(demand.key, { ...demand, predicted: false, refinement: true, boost: null, meshRetryAt: 0 });
   }
 
   tick(input: SchedulerTickInput): SchedulerTickResult {
@@ -144,7 +161,10 @@ export class ChunkScheduler {
         (jumped && !frame.keepKeys.has(key)) ||
         (demand.predicted && !frame.protectedKeys.has(key) && demand.boost?.reason !== 'dependency')
       ) {
-        this.demands.delete(key);
+        // A cancelled forecast can still be a halo input for a new Full
+        // request. Keep its coordinates while resident so dependencyNeeded
+        // can boost the body read without reviving the speculative mesh.
+        this.retainInput(demand, frame.protectedKeys.has(key) ? undefined : input.entries.get(key));
         this.hashQueue.delete(key);
         this.fetchQueue.delete(key);
       }
@@ -153,13 +173,16 @@ export class ChunkScheduler {
       const entry = input.entries.get(candidate.key);
       if (!entry) {
         newCandidates++;
-        this.enqueue(this.hashQueue, candidate.key);
+        this.hashQueue.add(candidate.key);
         actions.push({ type: 'wantChunk', key: candidate.key, cx: candidate.cx, cz: candidate.cz });
       } else if (entry.state === 'checking' && !this.entrySatisfied(entry)) {
-        this.enqueue(this.hashQueue, entry.key);
+        this.hashQueue.add(entry.key);
       }
     }
     this.prune(input.entries, input.now);
+    // Large Full disks can exceed the I/O limit by thousands of columns.
+    // Rank the batch once, after pruning stale work, before exposing it to I/O.
+    this.trimQueue(this.hashQueue);
     const evicted = selectChunkEvictions({
       keepKeys: frame.keepKeys,
       protectedKeys: frame.protectedKeys,
@@ -410,6 +433,10 @@ export class ChunkScheduler {
   private enqueue(queue: Set<string>, key: string) {
     if (!this.demands.has(key)) return;
     queue.add(key);
+    this.trimQueue(queue);
+  }
+
+  private trimQueue(queue: Set<string>) {
     if (queue.size > MAX_IO_QUEUE) {
       const keep = this.orderedKeys(queue).slice(0, MAX_IO_QUEUE);
       queue.clear();

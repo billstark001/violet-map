@@ -10,6 +10,7 @@ export interface WorldPublishOptions {
   world: string;
   serverConfig: string;
   topMap?: boolean;
+  wallColors?: boolean;
 }
 
 export async function publishWorld(options: WorldPublishOptions) {
@@ -116,8 +117,10 @@ export async function publishWorld(options: WorldPublishOptions) {
       if (previous?.worlds.some((w) => !retained.has(w.id)))
         throw new Error('missing previously published world in local exports, refusing to drop it');
       const beforeBake = elapsed();
-      const mapWorlds = new Set(Object.values(previous?.topMaps ?? {}).map((dim) => dim.world));
-      if (options.topMap) mapWorlds.add(options.world);
+      const previousMaps = Object.values(previous?.topMaps ?? {});
+      const mapWorlds = new Set(previousMaps.map((dim) => dim.world));
+      const wallWorlds = new Set(previousMaps.filter((dim) => dim.topMap?.wallColors).map((dim) => dim.world));
+      if (options.topMap || options.wallColors) mapWorlds.add(options.world);
       const topMaps = [];
       // Asset inputs are shared by every world. A resource pack change
       // invalidates tiles in all enabled worlds in the same publication.
@@ -134,6 +137,11 @@ export async function publishWorld(options: WorldPublishOptions) {
         const baked = await bakePublishedTerrain({
           worldsRoot,
           world,
+          // Preserve the committed profile even if the publisher's local bake
+          // cache disappeared or contains an interrupted profile change.
+          wallColors:
+            (world === options.world ? options.wallColors : undefined) ??
+            (previous ? wallWorlds.has(world) : undefined),
           stateDir,
           regionDigests: digests,
           assetDirs: config.assets.dirs,

@@ -1,12 +1,15 @@
 import { encode } from '@msgpack/msgpack';
+import { bakeWalls, type SampleWalls } from './topMapWalls.js';
 import {
   TOP_MAP_MISSING_HEIGHT,
   TOP_MAP_SCHEMA,
+  TOP_MAP_WALL_SCHEMA,
   TOP_MAP_TILE_BLOCKS,
   type TopMapApproach,
 } from '@violet-map/core/formats/top-map';
 
 export interface TopMapBakeOptions {
+  wallColors?: boolean;
   dim: string;
   sampleStride: number;
   colorStride: number;
@@ -37,7 +40,10 @@ export function generateTopMapTile(
   region: { rx: number; rz: number },
   opts: TopMapBakeOptions,
   sampleColumn: (column: TopMapColumn) => Uint8Array,
+  sampleWalls?: SampleWalls,
 ): Uint8Array | null {
+  if (opts.wallColors && !sampleWalls) throw new Error('missing top-map wall sampler');
+  const exact = opts.wallColors ? new Int16Array(TOP_MAP_TILE_BLOCKS ** 2).fill(TOP_MAP_MISSING_HEIGHT) : null;
   const samples = TOP_MAP_TILE_BLOCKS / opts.sampleStride;
   const colorSamples = TOP_MAP_TILE_BLOCKS / opts.colorStride;
   const lightSamples = TOP_MAP_TILE_BLOCKS / opts.lightStride;
@@ -68,6 +74,7 @@ export function generateTopMapTile(
         const offset = (z * 16 + x) * 8;
         const y = view.getInt16(offset, true);
         if (y === TOP_MAP_MISSING_HEIGHT) continue;
+        if (exact) exact[tileZ * TOP_MAP_TILE_BLOCKS + tileX] = y;
         const sampleX = Math.floor(tileX / opts.sampleStride);
         const sampleZ = Math.floor(tileZ / opts.sampleStride);
         const i = sampleZ * samples + sampleX;
@@ -99,7 +106,7 @@ export function generateTopMapTile(
   if (!Number.isFinite(minY)) return null;
 
   const payload = {
-    schema: TOP_MAP_SCHEMA,
+    schema: exact ? TOP_MAP_WALL_SCHEMA : TOP_MAP_SCHEMA,
     kind: 'topmap-region',
     dimension: opts.dim,
     approach: opts.approach,
@@ -118,6 +125,9 @@ export function generateTopMapTile(
     heights: bytesOf(heights),
     colors,
     lights,
+    ...(exact && sampleWalls
+      ? { wallEncoding: 'rgb565le', walls: bakeWalls(entries, region, opts, heights, exact, sampleWalls) }
+      : {}),
   };
 
   return encode(payload);

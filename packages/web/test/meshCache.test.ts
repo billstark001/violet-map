@@ -142,6 +142,8 @@ test('corrupt camera metadata in persistent meshes falls back to a cache miss', 
   t.after(() => db.close());
   const [key] = await db.getAllKeys('meshes');
   for (const change of [
+    { biomesGenerated: 0 },
+    { biomesGenerated: false },
     { samples: new Uint8Array(64) },
     { samples: '!' },
     { samples: '\u001f'.repeat(64) },
@@ -181,6 +183,8 @@ test('cold meshes preserve sparse grids, full palette codes and water in uniform
   const samples = String.fromCharCode(...palette.map((_, i) => i + 33));
   for (const climate of [
     { minY: 0, samples: '', palette: [], water: '' },
+    { minY: 0, samples: ' '.repeat(64), palette: [], water: full, biomesGenerated: false },
+    { minY: 0, samples: '', palette: ['test:black'], water: '', biomesGenerated: true },
     { minY: -2048, samples: '', palette: ['ocean'], water: full + waterRun(255, 8, 0, 4096) },
     { minY: 2032, samples: ' '.repeat(64), palette: [], water: full },
     { minY: -64, samples: ' !'.repeat(64), palette: ['ocean'], water: full + waterRun(1, 1, 0, 1) },

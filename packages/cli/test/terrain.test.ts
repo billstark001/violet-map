@@ -238,3 +238,18 @@ test('managed map carries forward verified tiles, reuses empty regions, and only
   assert.equal(await fs.readFile(manifest, 'utf8'), prior);
   assert.ok(!(await fs.readdir(path.join(opts.stateDir, 'top-map'))).some((name) => name.startsWith('tiles-')));
 });
+
+test('legacy region indexes reapply the current filter exactly once even for identical terrain', async (t) => {
+  const { opts, write } = await fixture(t);
+  await write(sourceFile, region(-1, 0, [0, 1]));
+  const initial = await exportWorldTerrain(opts);
+  const state = path.join(opts.stateDir, 'terrain');
+  const file = path.join(state, (await fs.readdir(state))[0]);
+  const index = JSON.parse(await fs.readFile(file, 'utf8'));
+  delete index.regions[exported].filterVersion;
+  await fs.writeFile(file, JSON.stringify(index));
+  const upgraded = await exportWorldTerrain(opts);
+  assert.equal(upgraded.filteredChunks, 2);
+  assert.deepEqual(upgraded.regionDigests, initial.regionDigests);
+  assert.equal((await exportWorldTerrain(opts)).filteredChunks, 0);
+});

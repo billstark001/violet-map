@@ -7,6 +7,7 @@ import { terrainOnly } from '@violet-map/core/nbt';
 import { getRegionChunkRecord, type RegionChunkRecord } from '@violet-map/core/region';
 
 export interface TerrainRegionIndex {
+  filterVersion?: number;
   source: string;
   digest: string;
   chunks: Record<number, string>;
@@ -31,6 +32,9 @@ export interface TerrainRegionResult {
 }
 
 const sector = 4096;
+// Earlier exports omitted biome generation metadata. Invalidate both region
+// and per-chunk reuse once, while still checking the previous output digest.
+const filterVersion = 2;
 
 function recordAt(region: Buffer, slot: number) {
   if (region.readUInt32BE(slot * 4) === 0) return;
@@ -66,7 +70,8 @@ export function filterRegion(job: TerrainRegionJob): TerrainRegionResult {
     inputBytes: source.length,
     outputBytes: 0,
   };
-  if (previous && sourceDigest === prior?.source) return { ...result, index: prior };
+  const reusable = prior?.filterVersion === filterVersion;
+  if (previous && reusable && sourceDigest === prior.source) return { ...result, index: prior };
 
   const chunks: Record<number, string> = {};
   const header = Buffer.alloc(sector * 2);
@@ -82,7 +87,7 @@ export function filterRegion(job: TerrainRegionJob): TerrainRegionResult {
     const id = input.compression + '-' + hash('sha256', input.payload);
     chunks[slot] = id;
     let payload: Uint8Array;
-    if (old && prior?.chunks[slot] === id) {
+    if (old && reusable && prior.chunks[slot] === id) {
       payload = old.payload;
     } else {
       result.filteredChunks++;
@@ -110,7 +115,7 @@ export function filterRegion(job: TerrainRegionJob): TerrainRegionResult {
   if (offset === 2) return result;
   if (offset * sector > 32 * 1024 ** 2) throw new Error('filtered Anvil region exceeds reader budget');
   const file = Buffer.concat(parts);
-  result.index = { source: sourceDigest, digest: hash('sha256', file), chunks };
+  result.index = { filterVersion, source: sourceDigest, digest: hash('sha256', file), chunks };
   if (result.index.digest !== prior?.digest || !previous) {
     mkdirSync(dirname(job.outputFile), { recursive: true });
     writeFileSync(job.outputFile, file, { flag: 'wx' });

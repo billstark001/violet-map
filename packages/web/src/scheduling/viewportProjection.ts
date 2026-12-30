@@ -1,11 +1,36 @@
+import { fogVisibility, type ResolvedTerrainView } from '../view/terrainView';
 import type { ViewState } from '../view/state';
 import { CHUNK_SIZE_BLOCKS } from '../view/worldGeometry';
 
 const half = CHUNK_SIZE_BLOCKS / 2;
 
+/** Project the horizontal extent of the frustum without assuming a terrain
+ * height. Near vertical the camera can see in all horizontal directions. */
+export function horizontalFrustum(view: ViewState, halfSize: number) {
+  const { direction, projection } = view;
+  const horizontal = Math.hypot(direction.x, direction.z);
+  if (projection.kind !== 'perspective' || horizontal === 0) return null;
+  const slope = Math.tan(projection.fovYRadians / 2) / projection.zoom;
+  const minimumForward = horizontal - Math.abs(direction.y) * slope;
+  if (minimumForward <= 0) return null;
+  const spread = (projection.aspect * slope * Math.hypot(horizontal, direction.y)) / minimumForward;
+  const hx = direction.x / horizontal,
+    hz = direction.z / horizontal;
+  const support = halfSize * (Math.abs(hx) + Math.abs(hz));
+  return (dx: number, dz: number, margin = 0) => {
+    const depth = dx * hx + dz * hz + support + margin;
+    return depth >= 0 && Math.abs(dx * hz - dz * hx) <= support + margin + depth * spread;
+  };
+}
+
 /** Screen-space estimates for surface detail in the flight camera. Set up
  * the camera basis and scratch space once per scheduler tick. */
-export function createViewportProjection(view: ViewState, pixelHeight: number, fogFar: number) {
+export function createViewportProjection(
+  view: ViewState,
+  pixelHeight: number,
+  fogFar: number,
+  terrain?: ResolvedTerrainView,
+) {
   const { projection, position, direction } = view;
   if (view.mode !== 'perspective' || projection.kind !== 'perspective') return null;
   const { fovYRadians, zoom, aspect, near } = projection;
@@ -61,8 +86,12 @@ export function createViewportProjection(view: ViewState, pixelHeight: number, f
     // Use the nearest point so partial coverage survives at the horizon.
     const dx = Math.max(0, Math.abs(x) - half);
     const dz = Math.max(0, Math.abs(z) - half);
-    const distance = Math.max(Math.sqrt(dx * dx + dz * dz), Math.abs(y) - halfY);
-    if (distance >= fogFar) return null;
+    const horizontalDistance = Math.sqrt(dx * dx + dz * dz);
+    const vertical = Math.max(0, Math.abs(y) - halfY);
+    const visibility = terrain
+      ? fogVisibility(terrain, horizontalDistance, vertical)
+      : Math.min(1, (fogFar - Math.max(horizontalDistance, vertical)) / fogWidth);
+    if (visibility <= 0) return null;
 
     let left = 1,
       right = -1,
@@ -120,7 +149,7 @@ export function createViewportProjection(view: ViewState, pixelHeight: number, f
       pixelsPerBlock: focal / Math.max(near, depth),
       coverage: ((right - left) * (top - bottom)) / 4,
       centrality: Math.max(0, 1 - Math.sqrt(midX * midX + midY * midY) / diagonal),
-      visibility: Math.min(1, (fogFar - distance) / fogWidth),
+      visibility,
     };
   };
 }

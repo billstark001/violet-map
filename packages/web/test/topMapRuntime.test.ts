@@ -149,12 +149,12 @@ test('surface hints use both sample grids and distinguish flat ground, roads and
   const flat = manager.surfaceDetailAtChunk(-32, -32)!;
   const road = manager.surfaceDetailAtChunk(-1, -1)!;
   const roof = manager.surfaceDetailAtChunk(-3, -1)!;
-  assert.deepEqual(flat, { minY: -12, maxY: -12, complexity: 0 });
+  assert.deepEqual(flat, { minY: -12, maxY: -12, complete: true, complexity: 0 });
   assert.equal(manager.surfaceDetailAtChunk(-2, -1)?.complexity, 0);
   assert.equal(road.minY, flat.minY);
   assert.equal(road.maxY, flat.maxY);
   assert.ok(road.complexity > flat.complexity && road.complexity < roof.complexity);
-  assert.deepEqual(roof, { minY: -12, maxY: 8, complexity: 1 });
+  assert.deepEqual(roof, { minY: -12, maxY: 8, complete: false, complexity: 1 });
   assert.equal(manager.surfaceDetailAtChunk(-1, -1), road, 'same verified tile reuses its hint');
   assert.equal(manager.surfaceDetailAtChunk(0, -1), null, 'outside this tile');
   assert.equal(manager.surfaceDetailAtChunk(-33, -1), null);

@@ -28,7 +28,8 @@ pub(super) struct MapVertex {
     rect: [u16; 4],
     color: [u8; 4],
     light: [u8; 2],
-    /// 0 ordinary, 1 tiled, 2 LOD, 3 top-map; second byte enables cutout.
+    /// 0 ordinary, 1 tiled, 2 LOD, 3 top-map; second byte enables cutout
+    /// on ordinary meshes or baked wall colors on static top maps.
     flags: [u8; 2],
 }
 
@@ -48,14 +49,22 @@ impl MapMesh<'_> {
             lo = [lo[0].min(x), lo[1].min(y), lo[2].min(z)];
             hi = [hi[0].max(x), hi[1].max(y), hi[2].max(z)];
             let [r, g, b] = colors[i];
+            // Static top maps have no animation. Their optional selector
+            // marks vertices with an already baked (untextured) wall color.
+            let mut flags = self.flags;
+            let mut animation = self.animations.map_or(0, |v| v[i]);
+            if flags[0] == 3 {
+                flags[1] = u8::from(animation == 1);
+                animation = 0;
+            }
             vertices.push(MapVertex {
                 position,
-                animation: self.animations.map_or(0, |v| v[i]),
+                animation,
                 uv: uvs.map_or([0; 2], |v| v[i]),
                 rect: rects.map_or([0; 4], |v| v[i]),
                 color: [r, g, b, 255],
                 light: lights[i],
-                flags: self.flags,
+                flags,
             });
         }
         let (scale, offset) = match self.flags[0] {

@@ -7,7 +7,7 @@ import type { SkyTextureImages } from '../runtime/skyTextures';
 type Layer = RenderLayer | 'lod' | 'top';
 
 export interface TerrainDisplay {
-  upload(layer: Layer, mesh: MeshBuffers, x: number, y: number, z: number, texture?: number): number;
+  upload(layer: Layer, mesh: MeshBuffers, x: number, y: number, z: number, texture?: number, lodStep?: number): number;
   visible(id: number, value: boolean): void;
   remove(id: number): void;
   texture(width: number, height: number, rgba: Uint8Array): number;
@@ -107,14 +107,29 @@ export class TerrainBuffers implements TerrainDisplay {
     y: number,
     z: number,
     texture?: number,
+    lodStep?: number,
   ) {
     const { positions, colors, lights, uvs, atlasRects, animations, indices } = mesh;
-    device.upload(id, layer, x, y, z, positions, colors, lights, uvs, atlasRects, animations, indices, texture);
+    device.upload(
+      id,
+      layer === 'lod' && lodStep ? `lod${lodStep}` : layer,
+      x,
+      y,
+      z,
+      positions,
+      colors,
+      lights,
+      uvs,
+      atlasRects,
+      animations,
+      indices,
+      texture,
+    );
   }
-  upload(layer: Layer, mesh: MeshBuffers, x: number, y: number, z: number, texture?: number) {
+  upload(layer: Layer, mesh: MeshBuffers, x: number, y: number, z: number, texture?: number, lodStep?: number) {
     const id = this.next++;
-    if (this.device) this.write(this.device, id, layer, mesh, x, y, z, texture);
-    else this.queued.set(id, { args: [layer, mesh, x, y, z, texture], visible: true });
+    if (this.device) this.write(this.device, id, layer, mesh, x, y, z, texture, lodStep);
+    else this.queued.set(id, { args: [layer, mesh, x, y, z, texture, lodStep], visible: true });
     return id;
   }
   visible(id: number, value: boolean) {
@@ -149,14 +164,16 @@ export class Display {
     blockTint: [1, 1, 1] as Rgb,
     brightness: 0.5,
     ticks: 0,
-    envFogNear: 1e7,
-    envFogFar: 2e7,
+    debugSources: false,
+    horizon: [0, 0, 0] as Rgb,
+    terrainRadius: 0,
+    envFogNear: 0,
+    envFogFar: 0,
     fogColor: [0, 0, 0] as Rgb,
-    fogNear: 1e7,
-    fogFar: 2e7,
+    fogNear: 0,
+    fogFar: 0,
     sky: [0, 0, 0] as Rgb,
     skyVisible: false,
-    horizon: [0, 0, 0] as Rgb,
     dayFactor: 1,
     timeOfDay: 0,
     clear: [0, 0, 0] as Rgb,
@@ -221,7 +238,17 @@ export class Display {
     if (this.canvas.width === w && this.canvas.height === h) return;
     this.gpu.resize(w, h);
   }
+  measureQueue = false;
+  private waiting = false;
+  private lastSample = -Infinity;
+  private readonly timings = { samples: 0, submitMs: 0, completionMs: 0 };
+
+  timingSnapshot() {
+    return { ...this.timings, debugSources: this.frame.debugSources };
+  }
+
   draw(camera: ActiveCamera) {
+    const start = this.measureQueue ? performance.now() : 0;
     const { x, y, z } = camera.position,
       f = this.frame;
     this.stats = JSON.parse(
@@ -248,12 +275,31 @@ export class Display {
           ...f.clear,
           1,
           ...f.skyLight,
-          0,
+          Number(f.debugSources),
           ...f.blockTint,
-          0,
+          f.terrainRadius,
         ]),
       ),
     );
+    // Sample the queue fence only on request. Never block the next draw.
+    if (this.measureQueue && !this.waiting && start - this.lastSample >= 250) {
+      const submitMs = performance.now() - start;
+      this.lastSample = start;
+      this.waiting = true;
+      void this.gpu
+        .wait()
+        .then(
+          () => {
+            this.timings.samples++;
+            this.timings.submitMs += submitMs;
+            this.timings.completionMs += performance.now() - start;
+          },
+          () => {},
+        )
+        .finally(() => {
+          this.waiting = false;
+        });
+    }
   }
   diagnosticSnapshot(): TransparencyDiagnosticSnapshot {
     return {

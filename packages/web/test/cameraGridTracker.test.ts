@@ -63,15 +63,61 @@ test('unchanged precision does not recompute satisfaction or add another oversho
   });
   tracker.updateCamera(0, origin);
   for (const precision of [0.5, 0.14, 0.2, 0.34, 0.58]) {
-    tracker.setPrecision(0, 0, precision);
+    assert.equal(tracker.setPrecision(0, 0, precision), true);
     const before = tracker.getCellSnapshot(0, 0);
     evaluations = 0;
-    for (let i = 0; i < 100; i++) tracker.setPrecision(0, 0, precision);
+    for (let i = 0; i < 100; i++) assert.equal(tracker.setPrecision(0, 0, precision), false);
     assert.equal(evaluations, 0, `recomputed precision ${precision}`);
     const after = tracker.getCellSnapshot(0, 0);
     assert.equal(after.bump, before.bump);
     assert.equal(after.satisfaction, before.satisfaction);
   }
+});
+
+test('incremental precision penalties match a full recount across sparse chunk boundaries', () => {
+  const initial = (i: number, j: number) => ((i + j) & 1 ? 0.2 : 0.34);
+  const penalty = Array.from({ length: 9 }, (_, n) => n / 32);
+  const epsilon = 0.01;
+  const tracker = new CameraGridTracker({
+    k: 1,
+    m: 2,
+    chunkSize: 2,
+    initialPrecision: initial,
+    overshootEta: 0,
+    minSatisfaction: -1,
+    neighborPrecisionEpsilon: epsilon,
+    neighborSatisfactionPenaltyByCount: penalty,
+  });
+  const changes = new Map<string, number>();
+  const at = (i: number, j: number) => changes.get(i + ',' + j) ?? Math.fround(initial(i, j));
+  for (let step = 0; step < 120; step++) {
+    const x = (step % 7) - 3;
+    const z = ((step * 3) % 5) - 2;
+    const value = [0.2, 0.205, 0.34, 1, 0, 0.58][step % 6];
+    changes.set(x + ',' + z, Math.fround(value));
+    tracker.setPrecision(x, z, value);
+    for (let i = x - 1; i <= x + 1; i++) {
+      for (let j = z - 1; j <= z + 1; j++) {
+        let higher = 0;
+        for (let di = -1; di <= 1; di++)
+          for (let dj = -1; dj <= 1; dj++) if (at(i + di, j + dj) > at(i, j) + epsilon) higher++;
+        assert.equal(tracker.getCellSnapshot(i, j).satisfaction, at(i, j) - penalty[higher]);
+      }
+    }
+  }
+});
+
+test('history below its budget does not scan all protected columns', () => {
+  const tracker = new CameraGridTracker({ k: 1, m: 2 });
+  tracker.updateCamera(0, origin);
+  assert.equal(
+    tracker.trimInactiveChunks(tracker.chunkCount, {
+      [Symbol.iterator]() {
+        return assert.fail('unnecessary protected-column scan');
+      },
+    }),
+    0,
+  );
 });
 
 test('future ranking and cell observations cannot alter subsequent camera integration', () => {

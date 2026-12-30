@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PerspectiveCamera } from '../src/render/camera.js';
 import { ChunkScheduler } from '../src/scheduling/chunkScheduler.js';
+import { comparePriority, MAX_IO_QUEUE } from '../src/scheduling/chunkPolicy.js';
 import { type ChunkSchedulerEntry } from '../src/scheduling/contracts.js';
 import { testView } from './helpers/scheduling.js';
 
@@ -14,6 +15,56 @@ test('scheduler presets keep finite radii for invalid distance settings', () => 
     assert.ok(Number.isFinite(tuning.activeRadiusChunks));
     assert.ok(Number.isFinite(tuning.distanceInverseSquareRadiusChunks));
   }
+});
+
+test('an oversized Full disk keeps the highest priority hash requests and refills after dispatch', () => {
+  const scheduler = new ChunkScheduler();
+  const entries = new Map<string, ChunkSchedulerEntry>();
+  const tick = (now: number) =>
+    scheduler.tick({
+      view: testView,
+      now,
+      entries,
+      keyFor: (cx, cz) => cx + ',' + cz,
+      options: { scheduling: schedulerTuningForPreset('medium', 12, 20) },
+    });
+  const { actions } = tick(1000);
+  for (const action of actions) {
+    if (action.type !== 'wantChunk') continue;
+    entries.set(action.key, {
+      ...action,
+      state: 'checking',
+      displayed: 'none',
+      displayedLodStep: 0,
+      displayedVersion: -1,
+      dirty: false,
+      workerPins: 0,
+      pendingFull: false,
+      pendingLod: false,
+      pendingLodStep: 0,
+    });
+  }
+  assert.ok(entries.size > MAX_IO_QUEUE);
+  const ranked = [...entries.keys()].sort(
+    (a, b) => comparePriority(scheduler.demandFor(a)!.priority, scheduler.demandFor(b)!.priority) || a.localeCompare(b),
+  );
+  assert.deepEqual(scheduler.diagnosticSnapshot(1000, entries).queues.hash, ranked.slice(0, MAX_IO_QUEUE));
+  const requests = scheduler
+    .nextWork({
+      now: 1000,
+      entries,
+      activeHashBatches: 0,
+      activeFetchBatches: 0,
+      activeMeshTasks: 0,
+      maxMeshTasks: 1,
+    })
+    .hashBatches.flat();
+  assert.ok(requests.length > 0);
+  for (const key of requests) entries.get(key)!.state = 'resolving';
+  tick(1100);
+  const refilled = scheduler.diagnosticSnapshot(1100, entries).queues.hash;
+  assert.equal(refilled.length, MAX_IO_QUEUE);
+  assert.ok(refilled.every((key) => !requests.includes(key)));
 });
 
 test('a camera jump retires old full meshes without first rebuilding them at lower detail', () => {
@@ -51,6 +102,56 @@ test('a camera jump retires old full meshes without first rebuilding them at low
   for (const key of entries.keys()) assert.ok(!moved.keepKeys.has(key), `kept old chunk ${key}`);
   assert.deepEqual(scheduler.diagnosticSnapshot(1200, entries).queues.mesh, []);
   assert.equal(tick(10000, 1700).evictedCount, entries.size);
+});
+
+test('ordinary Full meshes leaving the disk only coarsen with a resident center and halo', () => {
+  const scheduler = new ChunkScheduler();
+  const full: ChunkSchedulerEntry = {
+    key: '0,-4',
+    cx: 0,
+    cz: -4,
+    state: 'stored',
+    workerPins: 0,
+    displayed: 'full',
+    displayedLodStep: 0,
+    displayedVersion: 1,
+    dirty: false,
+    pendingFull: false,
+    pendingLod: false,
+    pendingLodStep: 0,
+  };
+  const neighbor = { ...full, key: '1,-3', cx: 1, cz: -3 };
+  const entries = new Map([full, neighbor].map((entry) => [entry.key, entry]));
+  const tick = (z: number, now: number) =>
+    scheduler.tick({
+      view: { ...testView, position: { ...testView.position, z } },
+      now,
+      options: { scheduling: schedulerTuningForPreset('low', 4, 8) },
+      entries,
+      keyFor: (cx, cz) => cx + ',' + cz,
+    });
+  const queued = (now: number) =>
+    scheduler.diagnosticSnapshot(now, entries).queues.mesh.find((m) => m.key === full.key);
+  assert.ok(tick(0, 1000).fullDetailKeys.has(full.key));
+  full.state = 'hashed';
+  assert.ok(!tick(16, 1100).fullDetailKeys.has(full.key));
+  tick(16, 2400); // Return protection has expired.
+  assert.equal(queued(2400), undefined);
+  full.state = 'stored';
+  neighbor.state = 'hashed';
+  tick(16, 2500);
+  assert.equal(queued(2500), undefined);
+  full.dirty = true;
+  tick(16, 2600);
+  assert.equal(queued(2600)?.kind, 'lod', 'repairs may restore a missing dependency');
+  full.dirty = false;
+  neighbor.state = 'stored';
+  tick(16, 2700);
+  assert.equal(queued(2700)?.kind, 'lod', 'resident columns can reclaim excess detail');
+  full.state = 'hashed';
+  tick(16, 2800);
+  assert.equal(queued(2800), undefined);
+  assert.ok(tick(10000, 4000).actions.some((a) => a.type === 'dropChunk' && a.key === full.key));
 });
 
 test('a capacity-limited stationary view admits a stable set instead of evicting completed terrain forever', () => {

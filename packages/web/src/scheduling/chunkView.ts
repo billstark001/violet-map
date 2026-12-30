@@ -1,6 +1,7 @@
+import { fogVisibility } from '../view/terrainView';
 import type { ViewState } from '../view/state';
 import { ChunkPrediction } from './chunkPrediction';
-import { ViewportDetail } from './viewportDetail';
+import { residentHalo, ViewportDetail } from './viewportDetail';
 import { CameraGridTracker, type Pose, type RankedCell, type RankingResult } from './cameraGridTracker';
 import {
   type SchedulerCellInfo,
@@ -39,6 +40,52 @@ import {
 } from './chunkPolicy';
 import { CHUNK_SIZE_BLOCKS, WORLD_MIN_Y, DEFAULT_SURFACE_Y } from '../view/worldGeometry';
 
+// Estimated CPU mesh payload by requested step. Charging the same amount
+// before and after completion keeps admission stable under a tight budget.
+const outerCost = { 1: 512 * 1024, 2: 96 * 1024, 4: 48 * 1024, 8: 24 * 1024 };
+
+/** A synchronous plan reads the same column in the tracker, viewport and
+ * admission passes. Index the bounded disk (including its one-cell halo)
+ * relative to this frame's center. Never retain source data across ticks. */
+function frameColumns(input: SchedulerViewInput, cx: number, cz: number, radius: number) {
+  const pad = Math.ceil(radius) + 1;
+  const width = pad * 2 + 1;
+  const index = (i: number, j: number) => (i - cx + pad) * width + (j - cz + pad);
+  const keys = new Array<string>(width * width);
+  const info = new Array<SchedulerCellInfo | null | undefined>(width * width);
+  const seen = new Uint8Array(width * width);
+  const { keyFor, cellInfoFor } = input;
+  return {
+    input: {
+      ...input,
+      keyFor: (i: number, j: number) => (keys[index(i, j)] ??= keyFor(i, j)),
+      cellInfoFor: cellInfoFor
+        ? (i: number, j: number) => {
+            const slot = index(i, j);
+            const cached = info[slot];
+            if (cached !== undefined) return cached;
+            const value = cellInfoFor(i, j);
+            info[slot] = value;
+            return value;
+          }
+        : undefined,
+    },
+    merge<T extends CriticalCell>(...groups: T[][]): T[] {
+      const out: T[] = [];
+      seen.fill(0);
+      for (const group of groups) {
+        for (const cell of group) {
+          const slot = index(cell.i, cell.j);
+          if (seen[slot]) continue;
+          seen[slot] = 1;
+          out.push(cell);
+        }
+      }
+      return out;
+    },
+  };
+}
+
 function trackerConfigKey(cfg: ResolvedChunkScheduling): string {
   return [
     cfg.activeRadiusChunks,
@@ -74,6 +121,21 @@ export class ChunkViewPlanner {
   get config(): Readonly<ResolvedChunkScheduling> {
     return this.currentConfig;
   }
+  private distribution = {
+    full: 0,
+    lod2: 0,
+    lod4: 0,
+    lod8: 0,
+    forecast: 0,
+    tileInstead: 0,
+    fogHidden: 0,
+    outerSlots: 0,
+    outerMeshBytes: 0,
+    overBudget: 0,
+  };
+  get targets() {
+    return { ...this.distribution };
+  }
   get attentionStats() {
     return {
       cachedChunks: this.tracker ? this.tracker.chunkCount : 0,
@@ -90,17 +152,18 @@ export class ChunkViewPlanner {
     this.trackerSeeded = false;
     this.fullDetailKeys = new Set();
   }
-  plan(input: SchedulerViewInput): SchedulerFramePlan {
-    const disableLod = input.options.disableLod === true;
-    const nowSeconds = trackerTimeSeconds(input.now);
-    const cfg = resolveChunkScheduling(input.options.scheduling);
+  plan(frame: SchedulerViewInput): SchedulerFramePlan {
+    const disableLod = frame.options.disableLod === true;
+    const nowSeconds = trackerTimeSeconds(frame.now);
+    const cfg = resolveChunkScheduling(frame.options.scheduling);
     this.currentConfig = cfg;
     const tracker = this.ensureTracker(cfg);
 
-    const pose = this.poseFromView(input.view);
+    const pose = this.poseFromView(frame.view);
     const ranking = this.rankCells(tracker, pose, nowSeconds, cfg);
-    const centerCx = Math.floor(input.view.position.x / CHUNK_SIZE_BLOCKS);
-    const centerCz = Math.floor(input.view.position.z / CHUNK_SIZE_BLOCKS);
+    const centerCx = Math.floor(frame.view.position.x / CHUNK_SIZE_BLOCKS);
+    const centerCz = Math.floor(frame.view.position.z / CHUNK_SIZE_BLOCKS);
+    const { input, merge } = frameColumns(frame, centerCx, centerCz, cfg.activeRadiusChunks);
     const jumped = Math.max(Math.abs(centerCx - this.currentCenter.cx), Math.abs(centerCz - this.currentCenter.cz)) > 3;
     this.currentCenter = { cx: centerCx, cz: centerCz };
     const path = this.prediction.advance(input.view, input.now);
@@ -134,8 +197,9 @@ export class ChunkViewPlanner {
     const criticalCells = this.criticalCellsForPose(pose, fullDetailCells, cfg);
     const criticalKeys = new Set(criticalCells.map((cell) => input.keyFor(cell.i, cell.j)));
 
-    for (const cell of this.mergeRankedCells(ranking.gap.top, ranking.importance.top)) {
-      this.syncTrackerCell(
+    let precisionChanged = false;
+    for (const cell of merge<CriticalCell>(ranking.gap.top, ranking.importance.top, nearPresenceCells)) {
+      const changed = this.syncTrackerCell(
         tracker,
         cell.i,
         cell.j,
@@ -143,22 +207,17 @@ export class ChunkViewPlanner {
         input.cellInfoFor?.(cell.i, cell.j) ?? null,
         nowSeconds,
       );
+      if (changed) precisionChanged = true;
     }
 
-    for (const cell of nearPresenceCells) {
-      this.syncTrackerCell(
-        tracker,
-        cell.i,
-        cell.j,
-        input.entries.get(input.keyFor(cell.i, cell.j)) ?? null,
-        input.cellInfoFor?.(cell.i, cell.j) ?? null,
-        nowSeconds,
-      );
-    }
-
-    const reranking = tracker.query(cfg.maxCandidates, nowSeconds, { importance: 'top', gap: 'top' });
+    // Height contributes to the next camera interval. Only a precision
+    // change can alter satisfaction or the gap at this same timestamp.
+    const reranking = precisionChanged
+      ? tracker.query(cfg.maxCandidates, nowSeconds, { importance: 'top', gap: 'top' })
+      : ranking;
     const criticalRankedCells = this.snapshotCriticalCells(tracker, criticalCells, nowSeconds);
-    const nearPresenceRankedCells = this.snapshotCriticalCells(tracker, nearPresenceCells, nowSeconds);
+    const nearPresenceRankedCells =
+      nearPresenceCells === fullDetailCells ? [] : this.snapshotCriticalCells(tracker, nearPresenceCells, nowSeconds);
     const project = this.viewport.begin(input, centerCx, centerCz, criticalKeys, jumped);
     const keepKeys = this.activeDiskKeys(pose, cfg, input.keyFor, project);
     // Completed full meshes have negative gaps and normally disappear from the
@@ -174,7 +233,7 @@ export class ChunkViewPlanner {
       keepKeys,
       disableLod,
     );
-    const rankedCells = this.mergeRankedCells(
+    const rankedCells = merge(
       criticalRankedCells,
       nearPresenceRankedCells,
       fullDowngradeCells,
@@ -188,14 +247,28 @@ export class ChunkViewPlanner {
     const admitted = new Set<string>();
     for (const cell of [...criticalCells, ...nearPresenceCells])
       if (input.cellInfoFor?.(cell.i, cell.j)?.hasChunkSource !== false) admitted.add(input.keyFor(cell.i, cell.j));
+    const { terrain, outerMeshBytes, lodPolicy } = input.viewport ?? {};
+    const distribution = (this.distribution = {
+      full: 0,
+      lod2: 0,
+      lod4: 0,
+      lod8: 0,
+      forecast: 0,
+      tileInstead: 0,
+      fogHidden: 0,
+      outerSlots: Math.max(0, cfg.maxTrackedChunks - fullDetailKeys.size),
+      outerMeshBytes: outerMeshBytes ?? 0,
+      overBudget: 0,
+    });
     const forecast = this.predictedEdge(
       input,
-      disableLod ? [] : path,
+      disableLod || cfg.activeRadiusChunks <= cfg.fullDetailRadiusChunks ? [] : path,
       rankedCells,
       criticalKeys,
       keepKeys,
-      cfg.maxTrackedChunks - admitted.size,
+      Math.min(cfg.maxTrackedChunks - admitted.size, Math.floor((outerMeshBytes ?? Infinity) / outerCost[1])),
     );
+    distribution.forecast = forecast.size;
     const admissionOrder = rankedCells
       .map((cell) => {
         const key = input.keyFor(cell.i, cell.j);
@@ -213,17 +286,36 @@ export class ChunkViewPlanner {
       })
       .sort((a, b) => b.demand - a.demand || a.cell.i - b.cell.i || a.cell.j - b.cell.j);
     for (const { cell, key } of admissionOrder) {
-      if (admitted.size >= cfg.maxTrackedChunks) break;
+      if (admitted.size >= cfg.maxTrackedChunks || cfg.activeRadiusChunks <= cfg.fullDetailRadiusChunks) break;
+      if (admitted.has(key)) continue;
       if (input.cellInfoFor?.(cell.i, cell.j)?.hasChunkSource === false) continue;
+      if (
+        terrain &&
+        !terrain.topView &&
+        terrain.visibleBlocks < cfg.activeRadiusBlocks &&
+        !forecast.has(key) &&
+        !this.returnUntil.has(key)
+      ) {
+        // No trustworthy vertical bounds for a whole column. Y=0 relative
+        // to the eye is the conservative nearest distance through a cave.
+        const dx = Math.max(0, Math.abs((cell.i + 0.5) * CHUNK_SIZE_BLOCKS - pose.p.x) - CHUNK_SIZE_BLOCKS / 2);
+        const dz = Math.max(0, Math.abs((cell.j + 0.5) * CHUNK_SIZE_BLOCKS - pose.p.z) - CHUNK_SIZE_BLOCKS / 2);
+        if (!fogVisibility(terrain, Math.hypot(dx, dz), 0)) {
+          distribution.fogHidden++;
+          continue;
+        }
+      }
       admitted.add(key);
     }
     this.viewport.allocate(input, admitted, forecast);
+    // Reserve a conservative payload per optional target. Admission order
+    // stays independent of completion, so a finished mesh cannot evict itself.
+    let remainingBytes = (outerMeshBytes ?? Infinity) - forecast.size * outerCost[1];
     const protectedKeys = new Set<string>(admitted);
     const demands: ChunkCandidate[] = [];
     const candidates: ChunkCandidate[] = [];
 
-    for (const cell of rankedCells) {
-      const key = input.keyFor(cell.i, cell.j);
+    for (const { cell, key } of admissionOrder) {
       if (!admitted.has(key)) continue;
       const entry = input.entries.get(key) ?? null;
       const info = input.cellInfoFor?.(cell.i, cell.j) ?? null;
@@ -270,6 +362,32 @@ export class ChunkViewPlanner {
       }
       const visible = project && this.viewport.visible.get(key);
       this.viewport.apply(input, candidate, entry);
+      if (!critical && !nearPresence && !predicted && !returning && !disableLod && !terrain?.topView) {
+        if (
+          candidate.targetStep === 8 &&
+          lodPolicy === 'surface' &&
+          info?.topMapSurfaceY != null &&
+          input.view.position.y >= info.topMapSurfaceY &&
+          input.hasSurface?.(cell.i, cell.j)
+        ) {
+          distribution.tileInstead++;
+          protectedKeys.delete(key);
+          keepKeys.delete(key);
+          continue;
+        }
+        const cost = outerCost[candidate.targetStep];
+        if (remainingBytes < cost && !entry?.pendingFull && !entry?.pendingLod) {
+          distribution.overBudget++;
+          protectedKeys.delete(key);
+          continue;
+        }
+        remainingBytes -= cost;
+      }
+      // A Full mesh leaving the guaranteed disk may never have had a
+      // viewport refinement. Reuse it only after normal admission and
+      // surface substitution so the old mesh cannot claim a permanent slot.
+      if (entry && needsFullDowngrade(entry, candidate.targetStep, disableLod) && !residentHalo(input, cell.i, cell.j))
+        candidate.targetStep = 1;
       if (visible && !predicted) {
         if (!entry || entry.displayed === 'none') candidate.tier = Math.min(candidate.tier, 0);
         candidate.score -= visible.score * 900;
@@ -280,6 +398,10 @@ export class ChunkViewPlanner {
           : nearPresence || visible
             ? this.shouldScheduleNearPresenceCell(entry, info, candidate.targetStep, disableLod)
             : this.shouldScheduleCell(cell, entry, info, candidate.targetStep, cfg, disableLod);
+      if (candidate.targetStep === 1) distribution.full++;
+      else if (candidate.targetStep === 2) distribution.lod2++;
+      else if (candidate.targetStep === 4) distribution.lod4++;
+      else distribution.lod8++;
       demands.push(candidate);
       if (shouldSchedule) candidates.push(candidate);
     }
@@ -359,6 +481,7 @@ export class ChunkViewPlanner {
     cfg: ResolvedChunkScheduling,
   ): CriticalCell[] {
     const out = [...fullDetailCells];
+    if (cfg.activeRadiusChunks <= cfg.fullDetailRadiusChunks) return out;
     const seen = new Set(out.map((cell) => `${cell.i},${cell.j}`));
     const add = (i: number, j: number): void => {
       const key = `${i},${j}`;
@@ -440,20 +563,6 @@ export class ChunkViewPlanner {
         gap,
       };
       if (targetLodStep(cell.importance, demands.get(entry.key)!.targetStep, false) > 1) out.push(cell);
-    }
-    return out;
-  }
-
-  private mergeRankedCells(...groups: RankedCell[][]): RankedCell[] {
-    const out: RankedCell[] = [];
-    const seen = new Set<string>();
-    for (const group of groups) {
-      for (const cell of group) {
-        const key = `${cell.i},${cell.j}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(cell);
-      }
     }
     return out;
   }
@@ -546,7 +655,7 @@ export class ChunkViewPlanner {
     nowSeconds: number,
   ) {
     tracker.setHeight(i, j, this.heightForCell(entry, info), nowSeconds);
-    tracker.setPrecision(i, j, this.precisionForCell(entry, info), nowSeconds);
+    return tracker.setPrecision(i, j, this.precisionForCell(entry, info), nowSeconds);
   }
 
   syncEntry(entry: ChunkSchedulerEntry, nowSeconds: number) {

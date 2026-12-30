@@ -9,7 +9,14 @@ import type {
   WorldInfo,
 } from '@violet-map/core/contracts';
 import { parseDimensionMap, type BiomeMap } from '@violet-map/core/domain';
-import { prepareTopMapTile, type PreparedTopMapTile, type TopMapTilePayload } from '@violet-map/core/formats/top-map';
+import {
+  isTopMapFormat,
+  topMapFormat,
+  TOP_MAP_WALL_SCHEMA,
+  prepareTopMapTile,
+  type PreparedTopMapTile,
+  type TopMapTilePayload,
+} from '@violet-map/core/formats/top-map';
 import {
   ResourceError,
   canonicalJson,
@@ -299,7 +306,7 @@ export async function fetchTopMapTile(
     signal,
   );
   const result = resources[0];
-  if (!('resource' in result) || result.resource.artifact.format !== 'topmap-msgpack-v6')
+  if (!('resource' in result) || !isTopMapFormat(result.resource.artifact.format))
     throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'invalid top map resource');
   if (canonicalJson(result.resource.artifact) !== canonicalJson(expected))
     throw new ResourceError('RESOURCE_VIEW_EXPIRED', 'top map resource differs from its selected manifest', true);
@@ -307,5 +314,7 @@ export async function fetchTopMapTile(
   resourceClient.assertCurrent(head, world);
   if (payload?.dimension !== dim || payload.region?.x !== rx || payload.region?.z !== rz)
     throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'top map payload belongs to a different region');
+  if (topMapFormat(payload.schema === TOP_MAP_WALL_SCHEMA) !== expected.format)
+    throw new ResourceError('UNSUPPORTED_RESOURCE_FORMAT', 'top map schema differs from the selected artifact');
   return prepareTopMapTile(payload);
 }

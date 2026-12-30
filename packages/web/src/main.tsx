@@ -8,6 +8,10 @@ import { initializeDiagnostics } from './state/diagnostics';
 import App from './App';
 import './base.css';
 
+if (import.meta.env.MODE === 'profile') {
+  void import('./diagnostics/terrainProfiler').then(({ installTerrainProfiler }) => installTerrainProfiler());
+}
+
 // Stream and compile the display module during config and capability IO.
 // Display.open awaits the same instance and reports errors for selected maps.
 void prepareDisplay().catch(() => {});

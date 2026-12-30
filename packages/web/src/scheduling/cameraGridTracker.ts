@@ -292,35 +292,33 @@ class SparseChunkGrid {
     return { chunk, index: loc.index };
   }
 
-  precisionAt(i: number, j: number): number {
-    const existing = this.getExistingCell(i, j);
-    return existing === null ? Math.fround(this.cfg.initialPrecision(i, j)) : existing.chunk.precision[existing.index];
-  }
-
-  refreshHigherNeighborCount(i: number, j: number): void {
+  refreshHigherNeighborCount(i: number, j: number, previousPrecision?: number): void {
     const existing = this.getExistingCell(i, j);
     if (existing === null) return;
 
     const precision = existing.chunk.precision[existing.index];
-    const threshold = precision + this.cfg.neighborPrecisionEpsilon;
+    const epsilon = this.cfg.neighborPrecisionEpsilon;
     let higher = 0;
 
     for (let di = -1; di <= 1; di++) {
       for (let dj = -1; dj <= 1; dj++) {
         if (di === 0 && dj === 0) continue;
-        if (this.precisionAt(i + di, j + dj) > threshold) higher++;
+        const neighbor = this.getExistingCell(i + di, j + dj);
+        const other = neighbor
+          ? neighbor.chunk.precision[neighbor.index]
+          : Math.fround(this.cfg.initialPrecision(i + di, j + dj));
+        if (other > precision + epsilon) higher++;
+        // On a precision change only one comparison can change for each
+        // existing neighbor. Initialization and eviction just recount this cell.
+        if (neighbor && previousPrecision !== undefined) {
+          const wasHigher = previousPrecision > other + epsilon;
+          const isHigher = precision > other + epsilon;
+          if (wasHigher !== isHigher) neighbor.chunk.higherPrecisionNeighbors[neighbor.index] += isHigher ? 1 : -1;
+        }
       }
     }
 
     existing.chunk.higherPrecisionNeighbors[existing.index] = higher;
-  }
-
-  refreshHigherNeighborCountsAround(i: number, j: number): void {
-    for (let di = -1; di <= 1; di++) {
-      for (let dj = -1; dj <= 1; dj++) {
-        this.refreshHigherNeighborCount(i + di, j + dj);
-      }
-    }
   }
 
   refreshDeletedChunkBoundary(chunk: Chunk): void {
@@ -422,13 +420,8 @@ class BoundedRankHeap {
   }
 
   toSortedArray(): RankedCell[] {
-    const out = this.heap.map((x) => ({ ...x }));
-    if (this.mode === 'largest') {
-      out.sort((a, b) => sortRankDesc(a, b));
-    } else {
-      out.sort((a, b) => sortRankAsc(a, b));
-    }
-    return out;
+    // Each heap belongs to one query and is discarded after this call.
+    return this.heap.sort(this.mode === 'largest' ? sortRankDesc : sortRankAsc);
   }
 
   private isBetterThanRoot(score: number): boolean {
@@ -598,9 +591,10 @@ export class CameraGridTracker {
   /**
    * External precision update.
    * If baseline satisfaction increases, an overshoot bump is added and then
-   * decays back to the baseline over tauSatisfaction.
+   * decays back to the baseline over tauSatisfaction. Returns whether the
+   * stored precision changed, which invalidates current satisfaction rankings.
    */
-  setPrecision(i: number, j: number, precision: number, t = this.lastT): void {
+  setPrecision(i: number, j: number, precision: number, t = this.lastT): boolean {
     assertSafeInteger(i, 'cell i');
     assertSafeInteger(j, 'cell j');
     assertFiniteNumber(precision, 'precision');
@@ -611,9 +605,10 @@ export class CameraGridTracker {
     // Compare in the grid's Float32 representation. Decimal LOD and Top Map
     // values otherwise trigger a 3×3 neighborhood recount on every tick.
     const next = Math.fround(precision);
-    if (chunk.precision[index] === next) return;
+    const previous = chunk.precision[index];
+    if (previous === next) return false;
 
-    const oldBase = this.clampSatisfaction(this.cfg.precisionToSatisfaction(chunk.precision[index]));
+    const oldBase = this.clampSatisfaction(this.cfg.precisionToSatisfaction(previous));
     const newBase = this.clampSatisfaction(this.cfg.precisionToSatisfaction(next));
 
     this.realizeBumpInPlace(chunk, index, t);
@@ -623,7 +618,8 @@ export class CameraGridTracker {
     }
 
     chunk.precision[index] = next;
-    if (this.cfg.usesNeighborSatisfactionPenalty) this.grid.refreshHigherNeighborCountsAround(i, j);
+    if (this.cfg.usesNeighborSatisfactionPenalty) this.grid.refreshHigherNeighborCount(i, j, previous);
+    return true;
   }
 
   getPrecision(i: number, j: number, t = this.lastT): number {
@@ -663,6 +659,7 @@ export class CameraGridTracker {
    */
   trimInactiveChunks(limit: number, protectedCells: Iterable<Pick<RankedCell, 'i' | 'j'>>): number {
     assertNonNegativeInteger(limit, 'inactive history limit');
+    if (this.chunkCount <= limit) return 0;
     const protectedChunks = new Set(this.active.chunks);
     for (const chunk of [...protectedChunks]) {
       for (let di = -1; di <= 1; di++)

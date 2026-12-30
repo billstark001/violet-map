@@ -16,6 +16,7 @@ import type {
 import { serviceCapabilities } from '../runtime';
 import { mobileViewer } from '../runtime/capabilities';
 import { createSettingsStore } from './settings';
+import type { ResolvedTerrainView } from '../view/terrainView';
 
 export { mobileViewer };
 
@@ -50,6 +51,17 @@ export const stats = signal<ViewerStatsPayload>({
   viewMode: settings.state.peek().viewMode,
 });
 export const overlayStatus = signal<OverlayDiagnosticSnapshot | null>(null);
+const terrainReport = signal<{ world: string; dimension: string; view: ResolvedTerrainView } | null>(null);
+export const terrainStatus = computed(() => {
+  const report = terrainReport.value;
+  const { world, dimension, viewMode } = settings.state.value;
+  return report &&
+    report.world === world &&
+    report.dimension === dimension &&
+    report.view.topView === (viewMode !== 'perspective')
+    ? report.view
+    : null;
+});
 export const cameraTarget = signal<CameraPositionRequest | undefined>(undefined);
 export const diagnosticProvider = signal<(() => ViewerDiagnosticSnapshot | null) | null>(null);
 export const cacheStats = signal({ entries: 0, bytes: 0 });
@@ -93,18 +105,29 @@ const viewerCallbacks: Pick<ViewerOptions, 'onStats' | 'onOverlayStatus' | 'onDi
   },
 };
 
-export const viewerOptions = computed<ViewerOptions>(() => ({
-  ...settings.state.value,
-  ...viewerCallbacks,
-  onFrameStats:
-    !diagnosticCollapsed.value &&
-    (settings.state.value.diagnosticDetail === 'detailed' ||
-      (mobileViewer && settings.state.value.diagnosticDetail !== 'off'))
-      ? reportFrames
-      : undefined,
-  overlayMapId: activeOverlayMap.value,
-  cameraTarget: cameraTarget.value,
-}));
+export const viewerOptions = computed<ViewerOptions>(() => {
+  const current = settings.state.value;
+  const { world, dimension } = current;
+  return {
+    ...current,
+    ...viewerCallbacks,
+    onTerrainView: (view) => {
+      if (settings.state.peek() !== current) return;
+      batch(() => {
+        terrainReport.value = { world, dimension, view };
+        settings.setTopMapAvailable(view.hasTopMap);
+      });
+    },
+    onFrameStats:
+      !diagnosticCollapsed.value &&
+      (settings.state.value.diagnosticDetail === 'detailed' ||
+        (mobileViewer && settings.state.value.diagnosticDetail !== 'off'))
+        ? reportFrames
+        : undefined,
+    overlayMapId: activeOverlayMap.value,
+    cameraTarget: cameraTarget.value,
+  };
+});
 
 let worldsRequest: AbortController | null = null;
 

@@ -47,6 +47,17 @@ fn biome_words(palette_len: usize, words: Vec<u64>) -> Result<Vec<u64>> {
     Ok(reduced)
 }
 
+// Same whitelist as packages/core/src/terrain.ts. noise_biomes has only
+// intermediate noise data, not the final section palettes.
+fn biomes_generated(status: &[u8]) -> Option<bool> {
+    match status.strip_prefix(b"minecraft:").unwrap_or(status) {
+        b"empty" | b"structure_starts" | b"structure_references" | b"noise_biomes" => Some(false),
+        b"biomes" | b"noise" | b"surface" | b"carvers" | b"terrain" | b"features"
+        | b"initialize_light" | b"light" | b"spawn" | b"full" => Some(true),
+        _ => None,
+    }
+}
+
 struct Reader<'a> {
     rest: &'a [u8],
     retain_entity_fields: bool,
@@ -349,10 +360,27 @@ impl<'a> Reader<'a> {
     }
 
     fn root(&mut self, col: &mut Column, level: bool) -> Result<()> {
+        let mut has_status = false;
         while let Some((tag, key)) = self.field()? {
             match (tag, key) {
                 (10, b"Level") if !level => self.root(col, true)?,
                 (3, b"DataVersion") => col.version = Some(self.integer(tag)?),
+                (_, b"Status") => {
+                    has_status = true;
+                    col.biomes_generated = if tag == 8 {
+                        biomes_generated(self.string()?)
+                    } else {
+                        self.skip(tag, 0)?;
+                        None
+                    };
+                }
+                (1, b"VioletBiomesGenerated") if !has_status => {
+                    col.biomes_generated = match self.byte()? {
+                        0 => Some(false),
+                        1 => Some(true),
+                        _ => None,
+                    };
+                }
                 (3, b"xPos") => col.x = Some(self.integer(tag)?),
                 (3, b"zPos") => col.z = Some(self.integer(tag)?),
                 (3, b"yPos") => col.y = Some(self.integer(tag)?),

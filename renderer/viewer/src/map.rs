@@ -135,7 +135,9 @@ impl MapRenderer {
             "cutout" | "specialCutout" => flags[1] = 1,
             "translucent" | "specialTranslucent" => transparent = true,
             "opaqueTiled" => flags[0] = 1,
-            "lod" => flags[0] = 2,
+            "lod" | "lod8" => flags = [2, 8],
+            "lod2" => flags = [2, 2],
+            "lod4" => flags = [2, 4],
             "top" => flags[0] = 3,
             _ => return Err(JsError::new("unknown render layer")),
         }
@@ -162,8 +164,13 @@ impl MapRenderer {
     pub fn lost(&self) -> bool {
         self.gpu.lost()
     }
-    pub async fn wait(&self) -> Result<(), JsError> {
-        self.gpu.wait().await.map_err(error)
+    // The JS wrapper must release its borrow before the next upload/draw.
+    pub fn wait(&self) -> js_sys::Promise {
+        let fence = self.gpu.wait();
+        wasm_bindgen_futures::future_to_promise(async move {
+            fence.await.map_err(error)?;
+            Ok(JsValue::UNDEFINED)
+        })
     }
     pub fn draw(
         &mut self,
@@ -187,7 +194,8 @@ impl MapRenderer {
                 block_tint: params[32..35].try_into().unwrap(),
             },
             fog: params[8..12].try_into().unwrap(),
-            environment: [params[6], params[7], 0., params[15]],
+            environment: [params[6], params[7], params[35], params[15]],
+            debug_sources: params[31] != 0.,
             sky: params[16..20].try_into().unwrap(),
             horizon: params[20..24].try_into().unwrap(),
             clear: params[24..28].try_into().unwrap(),

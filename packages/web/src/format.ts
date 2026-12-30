@@ -21,6 +21,15 @@ export function formatMs(ms: number): string {
   return `${ms >= 10 ? ms.toFixed(0) : ms.toFixed(1)} ms`;
 }
 
+// The viewer's day starts at noon. Round once before splitting the clock
+// so the minute display also rolls over correctly at midnight.
+export function formatTimeOfDay(fraction: number): string {
+  const minutes = (Math.round(fraction * 1440) + 720) % 1440;
+  const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
+  const mm = String(minutes % 60).padStart(2, '0');
+  return `${fraction.toFixed(2)} (${hh}:${mm})`;
+}
+
 export function formatTime(time: number): string {
   return new Date(time).toLocaleTimeString([], {
     hour12: false,

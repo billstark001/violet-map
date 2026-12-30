@@ -361,8 +361,15 @@ impl Stream {
                     &self.scene.states,
                     &indices,
                 );
+                // Only camera climate uses generation status. Keep the saved
+                // palette for geometry, even on a partially generated column.
+                let climate_biomes = if col.biomes_generated == Some(false) {
+                    &[][..]
+                } else {
+                    biomes.as_slice()
+                };
                 for index in biome_grid {
-                    let Some(&id) = biomes.get(index as usize) else {
+                    let Some(&id) = climate_biomes.get(index as usize) else {
                         samples.push(' ');
                         continue;
                     };
@@ -474,6 +481,9 @@ impl Stream {
             }
             report["climate"] =
                 json!({"minY":low,"palette":palette,"samples":samples,"water":water});
+            if let Some(generated) = col.biomes_generated {
+                report["climate"]["biomesGenerated"] = Value::Bool(generated);
+            }
         }
         let loaded = Loaded {
             cardinal: CardinalLighting::default(),

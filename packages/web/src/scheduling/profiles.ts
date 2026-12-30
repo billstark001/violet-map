@@ -9,7 +9,7 @@ function presetRadius(viewDistance: number, lodDistance: number, min: number, ma
   const view = Number.isFinite(viewDistance) ? Math.max(0, viewDistance) : 0;
   const lod = Number.isFinite(lodDistance) ? Math.max(0, lodDistance) : 0;
   const requested = Math.max(2, Math.ceil(view + lod));
-  return Math.max(min, Math.min(max, Math.ceil(requested * scale)));
+  return Math.min(requested, Math.max(min, Math.min(max, Math.ceil(requested * scale))));
 }
 
 /**
@@ -31,9 +31,9 @@ export function schedulerTuningForPreset(
         activeRadiusChunks,
         maxCandidates: 256,
         maxFrameCandidates: 32,
-        maxTrackedChunks: Math.max(128, fullDetailCells),
+        maxTrackedChunks: Math.max(128, fullDetailCells + 64),
         fullDetailRadiusChunks,
-        nearPresenceRadiusChunks: Math.max(fullDetailRadiusChunks, 4),
+        nearPresenceRadiusChunks: Math.min(activeRadiusChunks, Math.max(fullDetailRadiusChunks, 4)),
         tauImportance: 0.42,
         nearImportanceHalfLife: 0.48,
         farImportanceHalfLife: 0.06,
@@ -60,9 +60,9 @@ export function schedulerTuningForPreset(
         activeRadiusChunks,
         maxCandidates: 512,
         maxFrameCandidates: 56,
-        maxTrackedChunks: Math.max(256, fullDetailCells),
+        maxTrackedChunks: Math.max(256, fullDetailCells + 64),
         fullDetailRadiusChunks,
-        nearPresenceRadiusChunks: Math.max(fullDetailRadiusChunks, 6),
+        nearPresenceRadiusChunks: Math.min(activeRadiusChunks, Math.max(fullDetailRadiusChunks, 6)),
         tauImportance: 0.5,
         nearImportanceHalfLife: 0.6,
         farImportanceHalfLife: 0.09,
@@ -89,9 +89,9 @@ export function schedulerTuningForPreset(
         activeRadiusChunks,
         maxCandidates: Math.max(1536, activeRadiusChunks * 36),
         maxFrameCandidates: 160,
-        maxTrackedChunks: Math.max(640, fullDetailCells),
+        maxTrackedChunks: Math.max(640, fullDetailCells + 192),
         fullDetailRadiusChunks,
-        nearPresenceRadiusChunks: Math.max(fullDetailRadiusChunks, 10),
+        nearPresenceRadiusChunks: Math.min(activeRadiusChunks, Math.max(fullDetailRadiusChunks, 10)),
         tauImportance: 0.85,
         nearImportanceHalfLife: 1.0,
         farImportanceHalfLife: 0.2,
@@ -115,9 +115,9 @@ export function schedulerTuningForPreset(
         activeRadiusChunks,
         maxCandidates: Math.max(2304, activeRadiusChunks * 40),
         maxFrameCandidates: 256,
-        maxTrackedChunks: Math.max(1024, fullDetailCells),
+        maxTrackedChunks: Math.max(1024, fullDetailCells + 192),
         fullDetailRadiusChunks,
-        nearPresenceRadiusChunks: Math.max(fullDetailRadiusChunks, 12),
+        nearPresenceRadiusChunks: Math.min(activeRadiusChunks, Math.max(fullDetailRadiusChunks, 12)),
         tauImportance: 1.2,
         nearImportanceHalfLife: 1.5,
         farImportanceHalfLife: 0.32,
@@ -142,9 +142,9 @@ export function schedulerTuningForPreset(
         activeRadiusChunks,
         maxCandidates: Math.min(1536, Math.max(896, activeRadiusChunks * 32)),
         maxFrameCandidates: Math.min(112, Math.max(72, Math.ceil(activeRadiusChunks * 2.5))),
-        maxTrackedChunks: Math.max(384, fullDetailCells),
+        maxTrackedChunks: Math.max(384, fullDetailCells + 128),
         fullDetailRadiusChunks,
-        nearPresenceRadiusChunks: Math.max(fullDetailRadiusChunks, 8),
+        nearPresenceRadiusChunks: Math.min(activeRadiusChunks, Math.max(fullDetailRadiusChunks, 8)),
         tauImportance: 0.6,
         nearImportanceHalfLife: 0.72,
         farImportanceHalfLife: 0.12,

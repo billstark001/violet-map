@@ -43,6 +43,7 @@
     "bench:resources": "tsx --conditions=development scripts/bench/resources.ts",
     "bench:renderer": "node scripts/bench/renderer.mjs",
     "bench:loading": "node scripts/bench/chunk-loading.mjs",
+    "bench:flight": "node scripts/bench/flight.mjs",
     "bench:mobile": "node scripts/bench/mobile-viewer.mjs",
     "test:resources:backends": "docker build -f scripts/acceptance/Dockerfile.minio -t violet-acceptance-minio:source-2025-10-15 . && node --test scripts/acceptance/resources-backends.test.mjs",
     "bench:resources:baseline": "tsx --conditions=development scripts/bench/resources-baseline.ts"

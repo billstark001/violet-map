@@ -198,6 +198,28 @@ test('world publish enables Top Map on existing terrain and keeps it current on 
   assert.notEqual((await manifest()).topMap.regions[0].hash, first.topMap.regions[0].hash);
 });
 
+test('wall color opt-in invalidates only Top Map actions and survives ordinary publication', async (t) => {
+  const { options, worldsRoot } = await fixture(t);
+  const read = async () => {
+    const manifest: PublicationManifest = JSON.parse(
+      await fs.readFile(path.join(worldsRoot + '.violet-publish', 'last-manifest.json'), 'utf8'),
+    );
+    return Object.values(manifest.topMaps)[0].topMap!.regions[0];
+  };
+  await publishWorld({ ...options, topMap: true });
+  const old = await read();
+  const upgraded = await publishWorld({ ...options, wallColors: true });
+  const wall = await read();
+  assert.equal(upgraded.publication.changedChunks, 0);
+  assert.equal(upgraded.topMaps[0].baked, 1);
+  assert.equal(wall.artifact?.format, 'topmap-msgpack-v7');
+  assert.notEqual(old.hash, wall.hash);
+  assert.equal((await publishWorld(options)).topMaps[0].reused, 1);
+  assert.deepEqual(await read(), wall);
+  await publishWorld({ ...options, wallColors: false });
+  assert.deepEqual(await read(), old);
+});
+
 test('world publish recovers a corrupt same-length manifest hint from the private store', async (t) => {
   const { options, worldsRoot } = await fixture(t);
   const first = await publishWorld(options);

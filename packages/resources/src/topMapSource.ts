@@ -1,5 +1,10 @@
 import { assertDimensionId, assertWorldName } from '@violet-map/core/domain';
-import { parseTopMapManifest, type TopMapRegionManifestEntry } from '@violet-map/core/formats/top-map';
+import {
+  parseTopMapManifest,
+  topMapFormat,
+  isTopMapFormat,
+  type TopMapRegionManifestEntry,
+} from '@violet-map/core/formats/top-map';
 import { ResourceError } from '@violet-map/core/resources';
 import type { ObjectReader } from '@violet-map/core/storage';
 import { verifyArtifact } from '@violet-map/storage';
@@ -17,7 +22,13 @@ export async function readBakedTile(
   assertWorldName(world);
   assertDimensionId(dimension);
   const { x: rx, z: rz, artifact: ref } = entry;
-  if (!ref || !Number.isSafeInteger(rx) || !Number.isSafeInteger(rz))
+  if (
+    !ref ||
+    !isTopMapFormat(ref.format) ||
+    ref.mediaType !== 'application/msgpack' ||
+    !Number.isSafeInteger(rx) ||
+    !Number.isSafeInteger(rz)
+  )
     throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'invalid topmap tile');
   if (ref.bytes > 16 * 1024 ** 2) throw new ResourceError('RESOURCE_BUSY', 'topmap exceeds tile read budget');
   const bytes = await reader.readRange(
@@ -27,7 +38,7 @@ export async function readBakedTile(
   );
   if (!bytes) throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'topmap tile is missing');
   verifyArtifact(ref, bytes);
-  return bytes;
+  return { bytes, format: ref.format };
 }
 
 export function createTopMapSource(
@@ -74,7 +85,7 @@ export function createTopMapSource(
       }
     return manifest;
   }
-  async function readTopMapTile(world: string, dimension: string, rx: number, rz: number) {
+  async function readTopMapResource(world: string, dimension: string, rx: number, rz: number) {
     assertWorldName(world);
     assertDimensionId(dimension);
     if (!Number.isSafeInteger(rx) || !Number.isSafeInteger(rz)) throw new TypeError('invalid topmap region');
@@ -86,12 +97,21 @@ export function createTopMapSource(
       () => options?.regionRevision(world, dimension, rx, rz) ?? Promise.resolve(undefined),
       async () => (await prepareTopMapRegion(source(), world, dimension, rx, rz)).digest,
     );
+    const wallColors = entry.artifact?.format === topMapFormat(true);
     if (
+      (wallColors && !top.wallColors) ||
       entry.hash !==
-      topMapAction(terrain, top.dependency!.environment, topMapParameters(top, top.dependency!.hasSkyLight))
+        topMapAction(
+          terrain,
+          top.dependency!.environment,
+          topMapParameters({ ...top, wallColors }, top.dependency!.hasSkyLight),
+        )
     )
       throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'effective terrain changed; rebake this topmap region');
     return readBakedTile(reader, world, dimension, entry);
   }
-  return { getTopMapManifest, readTopMapTile };
+  async function readTopMapTile(world: string, dimension: string, rx: number, rz: number) {
+    return (await readTopMapResource(world, dimension, rx, rz))?.bytes ?? null;
+  }
+  return { getTopMapManifest, readTopMapTile, readTopMapResource };
 }

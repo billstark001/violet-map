@@ -3,6 +3,7 @@ import { resolvePath, parseDim, resolveAssetDirs } from './paths.js';
 import { TOP_MAP_TILE_BLOCKS, type TopMapApproach, type TopMapLightMode } from '@violet-map/core/formats/top-map';
 
 export interface BakeOptions {
+  wallColors: boolean;
   world: string;
   dim: string;
   out: string;
@@ -34,6 +35,7 @@ function parseLightMode(value: string | undefined): TopMapLightMode {
 }
 
 export interface BakeInput {
+  wallColors?: boolean;
   world: string;
   dim?: string;
   out?: string;
@@ -52,6 +54,7 @@ export interface BakeInput {
 export function bakeOptions(input: BakeInput): BakeOptions {
   const resolvedWorld = resolvePath(input.world);
   const options: BakeOptions = {
+    wallColors: input.wallColors ?? false,
     world: resolvedWorld,
     dim: parseDim(input.dim),
     out: resolvePath(input.out ?? path.join(resolvedWorld, '.violet-map/top-map')),

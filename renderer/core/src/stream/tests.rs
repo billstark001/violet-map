@@ -208,6 +208,84 @@ fn negative_coordinates_neighbors_replacements_and_drop() -> Result<()> {
 }
 
 #[test]
+fn raw_and_filtered_generation_status_only_affect_the_camera_grid() -> Result<()> {
+    let mut stream = Stream::new(init(), &[], &[])?;
+    for (status, expected) in [
+        ("empty", Some(false)),
+        ("minecraft:structure_starts", Some(false)),
+        ("structure_references", Some(false)),
+        ("minecraft:noise_biomes", Some(false)),
+        ("minecraft:biomes", Some(true)),
+        ("terrain", Some(true)),
+        ("noise", Some(true)),
+        ("surface", Some(true)),
+        ("carvers", Some(true)),
+        ("features", Some(true)),
+        ("initialize_light", Some(true)),
+        ("light", Some(true)),
+        ("spawn", Some(true)),
+        ("minecraft:full", Some(true)),
+        ("test:empty", None),
+        ("minecraft:future", None),
+    ] {
+        let mut raw = b"\x08\0\x06Status".to_vec();
+        raw.extend((status.len() as u16).to_be_bytes());
+        raw.extend(status.as_bytes());
+        let mut filtered = Vec::new();
+        if let Some(generated) = expected {
+            filtered.extend(b"\x01\0\x15VioletBiomesGenerated");
+            filtered.push(u8::from(generated));
+        }
+        for tag in [raw, filtered] {
+            let mut bytes = b"\x0a\0\0".to_vec();
+            bytes.extend(tag);
+            bytes.extend(b"\x09\0\x08sections\x0a\0\0\0\x01\x01\0\x01Y\xff\x0a\0\x06biomes\x09\0\x07palette\x08\0\0\0\x01\0\x0btest:forest\0\0\0");
+            let report = stream.put(
+                CENTER,
+                [-1, 0],
+                false,
+                CardinalLighting::Default,
+                &bytes,
+                &[],
+            )?;
+            let climate = &report["climate"];
+            assert_eq!(climate["biomesGenerated"].as_bool(), expected);
+            if expected == Some(false) {
+                assert_eq!(climate["samples"], " ".repeat(64));
+                assert_eq!(climate["palette"], json!([]));
+            } else {
+                assert_eq!(climate["samples"], "");
+                assert_eq!(climate["palette"], json!(["test:forest"]));
+            }
+            assert_eq!(report["biome"], "test:forest");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_uniform_palette_never_erases_missing_sections_or_water() -> Result<()> {
+    let mut doc = init();
+    doc["blockInfo"]["minecraft:water"] = json!({
+        "fluid":{"texture":"test:blue","layer":"translucent","tint":"water"}
+    });
+    let mut stream = Stream::new(doc, &[], &[])?;
+    for generated in [false, true] {
+        let mut column = col("minecraft:bubble_column");
+        column.biomes_generated = Some(generated);
+        column.sections.get_mut(&-1).unwrap().biomes = vec![json!("test:forest")];
+        column.sections.insert(1, Section::default());
+        let report = stream.put_column(CENTER, -1, 0, true, column, false)?;
+        let climate = &report["climate"];
+        let first = if generated { "!" } else { " " };
+        assert_eq!(climate["samples"], first.repeat(64) + &" ".repeat(128));
+        assert_eq!(climate["minY"], -16);
+        assert!(!climate["water"].as_str().unwrap().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn biome_sampling_and_channel_separation() -> Result<()> {
     let mut grass = vec![0; 256 * 256 * 4];
     grass[..4].copy_from_slice(&[255, 0, 0, 255]);

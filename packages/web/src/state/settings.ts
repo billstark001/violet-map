@@ -9,13 +9,13 @@ import {
 import type { ViewMode } from '../render/viewerEngine';
 import { FRAME_RATES, RENDER_SCALES, type FrameSettings } from '../render/framePacing';
 import { SCHEDULER_PRESETS, type SchedulerPreset } from '../scheduling/profiles';
+import type { TerrainViewSettings } from '../view/terrainView';
+import { terrainPreferences, type TerrainScope } from './terrainSettings';
 
 export type DiagnosticDetail = 'off' | 'simple' | 'standard' | 'detailed';
 
 export const SETTINGS_STORAGE_KEY = 'violet-map:settings';
-export const mobileDefaults = {
-  viewDistance: 4,
-  lodDistance: 8,
+const mobileDefaults = {
   schedulerPreset: 'low',
   renderScale: 'auto',
   frameRate: '30',
@@ -28,6 +28,7 @@ export interface ViewerSettings extends FrameSettings {
   overlayMapId: string;
   overlaysEnabled: boolean;
   dimension: string;
+  terrainView: TerrainViewSettings;
   viewDistance: number;
   lodDistance: number;
   fastMoveMultiplier: number;
@@ -70,8 +71,6 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
   const defaults = mobile
     ? mobileDefaults
     : ({
-        viewDistance: 8,
-        lodDistance: 12,
         schedulerPreset: 'medium',
         renderScale: 'auto',
         frameRate: 'native',
@@ -124,13 +123,23 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
       : fallback;
   };
   const dimension = string('dimension', 'minecraft:overworld');
+  const world = string('world', '');
+  const terrain = terrainPreferences(mobile ? record(saved.mobile) : saved, params, mobile);
+  let hasTopMap = false;
+  const terrainFields = (world: string, dimension: string) => {
+    const terrainView = terrain.read(world, dimension, hasTopMap).value;
+    return {
+      terrainView,
+      viewDistance: terrainView.fullRadius,
+      lodDistance: terrainView.onlineRadius - terrainView.fullRadius,
+    };
+  };
   const state = signal<ViewerSettings>({
-    world: string('world', ''),
+    world,
     overlayMapId: string('overlayMapId', ''),
     overlaysEnabled: bool('overlaysEnabled', true),
     dimension,
-    viewDistance: number('viewDistance', defaults.viewDistance, 2, 32),
-    lodDistance: number('lodDistance', defaults.lodDistance, 0, 128),
+    ...terrainFields(world, dimension),
     renderScale: choice('renderScale', defaults.renderScale, RENDER_SCALES),
     frameRate: choice('frameRate', defaults.frameRate, FRAME_RATES),
     idleThrottle: bool('idleThrottle', defaults.idleThrottle),
@@ -146,14 +155,47 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
     idbCacheEnabled: bool('idbCacheEnabled', true),
     resourceCacheEnabled: bool('resourceCacheEnabled', true),
   });
+  const controls = ({ world, dimension }: ViewerSettings) => terrain.read(world, dimension, hasTopMap);
+  const refresh = () => {
+    const previous = state.peek();
+    state.value = { ...previous, ...terrainFields(previous.world, previous.dimension) };
+  };
   return {
     state,
-    /** Apply related settings atomically; dimension changes restore that dimension's clip range. */
-    update(patch: Partial<ViewerSettings>): void {
+    terrainControls: () => controls(state.value),
+    setTopMapAvailable(available: boolean) {
+      if (available === hasTopMap) return;
+      hasTopMap = available;
+      refresh();
+    },
+    updateTerrain(patch: Partial<TerrainViewSettings>, scope: TerrainScope = 'dimension') {
+      terrain.update(scope, controls(state.peek()), patch);
+      refresh();
+    },
+    resetTerrain(scope: TerrainScope = 'dimension') {
+      terrain.reset(scope, controls(state.peek()).key);
+      refresh();
+    },
+    /** Keep explicit world and dimension choices when restoring device defaults. */
+    resetGraphics() {
       const previous = state.peek();
+      terrain.reset('device', controls(previous).key);
+      state.value = { ...previous, ...defaults, ...terrainFields(previous.world, previous.dimension) };
+    },
+    /** Apply related settings atomically; dimension changes restore that dimension's clip range. */
+    update(patch: Partial<Omit<ViewerSettings, 'terrainView'>>): void {
+      const previous = state.peek();
+      const nextWorld = patch.world ?? previous.world;
+      const nextDimension = patch.dimension ?? previous.dimension;
+      const changed = nextWorld !== previous.world || nextDimension !== previous.dimension;
+      if (changed) hasTopMap = false;
+      const distances = patch.viewDistance !== undefined || patch.lodDistance !== undefined;
+      if (distances)
+        terrain.updateLegacy(patch.viewDistance, patch.lodDistance, terrain.read(nextWorld, nextDimension, hasTopMap));
       state.value = {
         ...previous,
         ...patch,
+        ...(changed || distances ? terrainFields(nextWorld, nextDimension) : {}),
         ...(patch.dimension !== undefined && patch.dimension !== previous.dimension
           ? { topClipRange: rangeFor(patch.dimension) }
           : {}),
@@ -166,12 +208,20 @@ export function createSettingsStore(search: string, storage: SettingsStorage | n
       const next = { ...previous };
       const profile = mobile ? (next.mobile = record(previous.mobile)) : next;
       for (const [key, field] of Object.entries(value)) {
-        if (key === 'topClipRange' || params.has(key)) continue;
+        if (
+          key === 'topClipRange' ||
+          key === 'terrainView' ||
+          key === 'viewDistance' ||
+          key === 'lodDistance' ||
+          params.has(key)
+        )
+          continue;
         if (key === 'world' && !value.world && !worldsLoaded) continue;
         if (profileKeys.includes(key)) profile[key] = field;
         else if (key === 'world' && !value.world) delete next.world;
         else next[key] = field;
       }
+      terrain.persist(profile);
       if (!params.has('topClipMinY') && !params.has('topClipMaxY'))
         next.topClipRanges = { ...record(previous.topClipRanges), [value.dimension]: value.topClipRange };
       try {

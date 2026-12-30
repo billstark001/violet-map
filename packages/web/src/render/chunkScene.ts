@@ -44,7 +44,7 @@ export class ChunkScene implements ChunkDisplay {
   private displayedMeshBytes = 0;
   private latestCamera: ViewState | null = null;
   private displayedChunkKeyCache: ReadonlySet<string> = new Set();
-  private displayedChunkKeyCacheDirty = true;
+  private readonly changedColumns = new Set<string>();
   private visibilityRevision = 0;
   private lastVisibilityRevision = -1;
   private lastVisibilityStartKey = '';
@@ -113,7 +113,7 @@ export class ChunkScene implements ChunkDisplay {
       if (mesh.mode === 'full') this.uploadFull(entry, mesh.sections);
       else if (mesh.mesh?.positions.length && mesh.mesh.indices.length) {
         entry.meshBytes = meshByteLength(mesh.mesh);
-        entry.lod = this.display.upload('lod', mesh.mesh, entry.cx * 16, 0, entry.cz * 16);
+        entry.lod = this.display.upload('lod', mesh.mesh, entry.cx * 16, 0, entry.cz * 16, undefined, step);
         entry.lodVisible = this.lodVisible(entry);
         if (!entry.lodVisible) this.display.visible(entry.lod, false);
       }
@@ -127,7 +127,7 @@ export class ChunkScene implements ChunkDisplay {
     for (const section of entry.fullSections) this.fullSectionIndex.set(section.key, section);
     if (entry.fullSections.length) this.visibilityRevision++;
     this.displayedMeshBytes += entry.meshBytes;
-    this.invalidateDisplayedChunkKeys();
+    this.invalidateDisplayedChunkKeys(entry);
     return {
       displayed: entry.displayed,
       displayedVersion: entry.displayedVersion,
@@ -157,23 +157,29 @@ export class ChunkScene implements ChunkDisplay {
   }
 
   displayedChunkKeys(): ReadonlySet<string> {
-    if (!this.displayedChunkKeyCacheDirty) return this.displayedChunkKeyCache;
-    const out = new Set<string>();
-    for (const e of this.chunks.values()) {
-      if (e.displayed === 'none' || !this.hasVisibleMesh(e.key)) continue;
-      out.add(`${e.cx},${e.cz}`);
+    // The tile scheduler retains the last set to detect lost coverage.
+    // A change in LOD or a replacement in the same frame often leaves the
+    // visible columns unchanged. Only copy the old set on the first delta.
+    let next: Set<string> | undefined;
+    for (const key of this.changedColumns) {
+      const entry = this.coordinateIndex.get(key);
+      const visible = !!entry && this.hasVisibleMesh(entry.key);
+      if (visible === this.displayedChunkKeyCache.has(key)) continue;
+      next ??= new Set(this.displayedChunkKeyCache);
+      if (visible) next.add(key);
+      else next.delete(key);
     }
-    this.displayedChunkKeyCache = out;
-    this.displayedChunkKeyCacheDirty = false;
-    return out;
+    if (this.changedColumns.size) this.changedColumns.clear();
+    if (next) this.displayedChunkKeyCache = next;
+    return this.displayedChunkKeyCache;
   }
 
   private visibilityAllows(mask: number, from: number, to: number): boolean {
     return Math.floor(mask / 2 ** (from * 6 + to)) % 2 >= 1;
   }
 
-  private invalidateDisplayedChunkKeys() {
-    this.displayedChunkKeyCacheDirty = true;
+  private invalidateDisplayedChunkKeys(column: { cx: number; cz: number }) {
+    this.changedColumns.add(column.cx + ',' + column.cz);
   }
 
   private setSectionVisible(section: FullSectionRender, visible: boolean) {
@@ -181,7 +187,7 @@ export class ChunkScene implements ChunkDisplay {
     section.visible = visible;
     for (const id of section.meshes) this.display.visible(id, visible);
     this.updateSpecialVisibility(section);
-    this.invalidateDisplayedChunkKeys();
+    this.invalidateDisplayedChunkKeys(section);
   }
 
   private setAllFullSectionsVisible(visible: boolean) {
@@ -214,7 +220,7 @@ export class ChunkScene implements ChunkDisplay {
       if (e.lodVisible === visible) continue;
       e.lodVisible = visible;
       this.display.visible(e.lod, visible);
-      this.invalidateDisplayedChunkKeys();
+      this.invalidateDisplayedChunkKeys(e);
     }
   }
 
@@ -312,7 +318,7 @@ export class ChunkScene implements ChunkDisplay {
     if (section.specialVisible === visible) return;
     section.specialVisible = visible;
     for (const id of section.specialMeshes) this.display.visible(id, visible);
-    this.invalidateDisplayedChunkKeys();
+    this.invalidateDisplayedChunkKeys(section);
   }
 
   private uploadFull(entry: ChunkSceneEntry, sections: SectionMesh[]) {
@@ -364,7 +370,7 @@ export class ChunkScene implements ChunkDisplay {
     if (entry.fullSections.length) this.visibilityRevision++;
     this.release(entry);
     this.displayedMeshBytes -= entry.meshBytes;
-    this.invalidateDisplayedChunkKeys();
+    this.invalidateDisplayedChunkKeys(entry);
   }
 
   hasVisibleMesh(key: string): boolean {

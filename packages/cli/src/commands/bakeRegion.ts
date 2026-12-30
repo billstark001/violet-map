@@ -4,7 +4,11 @@ import { dirname } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { inflateSync } from 'node:zlib';
 import { getRegionChunkRecord } from '@violet-map/core/region';
-import type { TopMapRegionManifestEntry, TopMapRegionSourceEntry } from '@violet-map/core/formats/top-map';
+import {
+  topMapFormat,
+  type TopMapRegionManifestEntry,
+  type TopMapRegionSourceEntry,
+} from '@violet-map/core/formats/top-map';
 import type { AnalysisInput } from '@violet-renderer/wasm/analysis';
 import type { BakeOptions } from './bakeInput.js';
 import { loadCapability } from '../capabilities.js';
@@ -60,14 +64,29 @@ function bake(job: BakeRegionJob, analysis: ReturnType<typeof createAnalysis>): 
     job.environment,
     topMapParameters(opts, opts.hasSkyLight),
   );
-  const output = generateTopMapTile(columns, { rx, rz }, opts, ({ data }) => data);
+  const output = generateTopMapTile(
+    columns,
+    { rx, rz },
+    opts,
+    ({ data }) => data,
+    ({ cx, cz }, requests) => {
+      // Keep the filtered MCA compressed between passes.
+      const record = getRegionChunkRecord(region, cx & 31, cz & 31)!;
+      return analysis.walls(record.payload, cx, cz, opts.approach === 'bottom', requests);
+    },
+  );
   const source = { x: rx, z: rz, hash: action, empty: !output };
   if (!output) return { source };
   mkdirSync(dirname(outFile), { recursive: true });
   writeFileSync(outFile, output, { flag: 'wx' });
   return {
     source,
-    entry: { x: rx, z: rz, hash: action, artifact: artifactRef(output, 'application/msgpack', 'topmap-msgpack-v6') },
+    entry: {
+      x: rx,
+      z: rz,
+      hash: action,
+      artifact: artifactRef(output, 'application/msgpack', topMapFormat(opts.wallColors)),
+    },
   };
 }
 

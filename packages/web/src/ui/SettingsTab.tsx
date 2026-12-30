@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { SCHEDULER_PRESETS } from '../scheduling/profiles';
 import { FRAME_RATES, RENDER_SCALES } from '../render/framePacing';
-import { mobileDefaults } from '../state/settings';
 import i18n, { language, languageOptions, t } from '../i18n';
 import { clearDebugLog } from '../logger';
 import { clearMeshCache } from '../resources/meshCache';
@@ -263,7 +262,7 @@ export function SettingsTab() {
       />
       {mobileViewer && (
         <div className={styles.actions}>
-          <button type="button" className={controls.button} onClick={() => settings.update(mobileDefaults)}>
+          <button type="button" className={controls.button} onClick={settings.resetGraphics}>
             {t('mobileDefaults')}
           </button>
         </div>

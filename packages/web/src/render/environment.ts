@@ -31,11 +31,60 @@ function spans({ start, weights }: ReturnType<typeof axis>) {
   return result;
 }
 
+// Climate objects are immutable worker/cache snapshots. Replacement and
+// eviction retire the corresponding lookup without coordinate invalidation.
+const verticalSlots = new WeakMap<Climate, Int16Array | null>();
+
+function fillMissingY(column: Climate) {
+  const cached = verticalSlots.get(column);
+  if (cached !== undefined) return cached;
+  const { samples } = column;
+  if (!samples.includes(' ')) {
+    verticalSlots.set(column, null);
+    return null;
+  }
+
+  // At most 1024 rows. The first pass stores the nearest measured row
+  // below, the second replaces it with the closest palette slot. Ties go
+  // down. A vertical line without a single measurement retains slot zero.
+  const rows = samples.length / 16;
+  const slots = new Int16Array(samples.length);
+  for (let xz = 0; xz < 16; xz++) {
+    let lower = -1;
+    for (let y = 0; y < rows; y++) {
+      const index = y * 16 + xz;
+      if (samples.charCodeAt(index) !== 32) lower = y;
+      slots[index] = lower;
+    }
+    let upper = -1;
+    for (let y = rows - 1; y >= 0; y--) {
+      const index = y * 16 + xz;
+      lower = slots[index];
+      if (lower === y) upper = y;
+      const nearest = lower < 0 || (upper >= 0 && upper - y < y - lower) ? upper : lower;
+      slots[index] = nearest < 0 ? 0 : samples.charCodeAt(nearest * 16 + xz) - 32;
+    }
+  }
+  verticalSlots.set(column, slots);
+  return slots;
+}
+
+// Count raw sample positions before filling. Unknown stage is valid input
+// when the column actually carries a biome. An unavailable column need not
+// be downloaded merely to complete the fog kernel.
+export interface BiomeSamples {
+  valid: number;
+  unknown: number;
+  missing: number;
+  unavailable: number;
+}
+
 // Visit each column once, summing local palette indices before resolving
 // biome names. Uniform columns contribute one weight regardless of height.
 function sampleClimate(source: ClimateSource | null, home: string, x: number, y: number, z: number) {
   const samples = new Map<string, number>();
-  if (!source) return { samples: samples.set(home, 1), wet: false };
+  const biomeSamples: BiomeSamples = { valid: 0, unknown: 0, missing: 0, unavailable: 0 };
+  if (!source) return { samples: samples.set(home, 1), wet: false, biomeSamples };
   const xs = axis(x),
     ys = axis(y),
     zs = axis(z);
@@ -45,12 +94,25 @@ function sampleClimate(source: ClimateSource | null, home: string, x: number, y:
     for (const c of zSpans) {
       const column = source.climateAt(a.chunk, c.chunk);
       if (a.chunk === Math.floor(x / 16) && c.chunk === Math.floor(z / 16)) wet = underwater(column, x, y, z);
-      if (!column?.samples) {
-        const id = column?.palette[0] ?? home;
+      const count = (a.end - a.first) * (c.end - c.first) * ys.weights.length;
+      if (!column) {
+        biomeSamples.unavailable += count;
+        continue;
+      }
+      if (column.biomesGenerated === false || !column.palette.length) {
+        biomeSamples.missing += count;
+        continue;
+      }
+      const provenance = column.biomesGenerated ? 'valid' : 'unknown';
+      if (!column.samples) {
+        biomeSamples[provenance] += count;
+        const id = column.palette[0];
         samples.set(id, (samples.get(id) ?? 0) + a.weight * c.weight);
         continue;
       }
       // ASCII space means missing data. Palette slots start at '!'.
+      const filled = fillMissingY(column);
+      let missing = 0;
       const local = new Array<number>(column.palette.length + 1).fill(0);
       for (let j = 0; j < ys.weights.length; j++) {
         const row = Math.max(0, Math.min(column.samples.length / 16 - 1, ys.start + j - column.minY / 4));
@@ -58,18 +120,27 @@ function sampleClimate(source: ClimateSource | null, home: string, x: number, y:
           const offset = row * 16 + ((zs.start + k) & 3) * 4;
           const weight = ys.weights[j] * zs.weights[k];
           for (let i = a.first; i < a.end; i++) {
-            const slot = column.samples.charCodeAt(offset + ((xs.start + i) & 3)) - 32;
+            const index = offset + ((xs.start + i) & 3);
+            const raw = column.samples.charCodeAt(index) - 32;
+            if (!raw) missing++;
+            const slot = raw || filled?.[index] || 0;
             local[slot >= 0 && slot < local.length ? slot : 0] += weight * xs.weights[i];
           }
         }
       }
-      for (let i = 0; i < local.length; i++) {
+      biomeSamples.missing += missing;
+      biomeSamples[provenance] += count - missing;
+      for (let i = 1; i < local.length; i++) {
         if (!local[i]) continue;
-        const id = column.palette[i - 1] ?? home;
+        const id = column.palette[i - 1];
         samples.set(id, (samples.get(id) ?? 0) + local[i]);
       }
     }
-  return { samples, wet };
+  let total = 0;
+  for (const weight of samples.values()) total += weight;
+  if (!total) samples.set(home, 1);
+  else if (total !== 1) for (const [id, weight] of samples) samples.set(id, weight / total);
+  return { samples, wet, biomeSamples };
 }
 
 function amountAt(runs: string, index: number) {
@@ -121,7 +192,7 @@ export function environmentAt(
 ) {
   const { x, y, z } = pos;
   const home = dim.defaultBiome;
-  const { samples, wet } = sampleClimate(source, home, x, y, z);
+  const { samples, wet, biomeSamples } = sampleClimate(source, home, x, y, z);
   // UI time zero is local noon, Minecraft time zero is sunrise.
   const ticks = (time + 0.25) * 24000;
   const sample = (field: keyof VisualAttributes, shift?: number) => {
@@ -144,6 +215,8 @@ export function environmentAt(
   const sky = rgb('sky_color');
   const fog = rgb(wet ? 'water_fog_color' : 'fog_color');
   return {
+    wet,
+    biomeSamples,
     ambient: rgb('ambient_light_color'),
     blockTint: rgb('block_light_tint'),
     skyLight: rgb('sky_light_color', skyFactor),

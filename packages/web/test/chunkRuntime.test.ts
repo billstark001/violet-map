@@ -43,6 +43,16 @@ test('preloading keeps scheduling until its buffer budget, first live view or di
   assert.equal(ticks.length, 4);
 });
 
+test('empty I/O wakeups skip dispatch and the worker scan', () => {
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    workers: [{}],
+    scheduler: new ChunkScheduler(),
+    workerExecution: () => assert.fail('scanned workers for empty queue'),
+  });
+  runtime.flushIoQueue('hash');
+  runtime.flushIoQueue('fetch');
+});
+
 test('mobile mesh admission resumes on the next draw even before the next scheduler tick', () => {
   let dispatches = 0;
   const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
@@ -158,7 +168,7 @@ test('a failed Worker send revokes the remaining dispatch plan and releases its 
         },
       ]),
     ),
-    ensureNeighborhoodWorkerData: () => true,
+    ensureNeighborhoodWorkerData: () => 'ready',
     neighborhoodCacheParts: () => ({ stable: false, parts: {} }),
     queueIo(_kind: string, key: string) {
       queued.push(key);
@@ -210,7 +220,7 @@ test('unavailable IndexedDB falls back to worker meshing for both full and LOD t
         fullCacheMisses: 0,
         lodCacheMisses: 0,
         disposed: false,
-        ensureNeighborhoodWorkerData: () => true,
+        ensureNeighborhoodWorkerData: () => 'ready',
 
         neighborhoodCacheParts: () => ({
           stable: true,
@@ -457,6 +467,38 @@ test('disposing a manager cancels pending IO and ignores even an unabortable lat
       assert.equal(manager.fetchTimer, null);
     }
   }
+});
+
+test('the first resolved hash starts an idle Full mesh without waiting for a camera tick', async (t) => {
+  t.mock.method(resourceClient, 'head', async () => ({ mode: 'server', renderRoot: 'root' }));
+  t.mock.method(resourceClient, 'assertCurrent', () => {});
+  t.mock.method(resourceClient, 'resolve', async () => ({
+    resources: [{ resource: {}, contentDigest: 'known', terrainDigest: 'known' }],
+  }));
+  const scheduler = new ChunkScheduler();
+  const requests: string[] = [];
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    opts: { world: 'first-frame', dimension: 'minecraft:overworld', renderRoot: 'root', dimensionDef: {} },
+    scheduler,
+    requests: new AbortController(),
+    metrics: new LoadingMetrics(),
+    checking: 0,
+    fetching: 0,
+    chunks: new Map(),
+    workers: [{}],
+    meshJobs: new Map(),
+    budget: {},
+    requestMesh(entry: { key: string }, kind: string) {
+      assert.equal(kind, 'full');
+      requests.push(entry.key);
+      return false;
+    },
+  });
+  const entry = runtime.ensureEntry(0, 0);
+  planFixtureDemands(scheduler, runtime.chunks, performance.now());
+  await runtime.fetchHashBatch([entry.key]);
+  assert.equal(entry.state, 'hashed');
+  assert.deepEqual(requests, [entry.key]);
 });
 
 test('eviction cancels only a batch with no surviving leases and ignores reused keys', async (t) => {
@@ -898,12 +940,77 @@ test('transient IO backs off without discarding displayed terrain; a worker dead
   assert.equal(queued, 3, 'a missing decode timestamp cannot reset its deadline to now forever');
 });
 
+test('late coverage keeps a released neighbor readable for the next Full mesh after the old view expires', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    if (String(input).includes('/views/current'))
+      return Response.json({
+        schemaVersion: 1,
+        viewId: 'a'.repeat(64),
+        mode: 'server',
+        sourceScope: 'delayed-coverage',
+        generation: 0,
+        renderRoot: 'b'.repeat(64),
+      });
+    return Response.json({
+      regions: [],
+      chunks: [
+        { cx: 0, cz: -8 },
+        { cx: 0, cz: -9 },
+      ],
+    });
+  });
+  const scheduler = new ChunkScheduler();
+  const runtime = Object.assign(Object.create(ChunkRuntime.prototype), {
+    opts: { world: 'delayed-coverage', dimension: 'minecraft:overworld', dimensionDef: {} },
+    scheduler,
+    requests: new AbortController(),
+    coverageSeq: 0,
+    chunks: new Map(),
+    budget: {},
+    terrain: { remove() {} },
+    reportStats() {},
+    scheduleIoFlush() {},
+  });
+  const center = runtime.ensureEntry(0, -8);
+  const neighbor = runtime.ensureEntry(0, -9);
+  const missing = runtime.ensureEntry(0, 0);
+  Object.assign(center, { state: 'stored', contentDigest: 'center', pendingFull: true });
+  Object.assign(neighbor, { state: 'hashed', contentDigest: 'neighbor', displayed: 'lod', displayedLodStep: 2 });
+  planFixtureDemands(scheduler, runtime.chunks, 1000);
+  await runtime.loadChunkSourceCoverage();
+  assert.equal(runtime.coverageError, null);
+  assert.equal(missing.state, 'absent');
+  assert.equal(scheduler.demandFor(missing.key), undefined);
+  const now = 5000;
+  planFixtureDemands(scheduler, new Map([[center.key, center]]), now, () => 1, undefined, runtime.chunks);
+  assert.equal(runtime.ensureNeighborhoodWorkerData(center, now, 1), 'waiting-input');
+  const batch = scheduler.nextWork({
+    entries: runtime.chunks,
+    now,
+    activeHashBatches: 0,
+    activeFetchBatches: 0,
+    activeMeshTasks: 0,
+    maxMeshTasks: 2,
+  });
+  assert.deepEqual(batch.fetchBatches, [[neighbor.key]]);
+  assert.deepEqual(batch.meshTasks, [], 'reloading the body must not revive the old mesh request');
+  neighbor.state = 'stored';
+  scheduler.notify({ type: 'chunkStored', entry: neighbor, now: now + 20 });
+  assert.equal(runtime.ensureNeighborhoodWorkerData(center, now + 20, 1), 'ready');
+  scheduler.clear();
+  assert.equal(scheduler.demandFor(neighbor.key), undefined);
+});
+
 test('known neighbors are restored before first display and cancelled read admission remains retryable', () => {
   const center = {
     key: chunkKey('world', 'minecraft:overworld', 0, 0),
     cx: 0,
     cz: 0,
     state: 'stored',
+    workerReadyMask: 1,
+    displayed: 'none',
+    displayedLodStep: 0,
+    dirty: false,
   };
   const neighbor = {
     ...center,
@@ -915,7 +1022,6 @@ test('known neighbors are restored before first display and cancelled read admis
     workerKeepUntil: 0,
   };
   const queued: string[] = [];
-  let exactLod = false;
   const manager = Object.assign(Object.create(ChunkRuntime.prototype), {
     budget: { workerNeighborHoldMs: 650 },
     metrics: new LoadingMetrics(),
@@ -925,30 +1031,44 @@ test('known neighbors are restored before first display and cancelled read admis
       [neighbor.key, neighbor],
     ]),
     scheduler: {
-      demandFor: () => ({ exactLod }),
       notify(event: { type: string; key: string }) {
         if (event.type === 'fetchNeeded') queued.push(event.key);
       },
     },
     scheduleIoFlush() {},
   });
-  assert.equal(manager.ensureNeighborhoodWorkerData(center, 100), false);
+  assert.equal(manager.ensureNeighborhoodWorkerData(center, 100, 1), 'waiting-input');
   assert.equal(neighbor.workerKeepUntil, 750);
   assert.deepEqual(queued, [neighbor.key]);
   // Admission may disappear when the camera changes before a body request
   // starts. The next mesh attempt must be able to request its dependency again.
   queued.length = 0;
-  assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now()), false);
+  assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now(), 1), 'waiting-input');
   assert.deepEqual(queued, [neighbor.key]);
   assert.equal(neighbor.state, 'hashed');
   // A Worker eviction between scheduling and cache lookup must not turn a
   // discretionary downgrade into a new network dependency.
   queued.length = 0;
-  exactLod = true;
-  assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now()), false);
-  assert.deepEqual(queued, []);
-  assert.equal(manager.ensureNeighborhoodWorkerData({ ...center, dirty: true }, performance.now()), false);
-  assert.deepEqual(queued, [neighbor.key]);
+  for (const displayed of ['full', 'lod']) {
+    center.displayed = displayed;
+    center.displayedLodStep = displayed === 'lod' ? 2 : 0;
+    assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now(), 4), 'withdraw');
+    assert.deepEqual(queued, []);
+    center.dirty = true;
+    assert.equal(manager.ensureNeighborhoodWorkerData(center, performance.now(), 4), 'waiting-input');
+    assert.deepEqual(queued, [neighbor.key]);
+    queued.length = 0;
+    // A late missing-input reply must also retire the coarsening without
+    // creating a new dependency. The existing display remains valid.
+    center.dirty = false;
+    manager.recoverMissingWorkerInput(center, 4);
+    assert.equal(center.state, 'hashed');
+    assert.equal(center.displayed, displayed);
+    assert.equal(center.workerReadyMask, 0);
+    assert.deepEqual(queued, []);
+    center.state = 'stored';
+    center.workerReadyMask = 1;
+  }
 });
 
 test('a body arriving during a Worker restart stays queued for an actual decode', () => {

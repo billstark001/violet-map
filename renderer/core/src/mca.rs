@@ -47,6 +47,9 @@ pub struct Column {
     pub y: Option<i32>,
     pub z: Option<i32>,
     pub version: Option<i32>,
+    /// Whether vanilla has filled the section biome palettes. Older exports
+    /// and unrecognized generation stages have no proof either way.
+    pub biomes_generated: Option<bool>,
     pub sections: BTreeMap<i32, Section>,
     pub heights: Vec<u64>,
     pub entities: Vec<Value>,

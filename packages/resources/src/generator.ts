@@ -1,4 +1,5 @@
 import { collectTextureIds } from '@violet-map/core/assets';
+import { topMapFormat } from '@violet-map/core/formats/top-map';
 import type { AtlasDocument } from '@violet-map/core/contracts';
 import {
   canonicalJson,
@@ -23,7 +24,7 @@ export interface GenerationInputs {
   bundle?: ArtifactRef;
   blocks?: ArtifactRef;
   /** Offline export validates a tile against its already selected terrain snapshot. */
-  topMapTile?: () => Promise<Uint8Array>;
+  topMapTile?: () => Promise<{ bytes: Uint8Array; format: string }>;
 }
 
 /** Owns generation inputs, temporary output leases and explicit atlas sets. */
@@ -248,12 +249,15 @@ export class ResourceGenerator {
           format = 'game-data-json-v1';
           mediaType = 'application/json';
         } else {
+          const { world, dimension, rx, rz } = selector;
           const tile = inputs?.topMapTile
             ? await inputs.topMapTile()
-            : await dynamic.topMap.readTopMapTile(selector.world, selector.dimension, selector.rx, selector.rz);
+            : dynamic.topMap.readTopMapResource
+              ? await dynamic.topMap.readTopMapResource(world, dimension, rx, rz)
+              : await dynamic.topMap.readTopMapTile(world, dimension, rx, rz);
           if (!tile) return null;
-          input = tile;
-          format = 'topmap-msgpack-v6';
+          input = tile instanceof Uint8Array ? tile : tile.bytes;
+          format = tile instanceof Uint8Array ? topMapFormat() : tile.format;
           mediaType = 'application/msgpack';
         }
         if (!dependencies.length) dependencies = [{ role: 'input', digest: sha256(input) }];

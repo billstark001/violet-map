@@ -1,4 +1,5 @@
 import { parseArtifactRef, ResourceError, type ArtifactRef } from '@violet-map/core/resources';
+import { isTopMapFormat } from '@violet-map/core/formats/top-map';
 import type { RegionCoordinate } from '../view/topMapCoverage';
 
 export interface TopMapSourceRegion extends RegionCoordinate {
@@ -43,7 +44,7 @@ export function decodeTopMapManifest(
     } catch {
       return invalid();
     }
-    if (artifact.format !== 'topmap-msgpack-v6' || artifact.mediaType !== 'application/msgpack') return invalid();
+    if (!isTopMapFormat(artifact.format) || artifact.mediaType !== 'application/msgpack') return invalid();
     regions.set(key, { key, rx: region.x, rz: region.z, artifact });
   }
   return regions;

@@ -13,6 +13,7 @@ import { closeServer, project, serverOrigin, startStaticSite } from './helpers/f
 import { resourceFixture } from './helpers/resources.js';
 
 type View = Record<'x' | 'y' | 'z' | 'yaw' | 'pitch', number>;
+
 type Point = [number, number];
 
 // Observe the viewer's own camera persistence. This works even when all HUD
@@ -72,7 +73,9 @@ async function mobile(page: Page) {
   await waitForScale(1);
   await menu.tap();
   assert.equal(await page.locator('#view-distance').inputValue(), '4');
-  assert.equal(await page.locator('#lod-distance').inputValue(), '8');
+  assert.equal(await page.locator('#online-radius').inputValue(), '12');
+  assert.equal(await page.locator('#distant-terrain').isChecked(), false);
+  assert.equal(await page.locator('#fog-mode').inputValue(), 'vanilla');
   assert.equal(await page.locator('[data-touch-key]:visible').count(), 0);
   await page.locator('#panel-tab-settings').tap();
   assert.equal(await page.locator('#scheduler-preset').inputValue(), 'low');
@@ -173,7 +176,7 @@ async function mobile(page: Page) {
 async function desktop(page: Page) {
   assert.equal(await page.locator('[data-touch-key]:visible, #touch-view-mode:visible').count(), 0);
   assert.equal(await page.locator('#view-distance').inputValue(), '8');
-  assert.equal(await page.locator('#lod-distance').inputValue(), '12');
+  assert.equal(await page.locator('#online-radius').inputValue(), '20');
   assert.equal(await page.locator('#scheduler-preset').inputValue(), 'medium');
   assert.equal(await page.locator('#frame-rate').inputValue(), 'native');
   assert.equal(await page.locator('#idle-throttle').isChecked(), false);

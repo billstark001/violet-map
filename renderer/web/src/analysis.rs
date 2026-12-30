@@ -42,6 +42,17 @@ impl ColumnAnalysis {
         self.0.stage(bytes).map(|v| v.to_vec()).map_err(error)
     }
 
+    pub fn walls(
+        &mut self,
+        bytes: &[u8],
+        cx: i32,
+        cz: i32,
+        bottom: bool,
+        requests: &[i16],
+    ) -> Result<Vec<u8>, JsError> {
+        self.0.walls(bytes, cx, cz, bottom, requests).map_err(error)
+    }
+
     pub fn prepare(&mut self, selected: &[i32], sky: bool) -> Result<(), JsError> {
         self.0.prepare(selected, sky).map_err(error)
     }

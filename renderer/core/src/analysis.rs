@@ -78,17 +78,47 @@ impl Analysis {
         rebake: bool,
         bottom: bool,
     ) -> Result<Vec<u8>> {
+        self.sample_column(bytes, [cx, cz], sky, rebake, bottom, None)
+    }
+
+    /// Second pass over columns with known height transitions only.
+    pub fn walls(
+        &mut self,
+        bytes: &[u8],
+        cx: i32,
+        cz: i32,
+        bottom: bool,
+        requests: &[i16],
+    ) -> Result<Vec<u8>> {
+        self.sample_column(bytes, [cx, cz], false, false, bottom, Some(requests))
+    }
+
+    fn sample_column(
+        &mut self,
+        bytes: &[u8],
+        [cx, cz]: [i32; 2],
+        sky: bool,
+        rebake: bool,
+        bottom: bool,
+        walls: Option<&[i16]>,
+    ) -> Result<Vec<u8>> {
         let mut col = mca::decode_payload(bytes)?;
         ensure!(col.has_sections, "expected a Java terrain section list");
         ensure!(
             col.x.unwrap_or(cx) == cx && col.z.unwrap_or(cz) == cz,
             "misplaced top-map column {cx},{cz}"
         );
-        let mut out = vec![0; 256 * 8];
-        for p in out.as_chunks_mut::<8>().0 {
-            p[..2].copy_from_slice(&i16::MIN.to_le_bytes());
+        let mut out = Vec::new();
+        if walls.is_none() {
+            out.resize(256 * 8, 0);
+            for p in out.as_chunks_mut::<8>().0 {
+                p[..2].copy_from_slice(&i16::MIN.to_le_bytes());
+            }
         }
         if col.sections.is_empty() {
+            if let Some(requests) = walls {
+                out.resize(requests.len() / 14 * 3, 0);
+            }
             return Ok(out);
         }
         // Surface colors use block states exclusively. Avoid resolving entity
@@ -103,6 +133,10 @@ impl Analysis {
                 .prepare_lod(&key)?
                 .context("missing top-map column")?;
             self.colors.prepare(scene);
+            if let Some(requests) = walls {
+                out = top_map::walls(scene, &self.colors, [16 * cx, 16 * cz], bottom, requests)?;
+                return Ok(());
+            }
             for (i, dst) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
                 let x = 16 * cx + (i & 15) as i32;
                 let z = 16 * cz + (i >> 4) as i32;

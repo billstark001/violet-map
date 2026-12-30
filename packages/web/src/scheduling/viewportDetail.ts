@@ -1,8 +1,8 @@
 import type { ViewState } from '../view/state';
 import type { LodStep } from '../view/terrain';
-import { DEFAULT_SURFACE_Y } from '../view/worldGeometry';
+import { CHUNK_SIZE_BLOCKS, DEFAULT_SURFACE_Y } from '../view/worldGeometry';
 import type { ChunkCandidate, ChunkSchedulerEntry, CriticalCell, SchedulerViewInput } from './contracts';
-import { createViewportProjection } from './viewportProjection';
+import { createViewportProjection, horizontalFrustum } from './viewportProjection';
 
 interface VisibleSurface extends CriticalCell {
   key: string;
@@ -18,7 +18,7 @@ const HOLD_MS = 1250;
 
 // The LOD mesher reads a one-block halo. A downgrade isn't worth
 // re-fetching a neighbor whose Worker copy has already been released.
-function residentHalo(input: SchedulerViewInput, cx: number, cz: number) {
+export function residentHalo(input: SchedulerViewInput, cx: number, cz: number) {
   for (let j = cz - 1; j <= cz + 1; j++) {
     for (let i = cx - 1; i <= cx + 1; i++) {
       const state = input.entries.get(input.keyFor(i, j))?.state;
@@ -34,12 +34,14 @@ export class ViewportDetail {
   readonly visible = new Map<string, VisibleSurface>();
   private readonly holdUntil = new Map<string, number>();
   private previous?: ViewState;
+  private aerial = false;
   private lastMotion = 0;
 
   clear() {
     this.visible.clear();
     this.holdUntil.clear();
     this.previous = undefined;
+    this.aerial = false;
   }
 
   begin(input: SchedulerViewInput, cx: number, cz: number, critical: ReadonlySet<string>, jumped: boolean) {
@@ -57,11 +59,12 @@ export class ViewportDetail {
       input.entries.get(input.keyFor(cx, cz))?.surfaceY ??
       DEFAULT_SURFACE_Y;
     const previous = this.previous;
-    if (view.position.y - ground < (previous ? 48 : 56)) {
+    this.aerial = view.position.y - ground >= (this.aerial ? 48 : 56);
+    if (!this.aerial && (!viewport.lodPolicy || viewport.lodPolicy === 'budget')) {
       this.previous = undefined;
       return;
     }
-    const project = createViewportProjection(view, viewport.pixelHeight, viewport.fogFar);
+    const project = createViewportProjection(view, viewport.pixelHeight, viewport.fogFar, viewport.terrain);
     if (!project) return;
     const p = view.position,
       d = view.direction;
@@ -74,8 +77,12 @@ export class ViewportDetail {
       this.previous = view;
     }
 
+    // Avoid sampling height/color grids for columns outside the horizontal
+    // field of view. This rejection is independent of the surface estimate.
+    const inView = horizontalFrustum(view, CHUNK_SIZE_BLOCKS / 2);
     return (i: number, j: number, key: string) => {
       if (critical.has(key)) return;
+      if (inView && !inView((i + 0.5) * CHUNK_SIZE_BLOCKS - p.x, (j + 0.5) * CHUNK_SIZE_BLOCKS - p.z)) return;
       const hint = input.surfaceDetailAt?.(i, j);
       const y = hint?.minY ?? input.entries.get(key)?.surfaceY ?? DEFAULT_SURFACE_Y;
       const screen = project(i, j, hint ? y - 2 : y - 12, hint ? hint.maxY + 2 : y + 20);
@@ -108,18 +115,34 @@ export class ViewportDetail {
     // settles spend the remaining geometry budget in descending screen value.
     // Desktop already has 197 full columns at the default radius, and
     // typically shows more of them at once than the 49-column phone disk.
-    let full = elapsed >= FULL_MS ? (mobile ? 32 : 28) : 0;
-    let fine = elapsed >= SETTLE_MS ? (mobile ? 96 : 128) : mobile ? 16 : 28;
-    const ordered = [...this.visible.values()].sort((a, b) => b.score - a.score || a.i - b.i || a.j - b.j);
+    let full = this.aerial && elapsed >= FULL_MS ? (mobile ? 32 : 28) : 0;
+    // At street level almost every projected column can exceed the aerial
+    // threshold. Reserve a small stable set for building edges and skylines.
+    let fine = this.aerial ? (elapsed >= SETTLE_MS ? (mobile ? 96 : 128) : mobile ? 16 : 28) : mobile ? 10 : 24;
+    let medium = this.aerial ? Infinity : mobile ? 24 : 64;
+    let remaining = input.viewport!.outerMeshBytes ?? Infinity;
+    // Rank by projected error and visible area. Mesh cost is estimated by
+    // target tier, never by whether a previous upgrade has finished.
+    const value = (cell: VisibleSurface) => cell.score * Math.min(6, cell.error);
+    const ordered: VisibleSurface[] = [];
+    for (const cell of this.visible.values()) {
+      if (admitted.has(cell.key) && !forecast.has(cell.key)) ordered.push(cell);
+    }
+    ordered.sort((a, b) => value(b) - value(a) || a.i - b.i || a.j - b.j);
     for (const cell of ordered) {
-      if (!admitted.has(cell.key) || forecast.has(cell.key)) continue;
-      if (full && cell.error * 2 > 4 && cell.score > 0.22) {
+      if (full && remaining >= 512 * 1024 && cell.error * 2 > 4 && cell.score > 0.22) {
+        remaining -= 512 * 1024;
         cell.step = 1;
         full--;
-      } else if (fine && cell.error * 4 > 6) {
+      } else if (fine && remaining >= 96 * 1024 && cell.error * 4 > (this.aerial ? 6 : 8)) {
+        remaining -= 96 * 1024;
         cell.step = 2;
         fine--;
-      } else if (cell.error * 8 > 7) cell.step = 4;
+      } else if (medium && remaining >= 48 * 1024 && cell.error * 8 > 7) {
+        remaining -= 48 * 1024;
+        cell.step = 4;
+        medium--;
+      }
     }
   }
 

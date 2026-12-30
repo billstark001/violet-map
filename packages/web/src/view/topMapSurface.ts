@@ -2,6 +2,7 @@ import { TOP_MAP_MISSING_HEIGHT, type PreparedTopMapTile } from '@violet-map/cor
 import { CHUNK_SIZE_BLOCKS } from './worldGeometry';
 
 export interface SurfaceDetail {
+  readonly complete?: boolean;
   readonly minY: number;
   readonly maxY: number;
   readonly complexity: number;
@@ -38,12 +39,16 @@ export function sampleSurfaceDetail(tile: PreparedTopMapTile, x: number, z: numb
   const z0 = Math.min(samples - 1, Math.floor(z / sampleStride));
   const x1 = Math.min(samples - 1, Math.floor((x + last) / sampleStride));
   const z1 = Math.min(samples - 1, Math.floor((z + last) / sampleStride));
+  let complete = true;
   let minY = Infinity;
   let maxY = -Infinity;
   for (let row = z0; row <= z1; row++) {
     for (let col = x0; col <= x1; col++) {
       const y = tile.heights[row * samples + col];
-      if (y === TOP_MAP_MISSING_HEIGHT) continue;
+      if (y === TOP_MAP_MISSING_HEIGHT) {
+        complete = false;
+        continue;
+      }
       minY = Math.min(minY, y);
       maxY = Math.max(maxY, y);
     }
@@ -52,7 +57,7 @@ export function sampleSurfaceDetail(tile: PreparedTopMapTile, x: number, z: numb
   // One chunk of relief saturates the hint. Flat terrain can still earn
   // half the score with a pair of strong edges crossing the chunk.
   const relief = (maxY - minY) / CHUNK_SIZE_BLOCKS;
-  if (relief >= 1) return { minY, maxY, complexity: 1 };
+  if (relief >= 1) return { minY, maxY, complete, complexity: 1 };
   const left = Math.min(colorSamples - 1, Math.floor(x / colorStride));
   const top = Math.min(colorSamples - 1, Math.floor(z / colorStride));
   const width = Math.min(colorSamples - 1, Math.floor((x + last) / colorStride)) - left + 1;
@@ -66,5 +71,5 @@ export function sampleSurfaceDetail(tile: PreparedTopMapTile, x: number, z: numb
     edges += contrastAlong(tile.colors, (row * colorSamples + left) * 4, 4, width);
     edges += contrastAlong(tile.colors, (top * colorSamples + col) * 4, colorSamples * 4, height);
   }
-  return { minY, maxY, complexity: Math.min(1, relief + 0.5 * Math.min(1, edges / (2 * lines))) };
+  return { minY, maxY, complete, complexity: Math.min(1, relief + 0.5 * Math.min(1, edges / (2 * lines))) };
 }

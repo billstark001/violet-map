@@ -17,6 +17,8 @@ import { loadCapability } from '../capabilities.js';
 import { bakeOptions, type BakeInput, type BakeOptions } from './bakeInput.js';
 import {
   TOP_MAP_SCHEMA,
+  TOP_MAP_WALL_SCHEMA,
+  topMapFormat,
   TOP_MAP_TILE_BLOCKS,
   type TopMapManifest,
   type TopMapRegionManifestEntry,
@@ -79,7 +81,7 @@ async function readManifest(out: string, world: string): Promise<TopMapManifest>
   if (
     !manifest ||
     typeof manifest !== 'object' ||
-    manifest.schema !== TOP_MAP_SCHEMA ||
+    (manifest.schema !== TOP_MAP_SCHEMA && manifest.schema !== TOP_MAP_WALL_SCHEMA) ||
     !manifest.dimensions ||
     typeof manifest.dimensions !== 'object' ||
     Array.isArray(manifest.dimensions)
@@ -104,6 +106,9 @@ function updateDimensionManifest(
   const next = { ...previous, ...patch };
   next.hasTopMap = !!next.topMap && next.topMap.regions.length > 0;
   manifest.dimensions[dim] = next;
+  manifest.schema = Object.values(manifest.dimensions).some((d) => d.topMap?.wallColors)
+    ? TOP_MAP_WALL_SCHEMA
+    : TOP_MAP_SCHEMA;
 }
 
 interface Region {
@@ -174,8 +179,13 @@ async function bakeTopMapRegion(
       empty: true,
     };
   }
-  const output = generateTopMapTile(entries, region, opts, ({ cx, cz, data }) =>
-    analysis.surface(data, cx, cz, opts.hasSkyLight, opts.lightMode === 'rebake', opts.approach === 'bottom'),
+  const output = generateTopMapTile(
+    entries,
+    region,
+    opts,
+    ({ cx, cz, data }) =>
+      analysis.surface(data, cx, cz, opts.hasSkyLight, opts.lightMode === 'rebake', opts.approach === 'bottom'),
+    ({ cx, cz, data }, requests) => analysis.walls(data, cx, cz, opts.approach === 'bottom', requests),
   );
   if (!output) {
     await fs.rm(outFile, { force: true });
@@ -196,7 +206,7 @@ async function bakeTopMapRegion(
       x: region.rx,
       z: region.rz,
       hash,
-      artifact: artifactRef(output, 'application/msgpack', 'topmap-msgpack-v6'),
+      artifact: artifactRef(output, 'application/msgpack', topMapFormat(opts.wallColors)),
     },
     source: { x: region.rx, z: region.rz, hash, empty: false },
     wrote: true,
@@ -241,6 +251,7 @@ function tileSet(
 ): TopMapTileSetManifest {
   return {
     tileSizeBlocks: TOP_MAP_TILE_BLOCKS,
+    ...(opts.wallColors ? { wallColors: true } : {}),
     sampleStride: opts.sampleStride,
     colorStride: opts.colorStride,
     lightStride: opts.lightStride,
@@ -285,6 +296,7 @@ async function bakeRegions(
     previousTopMap?.dependency?.hasSkyLight !== opts.hasSkyLight ||
     previousTopMap?.format !== 'msgpack' ||
     previousTopMap.tileSizeBlocks !== TOP_MAP_TILE_BLOCKS ||
+    !!previousTopMap.wallColors !== opts.wallColors ||
     previousTopMap.sampleStride !== opts.sampleStride ||
     previousTopMap.colorStride !== opts.colorStride ||
     previousTopMap.lightStride !== opts.lightStride ||
@@ -351,6 +363,7 @@ async function bakeRegions(
 }
 
 interface PublishedBakeOptions {
+  wallColors?: boolean;
   worldsRoot: string;
   stateDir: string;
   world: string;
@@ -391,6 +404,8 @@ export async function bakePublishedTerrain(input: PublishedBakeOptions) {
     dimensions: {},
   };
   const result = { baked: 0, reused: 0, empty: 0, removed: 0, outputBytes: 0 };
+  const wallColors =
+    input.wallColors ?? Object.values(previous?.map.dimensions ?? {}).some((d) => d.topMap?.wallColors);
   const prior = new Map<string, BakedRegion>();
   for (const [dim, record] of Object.entries(previous?.map.dimensions ?? {})) {
     const bySlot = new Map(record.topMap?.regions.map((entry) => [entry.x + ',' + entry.z, entry]));
@@ -419,7 +434,7 @@ export async function bakePublishedTerrain(input: PublishedBakeOptions) {
       if (owner !== world) continue;
       assertDimensionId(dim);
       if (!isRegionCoordinate(rx) || !isRegionCoordinate(rz)) throw new Error('invalid terrain region');
-      const opts = bakeOptions({ world: root, dim, sky: dimensions[dim]?.hasSkyLight ?? true });
+      const opts = bakeOptions({ world: root, dim, sky: dimensions[dim]?.hasSkyLight ?? true, wallColors });
       opts.assetDirs = assetDirs;
       if (!sets.has(dim)) sets.set(dim, tileSet(opts, environment, [], []));
       actions[key] = topMapAction(digest, environment, topMapParameters(opts, opts.hasSkyLight));

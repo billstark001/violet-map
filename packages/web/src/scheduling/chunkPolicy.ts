@@ -16,7 +16,7 @@ export function chunkWorkIdle(entry: Pick<ChunkSchedulerEntry, 'workerPins' | 'p
   return entry.workerPins === 0 && !entry.pendingFull && !entry.pendingLod;
 }
 
-export const MIN_ACTIVE_RADIUS_CHUNKS = 8;
+export const MIN_ACTIVE_RADIUS_CHUNKS = 2;
 
 export const MAX_ACTIVE_RADIUS_CHUNKS = 96;
 

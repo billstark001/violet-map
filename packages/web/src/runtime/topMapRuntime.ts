@@ -21,6 +21,8 @@ export interface TopMapDiagnosticSnapshot {
   enabled: boolean;
   manifestLoaded: boolean;
   availableTiles: number;
+  coverage: ReturnType<TopMapScheduler['diagnostics']>;
+  failedTiles: string[];
   pendingTiles: string[];
   wantedTiles: string[];
   residentTiles: {
@@ -51,6 +53,10 @@ export class TopMapRuntime {
   private sourceScope = '';
 
   private readonly scheduler: TopMapScheduler;
+
+  get available() {
+    return this.topMapEnabled && this.manifestLoaded && this.regions.size > 0;
+  }
 
   get loading() {
     return this.manifestAbort !== null || this.tileRequests.size > 0;
@@ -214,6 +220,34 @@ export class TopMapRuntime {
     return height === TOP_MAP_MISSING_HEIGHT ? null : height;
   }
 
+  /** A retained hint, a pending upload or one valid height at the center is
+   * insufficient to give up the last volumetric representation. */
+  canReplaceLod(cx: number, cz: number): boolean {
+    if (!this.available) return false;
+    const side = TOP_MAP_TILE_BLOCKS / CHUNK_SIZE_BLOCKS;
+    const rx = Math.floor(cx / side),
+      rz = Math.floor(cz / side);
+    const key = rx + ',' + rz;
+    const tile = this.tiles.get(key);
+    const demand = this.scheduler.demandFor(key);
+    if (
+      !tile ||
+      !demand ||
+      demand.step > 4 ||
+      tile.payload.approach !== 'top' ||
+      tile.payload.colorStride !== 1 ||
+      !this.display.snapshot(key).visible
+    )
+      return false;
+    const detail = this.surfaceDetailAtChunk(cx, cz);
+    return detail?.complete === true;
+  }
+
+  visibleCoverage() {
+    const { visible, missing, overBudget, waiting } = this.scheduler.diagnostics();
+    return { ready: visible - overBudget - waiting, available: visible, missing, overBudget };
+  }
+
   diagnosticSnapshot(): TopMapDiagnosticSnapshot {
     return {
       world: this.world,
@@ -221,6 +255,8 @@ export class TopMapRuntime {
       enabled: this.topMapEnabled,
       manifestLoaded: this.manifestLoaded,
       availableTiles: this.regions.size,
+      coverage: this.scheduler.diagnostics(),
+      failedTiles: [...this.failedTiles.keys()].sort(),
       pendingTiles: [...this.tileRequests.keys()].sort(),
       wantedTiles: [...this.scheduler.wantedKeys()].sort(),
       residentTiles: [...this.tiles.keys()]

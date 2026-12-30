@@ -2,6 +2,7 @@ import { mapWithConcurrency } from '@violet-map/core/async';
 import type { ChunkCoverage } from '@violet-map/core/contracts';
 import {
   TOP_MAP_TILE_BLOCKS,
+  topMapFormat,
   type TopMapRegionManifestEntry,
   type TopMapTileSetManifest,
 } from '@violet-map/core/formats/top-map';
@@ -137,7 +138,7 @@ export class TerrainPublication {
       const key = tile.x + ',' + tile.z;
       const region = selected.get(key);
       const ref = tile.artifact && parseArtifactRef(tile.artifact);
-      if (!region || !ref || ref.format !== 'topmap-msgpack-v6' || ref.mediaType !== 'application/msgpack')
+      if (!region || !ref || ref.format !== topMapFormat(top.wallColors) || ref.mediaType !== 'application/msgpack')
         throw new ResourceError('TOPMAP_REBAKE_REQUIRED', 'baked tile has no matching terrain or artifact');
       const prior = priorTiles.get(key);
       if (

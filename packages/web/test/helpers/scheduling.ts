@@ -20,6 +20,7 @@ export function planFixtureDemands(
   now: number,
   target: (entry: ChunkSchedulerEntry) => LodStep = () => 1,
   priority: (entry: ChunkSchedulerEntry) => { tier: number; score: number } = () => ({ tier: 0, score: 0 }),
+  tracked = entries,
 ) {
   // White-box fixture: replace the private planner for one synchronous tick.
   const planner = Reflect.get(scheduler, 'viewPlanner') as ChunkViewPlanner;
@@ -48,7 +49,7 @@ export function planFixtureDemands(
     };
   };
   try {
-    scheduler.tick({ view: testView, now, options: {}, keyFor: (x, z) => x + ',' + z, entries });
+    scheduler.tick({ view: testView, now, options: {}, keyFor: (x, z) => x + ',' + z, entries: tracked });
   } finally {
     planner.plan = plan;
   }

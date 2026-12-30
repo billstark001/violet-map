@@ -1,5 +1,6 @@
 import { normalizeTopClipRange, WORLD_MIN_Y, WORLD_MAX_Y, TOP_CLIP_STEP } from '../view/worldGeometry';
 import { t } from '../i18n';
+import { formatTimeOfDay } from '../format';
 import {
   activeOverlayMap,
   dimensions,
@@ -16,6 +17,7 @@ import { defaultTopClipRange } from '../state/settings';
 import type { ViewMode } from '../render/viewerEngine';
 import { CameraFields } from './CameraFields';
 import { KeyboardLockControl } from './KeyboardLockControl';
+import { TerrainFields } from './TerrainFields';
 import { FieldGroup, RangeField, SelectField, ToggleField } from './fields';
 import controls from './controls.module.css';
 
@@ -131,23 +133,9 @@ export function ViewTab() {
         }))}
         onChange={(dimension) => settings.update({ dimension })}
       />
+      <ViewModeSelect />
+      <TerrainFields key={JSON.stringify([value.world, value.dimension])} />
       <OverlayControls />
-      <RangeField
-        id="view-distance"
-        label={t('fullRadius', { value: value.viewDistance })}
-        value={value.viewDistance}
-        min={2}
-        max={32}
-        onChange={(viewDistance) => settings.update({ viewDistance })}
-      />
-      <RangeField
-        id="lod-distance"
-        label={t('lodRadius', { value: value.lodDistance })}
-        value={value.lodDistance}
-        min={0}
-        max={128}
-        onChange={(lodDistance) => settings.update({ lodDistance })}
-      />
       <RangeField
         id="fast-move"
         label={t('fastMove', { value: value.fastMoveMultiplier.toFixed(1) })}
@@ -177,7 +165,6 @@ export function ViewTab() {
         checked={value.inertiaEnabled}
         onChange={(inertiaEnabled) => settings.update({ inertiaEnabled })}
       />
-      <ViewModeSelect />
       <RangeField
         id="top-clip-min"
         label={t('topClipMinY', { value: topClipRange.minY })}
@@ -208,7 +195,7 @@ export function ViewTab() {
       </div>
       <RangeField
         id="time-of-day"
-        label={t('timeOfDay', { value: value.timeOfDay.toFixed(2) })}
+        label={t('timeOfDay', { value: formatTimeOfDay(value.timeOfDay) })}
         value={value.timeOfDay}
         min={0}
         max={1}

@@ -1,4 +1,5 @@
 import { isWorldName } from './worldName.js';
+import { isTopMapFormat } from './formats/topMap.js';
 import { isDimensionId } from './dimensionId.js';
 import type { AtlasFrameRect } from './assets.js';
 import type { AtlasDocument } from './contracts.js';
@@ -287,12 +288,13 @@ export function parseResolvedResource(value: unknown): import('./resourceTypes.j
     texture: ['png', 'image/png'],
     'asset-bundle': ['asset-bundle-json-v1', 'application/json'],
     'game-data': ['game-data-json-v1', 'application/json'],
-    'top-map-tile': ['topmap-msgpack-v6', 'application/msgpack'],
   };
   const representation = expected[selector.kind];
   if (
-    representation &&
-    (resource.artifact.format !== representation[0] || resource.artifact.mediaType !== representation[1])
+    (representation &&
+      (resource.artifact.format !== representation[0] || resource.artifact.mediaType !== representation[1])) ||
+    (selector.kind === 'top-map-tile' &&
+      (!isTopMapFormat(resource.artifact.format) || resource.artifact.mediaType !== 'application/msgpack'))
   )
     throw new TypeError('unsupported resource representation');
   if (

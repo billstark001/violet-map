@@ -109,13 +109,15 @@ function byteLength(data: CachedMesh) {
 function validColumn(column: NonNullable<CachedMesh['column']>) {
   const { climate } = column;
   if (!Number.isSafeInteger(column.surfaceY) || typeof column.biome !== 'string' || !climate) return false;
-  const { minY, palette, samples, water } = climate;
+  const { biomesGenerated, minY, palette, samples, water } = climate;
   if (
+    (biomesGenerated !== undefined && typeof biomesGenerated !== 'boolean') ||
     !Number.isSafeInteger(minY) ||
     minY < -2048 ||
     minY >= 2048 ||
     minY % 16 !== 0 ||
     !Array.isArray(palette) ||
+    (biomesGenerated === false && palette.length !== 0) ||
     palette.length > 256 ||
     typeof samples !== 'string' ||
     samples.length % 64 !== 0 ||

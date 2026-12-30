@@ -26,6 +26,12 @@ export interface GameDataSource {
 }
 
 export interface TopMapSource {
+  readTopMapResource?(
+    world: string,
+    dim: string,
+    rx: number,
+    rz: number,
+  ): Promise<{ bytes: Uint8Array; format: string } | null>;
   getTopMapManifest(world: string): Promise<import('@violet-map/core/formats/top-map').TopMapManifest | null>;
   readTopMapTile(world: string, dim: string, rx: number, rz: number): Promise<Uint8Array | null>;
 }

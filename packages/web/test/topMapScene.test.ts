@@ -23,12 +23,9 @@ test('only affected patches are replaced and hidden neighbors are restored on a 
   display.update('tile', 2, 'inside', mask);
   assert.deepEqual(gpu.removed, [0]);
   display.setWanted(new Set());
-  mask[12] = 8; // (3,3), at a corner shared by four patches
+  mask[12] = 8; // (3,3), single-height surface and no baked walls
   display.update('tile', 2, 'corner', mask);
-  assert.deepEqual(
-    gpu.removed.slice(1).sort((a, b) => a - b),
-    [1, 8, 9, 64],
-  );
+  assert.deepEqual(gpu.removed.slice(1), [64]);
   const meshes = [...gpu.meshes.values()];
   assert.ok(meshes.every((m) => m.visible && m.texture === 0));
   assert.equal(
@@ -47,6 +44,42 @@ test('only affected patches are replaced and hidden neighbors are restored on a 
   display.dispose();
   assert.deepEqual(gpu.removedTextures, [0]);
   assert.equal(gpu.meshes.size, 0);
+});
+
+test('a baked seam refreshes the two adjacent patches at a corner and leaves the diagonal untouched', () => {
+  const data = largeTile();
+  data.payload.sampleStride = 4;
+  data.payload.size.samples = 128;
+  data.heights = new Int16Array(128 * 128);
+  // A four-block rise on x = 64 places the baked wall on the right patch.
+  for (let z = 0; z < 128; z++) data.heights.fill(4, z * 128 + 16, (z + 1) * 128);
+  data.payload.walls = [{ step: 4, present: new Uint8Array(4064).fill(255), colors: new Uint8Array(65024) }];
+  const gpu = new RecordingDisplay();
+  const display = new TopMapScene(gpu);
+  display.add('tile', data);
+  display.setEnabled(true);
+  display.update('tile', 2, '', undefined);
+  const wallVertices = () =>
+    [...gpu.meshes.values()].reduce(
+      (n, { mesh }) => n + (mesh.animations?.reduce((sum, flag) => sum + flag, 0) ?? 0),
+      0,
+    );
+  assert.equal(wallVertices(), (512 / 2) * 4);
+  const mask = new Uint8Array(128);
+  mask[12] = 8;
+  display.update('tile', 2, 'corner', mask);
+  assert.deepEqual(
+    gpu.removed.slice().sort((a, b) => a - b),
+    [0, 1, 8],
+  );
+  assert.equal(wallVertices(), ((512 - 16) / 2) * 4);
+  mask[12] |= 16;
+  display.update('tile', 2, 'next', mask);
+  // The patch on the left has an online neighbor already and cannot emit a wall toward this column.
+  assert.equal(gpu.removed.length, 5);
+  display.update('tile', 2, '', undefined);
+  assert.equal(wallVertices(), (512 / 2) * 4);
+  display.dispose();
 });
 
 test('failed patch uploads leave the old tile intact and release every staged mesh', () => {

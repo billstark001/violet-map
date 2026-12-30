@@ -176,7 +176,7 @@ test('an orthographic tile can fill a hidden LOD column in the same frame', () =
   assert.equal(scheduler.plan({ ...input, now: 16, onlineChunks: new Set() })!.wanted.get('0,0')?.mask, undefined);
 });
 
-test('mobile flight keeps detailed fog-edge tiles, a coarse margin and a bounded return cache', () => {
+test('bounded flight keeps fog-edge tiles and a small return cache without a full padding ring', () => {
   const scheduler = new TopMapScheduler(96);
   const grid = new Map<string, RegionCoordinate>();
   for (let rz = -4; rz < 4; rz++)
@@ -193,15 +193,15 @@ test('mobile flight keeps detailed fog-edge tiles, a coarse margin and a bounded
     failed: new Map<string, number>(),
     onlineChunks: new Set<string>(),
   };
-  assert.equal(scheduler.plan(input)!.wanted.size, 64, 'desktop keeps its long range');
+  assert.equal(scheduler.plan(input)!.wanted.size, 64, 'uncapped legacy callers retain the full view');
   for (const key of grid.keys()) scheduler.loaded(key, 1);
   const phone = { ...input, perspectiveRadiusBlocks: 192 };
   const plan = scheduler.plan({ ...phone, now: 16 })!;
-  assert.equal(plan.wanted.size, 16);
+  assert.equal(plan.wanted.size, 4);
   for (const key of ['-1,-1', '-1,0', '0,-1', '0,0']) assert.equal(plan.wanted.get(key)?.step, 2);
-  assert.equal(plan.wanted.get('1,0')?.step, 8);
+  assert.equal(plan.wanted.has('1,0'), false);
   assert.equal(plan.wanted.has('2,0'), false);
-  assert.equal(plan.evict.length, 42);
+  assert.equal(plan.evict.length, 54);
   assert.ok(plan.evict.every((key) => !plan.wanted.has(key)));
   const map = scheduler.plan({
     ...phone,
@@ -209,4 +209,38 @@ test('mobile flight keeps detailed fog-edge tiles, a coarse margin and a bounded
     view: { ...topView, position, projection: { ...topView.projection, zoom: 0.1 } },
   })!;
   assert.equal(map.wanted.size, 64, 'a zoomed-out map uses the full viewport immediately');
+});
+
+test('flight clips the back of the frustum, separates manifest gaps and capacity, and unmasks on this draw', () => {
+  const scheduler = new TopMapScheduler(2);
+  const grid = new Map<string, RegionCoordinate>();
+  for (let rz = -4; rz <= 4; rz++)
+    for (let rx = -4; rx <= 4; rx++) {
+      const key = rx + ',' + rz;
+      if (key !== '0,2') grid.set(key, { key, rx, rz });
+    }
+  const input = {
+    view: { ...testView, position: { x: 256, y: 110, z: 256 } },
+    now: 0,
+    regions: grid,
+    pending: new Set<string>(),
+    failed: new Map<string, number>(),
+    onlineChunks: new Set(['0,0']),
+    perspectiveRadiusBlocks: 1536,
+  };
+  const plan = scheduler.plan(input)!;
+  assert.equal(plan.wanted.size, 2);
+  assert.equal(plan.wanted.get('0,0')?.coverageKey, '0');
+  const stats = scheduler.diagnostics();
+  assert.equal(stats.missing, 1);
+  assert.ok(stats.overBudget > 0);
+  assert.equal(stats.waiting, 2);
+  const replan = scheduler.plan({ ...input, now: 5, onlineChunks: new Set() })!;
+  assert.equal(replan.wanted.get('0,0')?.mask, undefined);
+  const roomy = new TopMapScheduler(96);
+  const demands = roomy.plan(input)!.wanted;
+  assert.ok(demands.has('0,3'));
+  assert.ok(!demands.has('0,-3'));
+  const turn = roomy.plan({ ...input, now: 200, view: { ...input.view, direction: { x: 0, y: 0, z: -1 } } })!;
+  assert.ok(turn.wanted.has('0,-3'));
 });

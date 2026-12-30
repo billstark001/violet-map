@@ -66,6 +66,8 @@ test('Top Map manifests require current artifact references and exact world/regi
 
 test('Top Map body admission checks the selected artifact before download and its region before display', async (t) => {
   let bytes = encode(fixture(1));
+  let format = 'topmap-msgpack-v6';
+  const selected = () => ({ ...ref(bytes), format });
   let bodies = 0;
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = String(input);
@@ -79,7 +81,7 @@ test('Top Map body admission checks the selected artifact before download and it
           resource: {
             schemaVersion: 1,
             kind: 'top-map-tile',
-            artifact: ref(bytes),
+            artifact: selected(),
             url: 'https://tiles.example/selected',
           },
         })),
@@ -97,6 +99,27 @@ test('Top Map body admission checks the selected artifact before download and it
   const tile = await fetchTopMapTile('world', dimension, 0, 0, ref(bytes));
   assert.equal(tile.heights[0], 65);
   assert.equal(tile.payload.region.x, 0);
+  format = 'topmap-msgpack-v7';
+  await assert.rejects(fetchTopMapTile('world', dimension, 0, 0, selected()), { code: 'UNSUPPORTED_RESOURCE_FORMAT' });
+  bytes = encode({
+    ...fixture(),
+    schema: 7,
+    wallEncoding: 'rgb565le',
+    walls: [4, 8].map((step) => {
+      const n = 512 / step;
+      return { step, present: new Uint8Array((n * (n - 1)) / 4), colors: new Uint8Array(n * (n - 1) * 4) };
+    }),
+  });
+  const withWalls = await fetchTopMapTile('world', dimension, 0, 0, selected());
+  assert.equal(withWalls.payload.walls?.length, 2);
+  assert.equal(
+    decodeTopMapManifest(
+      { world: 'world', dimension, hasTopMap: true, topMap: { regions: [{ x: 0, z: 0, artifact: selected() }] } },
+      'world',
+      dimension,
+    ).size,
+    1,
+  );
 });
 
 test('failed GPU publication releases the tile request and cannot publish CPU residency', async (t) => {

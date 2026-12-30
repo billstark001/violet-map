@@ -41,6 +41,7 @@ pub struct MapFrame {
     pub tick: u32,
     pub fog: [f32; 4],
     pub environment: [f32; 4],
+    pub debug_sources: bool,
     pub sky: [f32; 4],
     pub horizon: [f32; 4],
     pub time: f32,
@@ -301,32 +302,36 @@ impl MapGpu {
 
     /// Await the queue fence only for explicit timing/capture requests.
     /// The WebGPU event loop must continue to run while the fence is pending.
-    pub async fn wait(&self) -> Result<()> {
-        ensure!(!self.lost(), "WebGPU device lost");
-        let signal = Arc::new(Mutex::new((false, None::<Waker>)));
-        let finished = signal.clone();
-        self.queue.on_submitted_work_done(move || {
-            let waker = {
-                let mut state = finished.lock().unwrap();
-                state.0 = true;
-                state.1.take()
-            };
-            if let Some(w) = waker {
-                w.wake();
-            }
-        });
-        std::future::poll_fn(|cx| {
-            let mut state = signal.lock().unwrap();
-            if state.0 {
-                Poll::Ready(())
-            } else {
-                state.1 = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        })
-        .await;
-        ensure!(!self.lost(), "WebGPU device lost");
-        Ok(())
+    pub fn wait(&self) -> impl std::future::Future<Output = Result<()>> + use<> {
+        let queue = self.queue.clone();
+        let lost = self.lost.clone();
+        async move {
+            ensure!(!lost.load(Ordering::Acquire), "WebGPU device lost");
+            let signal = Arc::new(Mutex::new((false, None::<Waker>)));
+            let finished = signal.clone();
+            queue.on_submitted_work_done(move || {
+                let waker = {
+                    let mut state = finished.lock().unwrap();
+                    state.0 = true;
+                    state.1.take()
+                };
+                if let Some(w) = waker {
+                    w.wake();
+                }
+            });
+            std::future::poll_fn(|cx| {
+                let mut state = signal.lock().unwrap();
+                if state.0 {
+                    Poll::Ready(())
+                } else {
+                    state.1 = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            })
+            .await;
+            ensure!(!lost.load(Ordering::Acquire), "WebGPU device lost");
+            Ok(())
+        }
     }
 
     pub fn render(&mut self, frame: &MapFrame) -> Result<MapStats> {
@@ -361,7 +366,7 @@ impl MapGpu {
         let params = Uniforms {
             view_proj,
             inv_proj: inv_proj.to_cols_array(),
-            tick: [frame.tick, 0, 0, 0],
+            tick: [frame.tick, u32::from(frame.debug_sources), 0, 0],
             eye: [x, y, z, if transparent_draws != 0 { 1. } else { 0. }],
             fog: frame.fog,
             environment: frame.environment,

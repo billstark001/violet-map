@@ -50,7 +50,7 @@ fn sample_sprite(v: SceneVertex) -> vec4f {
     let scale = select(vec2f(1.0), v.rect.zw - v.rect.xy, v.flags.x == 1u);
     let dx = dpdx(v.uv) * scale;
     let dy = dpdy(v.uv) * scale;
-    if (v.flags.x == 2u) { return vec4f(1.0); }
+    if (v.flags.x == 2u || (v.flags.x == 3u && v.flags.y == 1u)) { return vec4f(1.0); }
     var uv = v.uv;
     if (v.flags.x == 1u) {
         let tile = clamp(fract(uv), vec2f(0.001), vec2f(0.999));
@@ -74,14 +74,27 @@ fn lit(v: SceneVertex, texel: vec4f) -> vec4f {
     let distances = vec2f(length(v.relative), cylindrical);
     let starts = vec2f(camera.environment.x, camera.fog.w);
     let ends = camera.environment.yw;
-    let fog = saturate((distances - starts) / max(ends - starts, vec2f(0.0001)));
+    // Disabled bands arrive as an empty interval, including in top views.
+    let fog = select(vec2f(0.0), saturate((distances - starts) / max(ends - starts, vec2f(0.0001))), ends > starts);
+    if (camera.debug_sources != 0u) {
+        if (max(fog.x, fog.y) >= 1.0) { return vec4f(0.0, 0.0, 0.0, texel.a); }
+        var source = vec3f(0.0, 1.0, 0.0); // Full
+        if (v.flags.x == 2u) {
+            source = select(vec3f(1.0, 0.0, 0.0), vec3f(1.0, 1.0, 0.0), v.flags.y == 4u);
+            if (v.flags.y == 2u) { source = vec3f(0.0, 1.0, 1.0); }
+        }
+        if (v.flags.x == 3u) { source = vec3f(1.0, 0.0, 1.0); }
+        return vec4f(source, texel.a);
+    }
     return vec4f(mix(rgb, camera.fog.rgb, max(fog.x, fog.y)), texel.a);
 }
 
 @fragment
 fn fs_opaque(v: SceneVertex) -> @location(0) vec4f {
     let texel = sample_sprite(v);
-    let threshold = select(select(0.001, 0.5, v.flags.y != 0u), 0.05, v.flags.x == 3u);
+    // A coarse prefetch tile can straddle the planned radius even with both fog bands off.
+    if (v.flags.x == 3u && camera.environment.z > 0.0 && length(v.relative.xz) > camera.environment.z) { discard; }
+    let threshold = select(select(0.001, 0.5, v.flags.x == 0u && v.flags.y != 0u), 0.05, v.flags.x == 3u);
     if (texel.a <= threshold) { discard; }
     return lit(v, texel);
 }

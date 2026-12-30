@@ -1,4 +1,5 @@
 import type { ViewState } from '../view/state';
+import type { ResolvedTerrainView } from '../view/terrainView';
 import type { SurfaceDetail } from '../view/topMapSurface';
 
 import type { LodStep, MeshTaskKind } from '../view/terrain';
@@ -6,7 +7,7 @@ import type { LodStep, MeshTaskKind } from '../view/terrain';
 export type ChunkState = 'checking' | 'resolving' | 'hashed' | 'fetching' | 'decoding' | 'stored' | 'absent' | 'error';
 
 export interface ChunkSchedulingTuning {
-  /** Camera-grid active radius in chunks. This is independent from fog/view-distance UI settings. */
+  /** Effective online search radius R in chunks, capped by the active profile. */
   activeRadiusChunks?: number;
   /** Upper bound for cells ranked and kept by the tracker. Defaults to the full active disk. */
   maxCandidates?: number;
@@ -147,7 +148,15 @@ export type SchedulerAction =
   | { type: 'dropChunk'; key: string };
 
 export interface SchedulerTickInput {
-  viewport?: { pixelHeight: number; mobile: boolean; fogFar: number };
+  viewport?: {
+    pixelHeight: number;
+    mobile: boolean;
+    fogFar: number;
+    terrain?: ResolvedTerrainView;
+    lodPolicy?: 'budget' | 'project' | 'surface';
+    outerMeshBytes?: number;
+  };
+  hasSurface?: (cx: number, cz: number) => boolean;
   surfaceDetailAt?: (cx: number, cz: number) => SurfaceDetail | null;
   view: ViewState;
   now: number;
@@ -251,6 +260,18 @@ export interface SchedulerCellDiagnostic {
 
 export interface ChunkSchedulerDiagnosticSnapshot {
   capturedAt: number;
+  targets: {
+    full: number;
+    lod2: number;
+    lod4: number;
+    lod8: number;
+    forecast: number;
+    tileInstead: number;
+    fogHidden: number;
+    outerSlots: number;
+    outerMeshBytes: number;
+    overBudget: number;
+  };
   attention: { cachedChunks: number; activeCells: number; historyChunkLimit: number };
   center: { cx: number; cz: number };
   activeRadiusChunks: number;

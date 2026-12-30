@@ -98,6 +98,36 @@ function stripPalette(tag: Tag, biomes: boolean): nbt.Compound {
   return { type: 'compound', value: data };
 }
 
+// Keep in sync with renderer/core/src/mca/nbt.rs. noise_biomes contains
+// intermediate data, before the final section palettes have been populated.
+function biomesGenerated(root: Compound): 0 | 1 | undefined {
+  const status = root.Status;
+  if (!status) {
+    const prior = root.VioletBiomesGenerated;
+    if (prior?.type === 'byte' && (prior.value === 0 || prior.value === 1)) return prior.value;
+    return;
+  }
+  if (status.type !== 'string') return;
+  switch (status.value.replace(/^minecraft:/, '')) {
+    case 'empty':
+    case 'structure_starts':
+    case 'structure_references':
+    case 'noise_biomes':
+      return 0;
+    case 'biomes':
+    case 'noise':
+    case 'surface':
+    case 'carvers':
+    case 'terrain':
+    case 'features':
+    case 'initialize_light':
+    case 'light':
+    case 'spawn':
+    case 'full':
+      return 1;
+  }
+}
+
 // Rebuild each compound so no entity, block entity or unrelated mod tree is copied.
 export function terrainOnly(raw: Uint8Array, cx: number, cz: number) {
   const root = nbt.parseUncompressed(Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength));
@@ -110,6 +140,8 @@ export function terrainOnly(raw: Uint8Array, cx: number, cz: number) {
     isLightOn: 'byte',
     sections: 'list',
   });
+  const generated = biomesGenerated(root.value);
+  if (generated !== undefined) clean.VioletBiomesGenerated = { type: 'byte', value: generated };
   // Empty End columns can carry an explicit TAG_End list. A Y-only
   // section represents their empty terrain in both renderer backends.
   if (clean.sections?.value.value.length === 0 && ['end', 'compound'].includes(clean.sections.value.type)) {

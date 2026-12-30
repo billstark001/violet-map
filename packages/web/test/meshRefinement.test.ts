@@ -184,3 +184,29 @@ test('an obsolete refinement stops immediately but its column remains available 
   assert.ok(scheduler.entrySatisfied(neighbor));
   assert.deepEqual(scheduler.nextWork({ ...input, now: 150 }).meshTasks, []);
 });
+
+test('withdrawing forecast work still permits a later full-disk mesh to reload that neighbor', () => {
+  const scheduler = new ChunkScheduler();
+  const center = entry('center'),
+    neighbor = entry('neighbor');
+  neighbor.cx = 1;
+  neighbor.state = 'hashed';
+  const input = work(center, neighbor);
+  planFixtureDemands(
+    scheduler,
+    input.entries,
+    100,
+    () => 1,
+    (e) => ({ tier: 0, score: 0, predicted: e === neighbor }),
+  );
+  planFixtureDemands(scheduler, work(center).entries, 110, () => 1, undefined, input.entries);
+  assert.equal(
+    scheduler.shouldAcceptMeshResult({ entry: neighbor, kind: 'full', step: 1, version: 2, now: 110 }),
+    false,
+  );
+  scheduler.notify({ type: 'dependencyNeeded', centerKey: center.key, key: neighbor.key, now: 120 });
+  scheduler.notify({ type: 'fetchNeeded', key: neighbor.key });
+  const batch = scheduler.nextWork({ ...input, now: 120 });
+  assert.deepEqual(batch.fetchBatches, [[neighbor.key]]);
+  assert.ok(batch.meshTasks.every((t) => t.key !== neighbor.key));
+});

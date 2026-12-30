@@ -64,8 +64,11 @@ export interface WorkerMeshProfile {
   missingInput?: boolean;
 }
 
-/** YZX order in four-block cells. A single biome needs no sample string. */
+/** YZX order in four-block cells. Space denotes a missing sample. A complete
+ * uniform column needs no sample string. An absent Climate means no source. */
 export interface Climate {
+  /** Undefined in older exports and for unrecognized generation stages. */
+  biomesGenerated?: boolean;
   minY: number;
   samples: string;
   water: string;

@@ -376,7 +376,7 @@ try {
   });
   assert.equal(await page.locator('#world-select').inputValue(), values.world);
   assert.equal(await page.locator('#view-distance').inputValue(), '8');
-  assert.equal(await page.locator('#lod-distance').inputValue(), '12');
+  assert.equal(await page.locator('#online-radius').inputValue(), '20');
   const baseline = await waitSettled('initial-load');
   report.gpu = baseline.transparency.adapter;
   let profiler;

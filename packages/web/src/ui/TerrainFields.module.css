@@ -1,0 +1,91 @@
+.scope {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #77839155;
+  border-radius: 6px;
+}
+.scope button {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px;
+  font-size: 12px;
+  background: transparent;
+  color: #b5c0ce;
+  border: 0;
+  border-radius: 4px;
+}
+.scope button[aria-pressed='true'] {
+  color: #b0edc1;
+  background: #255b3a99;
+}
+.note,
+.hint,
+.status,
+.pair,
+.axis {
+  color: #adbac9;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+}
+.note,
+.axis {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.band {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.pair input {
+  margin-top: 4px;
+  color: #e6ede7;
+}
+.status {
+  padding: 9px;
+  background: #33415544;
+  border-radius: 5px;
+}
+.status strong,
+.chart summary {
+  color: #b0edc1;
+}
+.status p {
+  margin: 4px 0 0;
+}
+.status [data-color='amber'] {
+  color: #ffd38a;
+}
+.chart summary {
+  margin-top: 6px;
+  cursor: pointer;
+}
+.chart svg {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  background: #0d121a99;
+  overflow: visible;
+}
+[data-mobile-viewer] .scope button,
+[data-mobile-viewer] .chart summary {
+  min-height: 44px;
+  font-size: 14px;
+}
+[data-mobile-viewer] .chart summary {
+  padding-top: 10px;
+}
+[data-mobile-viewer] :is(.hint, .status, .note, .pair) {
+  font-size: 13px;
+}
