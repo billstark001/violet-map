@@ -24,6 +24,8 @@ Use `pnpm build:viewer` and `pnpm test:viewer` for the separate WebGPU workbench
 
 For the [native designer](../renderer/designer/README.md), run `cargo build --release --locked -p violet-designer` in `renderer/`. The workspace tests exercise camera movement, projection, anchors and editing offline. The [hall preview test](../renderer/bench/hall-view.md) uses a full snapshot, the matching Java client JAR and a GPU to compare picked pixels with rendered changes.
 
+For the standalone [seed-based terrain experiment](seed-terrain-prediction.md), run the seed-zero example with Rust alone. The guide also covers WebAssembly, the optional Java reference and comparison with a local save. The viewer and server do not use this sampler.
+
 ## Validation
 
 Oxlint loads the maintained `@stylistic/padding-line-between-statements` rule through its JS plugin support. Top-level functions (including assigned arrow functions), classes and module sections require a blank line. Consecutive imports, reexports and ordinary variable declarations may remain grouped; function bodies are unaffected. Run `pnpm exec oxlint --fix packages`, then `pnpm format` to apply spacing and formatting together. `pnpm lint` checks this in CI, and a fixture test verifies both the required and exempt cases.

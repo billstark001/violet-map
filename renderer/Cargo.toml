@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "gpu", "cli", "web", "viewer", "design", "designer"]
+members = ["core", "gpu", "cli", "web", "viewer", "design", "designer", "seed-terrain"]
 default-members = ["core", "gpu", "cli"]
 
 [workspace.package]
@@ -52,6 +52,9 @@ strip = "debuginfo"
 
 # Preserve throughput in the worker's decoder and meshing loops.
 [profile.wasm.package.violet-core]
+opt-level = 3
+
+[profile.wasm.package.violet-seed-terrain]
 opt-level = 3
 
 [profile.wasm.package.violet-wasm]
