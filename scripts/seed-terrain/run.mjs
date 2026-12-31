@@ -4,14 +4,16 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { evaluate, referenceKeys } from './evaluate.mjs';
+import { engines, rustProbe } from './rust.mjs';
 import { gridKeys, predict, seedText, settingsSeed } from './grid.mjs';
 
-const usage = `node scripts/seed-terrain/run.mjs <command> --client DIR [--settings FILE] [--out FILE]
+const usage = `node scripts/seed-terrain/run.mjs <command> [--engine rust|wasm|chromium|java] [--client DIR] [--settings FILE] [--out FILE]
   predict    [--x=-32 --z=-32 --size 64 --step 8 --method slope|final]
   evaluate   --reference FILE
+  compare    --client DIR [--reference FILE | --x=0 --z=0 --size 512] [--browser]
   benchmark  [--reference FILE | --x=0 --z=0 --size 512] [--step 8]
 Read a signed 64-bit decimal seed from stdin unless --settings points to world_gen_settings.dat.
-Prepare DIR with node renderer/tools/client-libs.mjs 26.4.1 DIR. Requires JDK 25.
+Build the Rust crate first. A client directory selects the optional Java 26.4.1 reference (JDK 25).
 Output goes to stdout or a new file. See docs/seed-terrain-prediction.md.`;
 
 async function readSeed(settings) {
@@ -27,7 +29,7 @@ async function readSeed(settings) {
   return seedText(readFileSync(0, 'utf8'));
 }
 
-function probe(client, seed, mode, keys) {
+function javaProbe(client, seed, mode, keys) {
   const jar = resolve(client, '26.4.1.jar');
   const libs = resolve(client, 'libs26.4.1');
   if (!existsSync(jar) || !existsSync(libs)) throw new Error('Missing 26.4.1 client or libraries. See --help.');
@@ -76,28 +78,36 @@ function probe(client, seed, mode, keys) {
       seed + '\n',
     );
     const csv = readFileSync(join(cwd, 'samples.csv'), 'utf8');
-    if (mode === 'benchmark') {
-      const init = /initMs=[\d.]+/.exec(log);
-      if (init) console.error(init[0]);
-      return csv;
-    }
-    const [header, ...rows] = csv.trimEnd().split(/\r?\n/);
-    const fields = header.split(',');
-    if (rows.length !== keys.length) throw new Error('Incomplete sampler output.');
-    const samples = new Map();
-    for (const [i, row] of rows.entries()) {
-      const values = row.split(',');
-      const point = Object.fromEntries(
-        fields.map((field, j) => [field, field === 'biome' ? values[j] : Number(values[j])]),
-      );
-      if (point.x + ',' + point.z !== keys[i] || values.length !== fields.length)
-        throw new Error('Unexpected sampler output.');
-      samples.set(keys[i], point);
-    }
-    return samples;
+    return { output: csv, initMs: Number(/initMs=([\d.]+)/.exec(log)?.[1]) };
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+}
+
+function samplesFromCsv(csv, keys) {
+  const [header, ...rows] = csv.trimEnd().split(/\r?\n/);
+  const fields = header.split(',');
+  if (rows.length !== keys.length) throw new Error('Incomplete sampler output.');
+  const samples = new Map();
+  for (const [i, row] of rows.entries()) {
+    const values = row.split(',');
+    const point = Object.fromEntries(
+      fields.map((field, j) => [field, field === 'biome' ? values[j] : Number(values[j])]),
+    );
+    if (point.x + ',' + point.z !== keys[i] || values.length !== fields.length)
+      throw new Error('Unexpected sampler output.');
+    samples.set(keys[i], point);
+  }
+  return samples;
+}
+
+function comparison(expected, actual) {
+  const mismatches = { macro: 0, pre: 0, slope: 0, density: 0, wrong: 0, biome: 0 };
+  for (const [k, a] of expected) {
+    const b = actual.get(k);
+    for (const f of Object.keys(mismatches)) if (a[f] !== b[f]) mismatches[f]++;
+  }
+  return mismatches;
 }
 
 async function main() {
@@ -105,12 +115,13 @@ async function main() {
     allowPositionals: true,
     options: {
       ...Object.fromEntries(
-        ['client', 'out', 'reference', 'settings', 'x', 'z', 'size', 'step', 'method'].map((k) => [
+        ['engine', 'client', 'out', 'reference', 'settings', 'x', 'z', 'size', 'step', 'method'].map((k) => [
           k,
           { type: 'string' },
         ]),
       ),
       help: { type: 'boolean', short: 'h' },
+      browser: { type: 'boolean' },
     },
   });
   if (v.help) {
@@ -118,37 +129,73 @@ async function main() {
     return;
   }
   const [command] = positionals;
-  if (positionals.length !== 1 || !['predict', 'evaluate', 'benchmark'].includes(command) || !v.client)
+  if (positionals.length !== 1 || !['predict', 'evaluate', 'benchmark', 'compare'].includes(command))
     throw new Error(usage);
   if (Object.values(v).some((arg) => typeof arg === 'string' && !arg.trim()))
     throw new Error('Options require nonempty values.');
+  const engine = v.engine ?? (v.client ? 'java' : 'rust');
+  const compare = command === 'compare';
+  if (!engines.includes(engine) || (compare && v.engine) || (!compare && v.browser)) throw new Error(usage);
+  if ((engine === 'java' || compare) && !v.client) throw new Error('The Java reference needs --client DIR.');
+  if (engine !== 'java' && v.client) throw new Error('Only the Java reference uses --client.');
   if (v.out && existsSync(v.out)) throw new Error('Choose a new output file.');
   if (command === 'evaluate' && !v.reference) throw new Error('Evaluation requires --reference.');
-  if (command === 'predict' && v.reference) throw new Error('Only evaluation and benchmarking use a reference.');
+  if (command === 'predict' && v.reference) throw new Error('Prediction does not use a reference.');
   if (command !== 'predict' && v.method !== undefined) throw new Error('Only prediction selects one method.');
   if (v.reference && [v.x, v.z, v.size].some((x) => x !== undefined))
     throw new Error('Reference patches supply the bounds.');
-  if (command === 'evaluate' && v.step !== undefined) throw new Error('Evaluation compares all sampling steps.');
+  if ((command === 'evaluate' || compare) && v.step !== undefined)
+    throw new Error('Evaluation compares all sampling steps.');
   const method = v.method ?? 'slope';
   if (!['slope', 'final'].includes(method)) throw new Error('Expected --method slope or final.');
   const benchmark = command === 'benchmark';
-  const x = Number(v.x ?? (benchmark ? 0 : -32)),
-    z = Number(v.z ?? (benchmark ? 0 : -32));
-  const size = Number(v.size ?? (benchmark ? 512 : 64)),
-    step = Number(v.step ?? 8);
+  const x = Number(v.x ?? (benchmark || compare ? 0 : -32)),
+    z = Number(v.z ?? (benchmark || compare ? 0 : -32));
+  const size = Number(v.size ?? (benchmark || compare ? 512 : 64)),
+    step = compare ? 4 : Number(v.step ?? 8);
   const reference = v.reference ? JSON.parse(readFileSync(v.reference, 'utf8')) : null;
   if (v.reference && !reference) throw new Error('Expected a reference from collect.mjs.');
   const keys = reference ? referenceKeys(reference, benchmark ? step : 4) : gridKeys(x, z, size, step);
   const seed = await readSeed(v.settings);
-  const samples = probe(v.client, seed, command === 'predict' ? method : command, keys);
-  const result = benchmark
-    ? samples
-    : JSON.stringify(reference ? evaluate(samples, reference) : predict(samples, { x, z, size, step, method })) + '\n';
+  let result;
+  if (compare) {
+    const base = samplesFromCsv(javaProbe(v.client, seed, 'evaluate', keys).output, keys);
+    const report = {
+      nodes: keys.length,
+      mismatches: {},
+      accuracy: reference ? { java: evaluate(base, reference) } : undefined,
+    };
+    for (const name of v.browser ? ['rust', 'wasm', 'chromium'] : ['rust', 'wasm']) {
+      const data = await rustProbe(name, seed, ['evaluate'], keys);
+      const samples = samplesFromCsv(data.output, keys);
+      report.mismatches[name] = comparison(base, samples);
+      if (Object.values(report.mismatches[name]).some((n) => n > 0)) process.exitCode = 1;
+      if (reference) report.accuracy[name] = evaluate(samples, reference);
+    }
+    result = JSON.stringify(report) + '\n';
+  } else {
+    const area = { x, z, size, step, method };
+    const prediction = command === 'predict';
+    const args = prediction ? [method, x, z, size, step] : [command];
+    const { output, initMs } =
+      engine === 'java'
+        ? javaProbe(v.client, seed, args[0], keys)
+        : await rustProbe(engine, seed, args, prediction ? [] : keys);
+    if (benchmark) {
+      if (Number.isFinite(initMs)) console.error('initMs=' + initMs.toFixed(3));
+      result = output;
+    } else if (prediction && engine !== 'java') {
+      result = output.trimEnd() + '\n';
+    } else {
+      const samples = samplesFromCsv(output, keys);
+      result = JSON.stringify(prediction ? predict(samples, area) : evaluate(samples, reference)) + '\n';
+    }
+  }
   if (v.out) writeFileSync(v.out, result, { flag: 'wx', mode: 0o600 });
   else process.stdout.write(result);
 }
 
 main().catch((error) => {
-  console.error(error.message);
+  console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

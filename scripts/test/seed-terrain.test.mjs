@@ -79,15 +79,18 @@ test('reference points are off-grid and never supply prediction heights', () => 
   const ref = {
     patches: [{ x: -64, z: 0 }],
     points: {
-      '-62,2': { patch: 0, raw: 62, y: 62, b: 'water' },
-      '-58,2': { patch: 0, raw: 70, y: 64, b: 'stone', nat: 1 },
+      '-62,2': { patch: 0, raw: 62, y: 62, b: 'water', biome: 'river' },
+      '-58,2': { patch: 0, raw: 70, y: 64, b: 'stone', nat: 1, biome: 'forest' },
     },
   };
   const keys = referenceKeys(ref, 4);
   assert.equal(keys.length, 17 ** 2);
   assert.equal(referenceKeys(ref, 8).length, 9 ** 2);
   const samples = new Map(keys.map((k) => [k, { macro: 0, pre: 72, slope: 60, density: 63, wrong: 120 }]));
+  samples.get('-64,0').biome = 'river';
+  samples.get('-60,0').biome = 'plains';
   const score = evaluate(samples, ref);
+  assert.deepEqual(score.slope4Biome, { n: 2, matches: 1, matchPercent: 50 });
   assert.equal(score.heights.slope8.mae, 1);
   assert.equal(score.heights.slope8.p95, 2);
   assert.equal(score.slope8.highestBlock.mae, 4);

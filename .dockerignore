@@ -10,6 +10,7 @@ renderer/target
 renderer/results
 renderer/bench
 renderer/npm/generated
+renderer/seed-terrain/generated
 renderer/viewer/site/generated
 prototypes/violet-renderer
 renderer/LOCAL*

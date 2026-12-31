@@ -25,7 +25,7 @@ function softwareGpuArgs() {
 }
 
 // Some headless shell builds expose navigator.gpu without providing an adapter.
-export async function launchTestBrowser({ webgpu = false, timeout } = {}) {
+export async function launchTestBrowser({ webgpu = false, timeout, quiet = false } = {}) {
   const ci = !!process.env.CI;
   const executablePath = ci ? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH : chromiumExecutablePath();
   const browser = await chromium.launch({
@@ -35,7 +35,7 @@ export async function launchTestBrowser({ webgpu = false, timeout } = {}) {
     channel: ci && !executablePath ? 'chrome' : undefined,
     args: ci && webgpu ? softwareGpuArgs() : [],
   });
-  if (ci) console.log('Browser version', browser.version());
+  if (ci && !quiet) console.log('Browser version', browser.version());
   if (ci && webgpu) {
     browser.on('context', (context) => {
       context.on('console', (message) => {

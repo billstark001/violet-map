@@ -63,9 +63,18 @@ export function evaluate(samples, reference) {
     final4: ['density', 4],
   };
   const groups = reference.patches.map(() => []);
+  let biomes = 0;
+  let matches = 0;
   const rows = Object.entries(reference.points).map(([key, point]) => {
     const [x, z] = key.split(',').map(Number);
     const row = { ...point, sea: WATER_Y };
+    // The collector samples the center of each 4x4 biome cell. Compare the
+    // node in that cell at its own predicted Y. Never pass the saved Y in.
+    if (point.biome) {
+      const node = samples.get(x - 2 + ',' + (z - 2));
+      biomes++;
+      if (node.biome === point.biome) matches++;
+    }
     for (const [name, [field, step]] of Object.entries(routes)) {
       const ground = interpolate(samples, x, z, step, field);
       if (name === 'slope8') row.wet = ground < WATER_Y;
@@ -83,6 +92,7 @@ export function evaluate(samples, reference) {
   return {
     patches: patches.length,
     points: rows.length,
+    slope4Biome: { n: biomes, matches, matchPercent: percent(matches, biomes) },
     heights: Object.fromEntries(['sea', ...Object.keys(routes)].map((field) => [field, stats(rows, field)])),
     slope8: {
       highestBlock: stats(rows, 'slope8', 'raw'),
